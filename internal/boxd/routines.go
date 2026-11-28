@@ -18,8 +18,10 @@ import (
 
 // RoutinePayload is a routine.<kind> job's payload.
 type RoutinePayload struct {
-	Args  []string `json:",omitempty"`
-	Model string   `json:",omitempty"` // a model kind's model; default its first
+	Args   []string `json:",omitempty"`
+	Model  string   `json:",omitempty"` // a model kind's model; default its first
+	Effort string   `json:",omitempty"` // a model kind's effort (e.g. medium, high)
+	Text   string   `json:",omitempty"` // job text handed to the instance (e.g. review brief with base: and spec:)
 }
 
 // ArgsHash is the args part of a result's key: "" for no args.
@@ -163,12 +165,18 @@ func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.
 	} else {
 		inst = instance.NewCommand(kc)
 	}
-	rep := inst.Run(ctx, instance.Job{ID: j.ID, Kind: k, Commit: j.CommitSHA, Tree: tree, From: d.actor(), Reply: j.Requester, Args: p.Args, Dir: wt, Clean: true})
+	rep := inst.Run(ctx, instance.Job{ID: j.ID, Kind: k, Commit: j.CommitSHA, Tree: tree, From: d.actor(), Reply: j.Requester, Args: p.Args, Text: p.Text, Effort: p.Effort, Dir: wt, Clean: true})
 	if !rep.Judged {
 		return store.JobFail, rep.Unjudged(), ""
 	}
+	patchID := ""
+	if kc.IsModel() && rep.OK {
+		if mb, err := git(ctx, wt, "merge-base", "refs/remotes/origin/main", j.CommitSHA); err == nil {
+			patchID, _ = checkout.PatchID(ctx, wt, mb, j.CommitSHA)
+		}
+	}
 	out := tail(rep.Output, 64<<10)
-	if err := d.hub.PutResult(ctx, store.Result{Key: key, Kind: k, Repo: r.Name, TreeHash: tree, Model: model, OK: rep.OK, Output: out}); err != nil {
+	if err := d.hub.PutResult(ctx, store.Result{Key: key, Kind: k, Repo: r.Name, TreeHash: tree, PatchID: patchID, Model: model, OK: rep.OK, Output: out}); err != nil {
 		d.log.Warn("routines: record result", "job", j.ID, "err", err)
 		key = ""
 	}

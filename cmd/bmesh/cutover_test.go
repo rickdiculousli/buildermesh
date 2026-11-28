@@ -399,3 +399,39 @@ func TestLandLoadsKindFromMainNotBranch(t *testing.T) {
 		t.Fatalf("land passed using branch's weakened verify.toml: %d %q", code, errs)
 	}
 }
+
+// A queued review job carries the embedded review brief (base: <sha>,
+// spec: <path>) and the effort sized to the spec (medium for M, high for L).
+func TestLandQueuesReviewWithBaseBriefAndEffort(t *testing.T) {
+	e := setup(t)
+	reviewKindTOML := "mode = \"fresh\"\nmodels = [\"claude-opus-5-5\"]\nprompt = \"Review\"\n"
+	checkout, _ := e.repo("demo", map[string]string{
+		"docs/proposals/001-one.md":   strings.Replace(specM, "status: done", "status: proposed", 1),
+		".bmesh/routines/verify.toml": "mode = \"inline\"\ndeterministic = true\ncommand = \"true\"\n",
+		".bmesh/routines/review.toml": reviewKindTOML,
+	})
+	baseSHA := testutil.Git(t, checkout, "rev-parse", "main")
+	e.ok("build", "demo", "001")
+	ln, _, _ := localNodes().Load("demo-001")
+	testutil.CommitFiles(t, ln.Worktree, map[string]string{
+		"docs/proposals/001-one.md": specM,
+		"feat.txt":                  "hi\n",
+	})
+	t.Chdir(ln.Worktree)
+	// Wait briefly so land enqueues the review job and times out cleanly.
+	_, _, _ = runCLI(t, nil, "land", "--sync", "--spec", "001", "--wait", "200ms")
+	jobs, err := e.st.ListJobs(bg, store.JobFilter{Queue: "routine.review", Repo: "demo"})
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("review jobs: %+v %v", jobs, err)
+	}
+	var p struct {
+		Model, Effort, Text string
+	}
+	must(t, json.Unmarshal([]byte(jobs[0].PayloadJSON), &p))
+	if p.Model != "claude-opus-5-5" || p.Effort != "medium" {
+		t.Fatalf("payload model=%q effort=%q", p.Model, p.Effort)
+	}
+	if !strings.Contains(p.Text, "base: "+baseSHA) || !strings.Contains(p.Text, "spec: docs/proposals/001-one.md") {
+		t.Fatalf("review brief missing base/spec:\n%s", p.Text)
+	}
+}

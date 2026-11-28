@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/rickdiculousli/buildermesh/internal/boxd"
+	"github.com/rickdiculousli/buildermesh/internal/brief"
 	"github.com/rickdiculousli/buildermesh/internal/checkout"
 	"github.com/rickdiculousli/buildermesh/internal/gitwork"
 	"github.com/rickdiculousli/buildermesh/internal/hub"
@@ -404,6 +406,18 @@ func maxSize(a, b string) string {
 	return cmpOr(b, a)
 }
 
+// reviewEffort is the model effort for a review of size: medium for M, high
+// for L or larger.
+func reviewEffort(size string) string {
+	if size == "M" {
+		return "medium"
+	}
+	if prefix, ok := strings.CutSuffix(size, "L"); ok && strings.Trim(prefix, "X") == "" {
+		return "high"
+	}
+	return ""
+}
+
 // results gets every result the landed tree needs and returns the kinds
 // the verified line carries: each of the repo's routines, loaded from
 // main (never the branch, so a branch cannot weaken its own verify or
@@ -423,8 +437,9 @@ func (l *lander) results(ctx context.Context, head, tree string, s *spec.Spec) (
 	}
 	var wants []spec.Want
 	for _, name := range jsonList(l.repo.RoutinesJSON) {
+		size := ""
 		if name == reviewKind {
-			size := maxSize(mainSize, cmpOr(l.size, s.Fields["size"]))
+			size = maxSize(mainSize, cmpOr(l.size, s.Fields["size"]))
 			if size == "XS" || size == "S" {
 				fmt.Fprintf(l.out, "review: none (size %s)\n", size)
 				continue
@@ -464,11 +479,33 @@ func (l *lander) results(ctx context.Context, head, tree string, s *spec.Spec) (
 			fmt.Fprintf(l.out, "%s %s t:%s (ran here)\n", name, okWord(ok), tree[:8])
 			continue
 		}
-		if err := l.queueAndWait(ctx, k, model, head, tree); err != nil {
+		effort, text := "", ""
+		if name == reviewKind {
+			effort = reviewEffort(size)
+			if text, err = l.reviewText(ctx, base, head, s); err != nil {
+				return nil, err
+			}
+		}
+		if err := l.queueAndWait(ctx, k, model, effort, text, head, tree); err != nil {
 			return nil, err
 		}
 	}
 	return wants, nil
+}
+
+// reviewText renders the embedded review brief with the branch's merge-base
+// and the spec's repo-relative path so the reviewer sees `base: <sha>`,
+// `spec: <path>` and checks the change against the spec's promises.
+func (l *lander) reviewText(ctx context.Context, base, head string, s *spec.Spec) (string, error) {
+	mb, err := l.git(ctx, "merge-base", base, head)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(l.top, s.Path)
+	if err != nil {
+		return "", err
+	}
+	return brief.Review(mb, rel)
 }
 
 // patch is head's patch-id from its merge-base with main.
@@ -487,14 +524,14 @@ func (l *lander) patch(ctx context.Context, head string) string {
 
 // queueAndWait queues kind k on head (after pushing the branch, so a box
 // that runs it can fetch it) and waits for its answer.
-func (l *lander) queueAndWait(ctx context.Context, k kind.Kind, model, head, tree string) error {
+func (l *lander) queueAndWait(ctx context.Context, k kind.Kind, model, effort, text, head, tree string) error {
 	if gitwork.HasOrigin(ctx, l.top) {
 		if _, err := l.git(ctx, "push", "--quiet", "--force-with-lease", "origin", head+":refs/heads/"+l.branch); err != nil {
 			fmt.Fprintf(l.out, "bmesh: push %s: %v; a box elsewhere can't fetch the commit\n", l.branch, err)
 		}
 	}
 	j, err := l.c.Enqueue(ctx, store.Job{Queue: "routine." + k.Name, Repo: l.repo.Name, CommitSHA: head, TreeHash: tree,
-		PayloadJSON: mustJSON(boxd.RoutinePayload{Model: model})})
+		PayloadJSON: mustJSON(boxd.RoutinePayload{Model: model, Effort: effort, Text: text})})
 	if err != nil {
 		return err
 	}
