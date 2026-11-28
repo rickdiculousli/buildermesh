@@ -33,6 +33,21 @@ func alive(pid int) bool {
 	return code == stillActive
 }
 
+// startTime is when pid's process was created, compared only with another
+// startTime of the same pid; false when it can't be read.
+func startTime(pid int) (int64, bool) {
+	h, err := syscall.OpenProcess(processQueryLimitedInfo, false, uint32(pid))
+	if err != nil {
+		return 0, false
+	}
+	defer syscall.CloseHandle(h)
+	var created, exited, kernel, user syscall.Filetime
+	if err := syscall.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
+		return 0, false
+	}
+	return created.Nanoseconds(), true
+}
+
 // kill terminates pid.
 func kill(pid int) error {
 	p, err := os.FindProcess(pid)

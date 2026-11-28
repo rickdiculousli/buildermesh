@@ -63,6 +63,26 @@ type Settler interface {
 	Settle(ctx context.Context, thread string) error
 }
 
+// KeyedSender is a runner whose sends take a retry key (T3): every send of
+// one key delivers once.
+type KeyedSender interface {
+	SendWithKey(ctx context.Context, thread, text, key string) error
+}
+
+// SendKeyed sends text under key when r takes one, else plainly.
+func SendKeyed(ctx context.Context, r Runner, thread, text, key string) error {
+	if k, ok := r.(KeyedSender); ok {
+		return k.SendWithKey(ctx, thread, text, key)
+	}
+	return r.Send(ctx, thread, text)
+}
+
+// Forgetter is a runner that keeps per-thread state (T3's read cursors);
+// Forget drops a thread's.
+type Forgetter interface {
+	Forget(thread string)
+}
+
 // Preflighter is a runner that can tell, before a start is recorded
 // anywhere, that the start would be refused.
 type Preflighter interface {

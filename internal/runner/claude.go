@@ -3,18 +3,22 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/rickdiculousli/buildermesh/internal/config"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rickdiculousli/buildermesh/internal/config"
 )
 
 // Claude runs a lead as headless `claude -p` turns in a git worktree it makes
@@ -22,13 +26,24 @@ import (
 // the thread id, so each later turn resumes it. Claude is the claude command
 // split on spaces ("" = claude; $BMESH_CLAUDE_COMMAND overrides it for
 // tests). Dir holds one state dir per thread ("" = <user cache>/bmesh/claude):
-// the worktree path, the running turn's pid and number, each turn's
-// turn-<n>.in, .json and .err, and queue/ for sends that arrived mid-turn.
+// the worktree path, the running turn's number and its pid with the
+// process's start time, each turn's turn-<n>.in, .json and .err, and
+// queue/ for sends that arrived mid-turn.
 type Claude struct {
 	Claude, Worktrees, Dir string
 }
 
+// threadID is the shape a Claude thread id must have: it names a dir, a
+// worktree and a branch, so it holds no separator and never starts with
+// a dot or a dash.
+var threadID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// dir is the thread's state dir; a thread id threadID refuses is
+// ErrNoThread, so no id reaches outside Dir.
 func (r Claude) dir(thread string) (string, error) {
+	if !threadID.MatchString(thread) {
+		return "", fmt.Errorf("claude runner: invalid thread id %q: %w", thread, ErrNoThread)
+	}
 	d := r.Dir
 	if d == "" {
 		c, err := config.CacheDir()
@@ -60,11 +75,12 @@ func (r Claude) known(thread string) (string, error) {
 // brief in as the first turn and starts it without waiting for it. The turn inherits the caller's environment, so
 // BMESH_CONFIG reaches the lead when the caller has it set.
 func (r Claude) Start(ctx context.Context, s StartSpec) (Started, error) {
-	wt, branch, err := worktreeFor(ctx, r.Worktrees, s, "main")
+	// The id first: it names the worktree and branch too.
+	d, err := r.dir(s.ThreadID)
 	if err != nil {
 		return Started{}, err
 	}
-	d, err := r.dir(s.ThreadID)
+	wt, branch, err := worktreeFor(ctx, r.Worktrees, s, "main")
 	if err != nil {
 		return Started{}, err
 	}
@@ -133,45 +149,25 @@ func (r Claude) turn(d, wt string, n int, text string, args []string) error {
 	// never keeps a zombie whose pid would read as alive.
 	go cmd.Wait()
 	// The turn number first: a running() check between the two writes
-	// must not pair the new pid with the old turn's finished output.
+	// must not pair the new pid with the old turn's finished output. The
+	// start time beside the pid tells a recycled pid from the turn's.
 	if err := os.WriteFile(filepath.Join(d, "turn"), []byte(strconv.Itoa(n)), 0o644); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(d, "pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
+	pid := cmd.Process.Pid
+	start, _ := startTime(pid)
+	return os.WriteFile(filepath.Join(d, "pid"), []byte(fmt.Sprintf("%d %d", pid, start)), 0o644)
 }
 
-// lockStale is how old a lock file may be before it is taken over: a
-// holder that crashed between taking it and removing it.
-const lockStale = 10 * time.Second
-
-// locked runs f holding the thread's lock file, so a Send and a Status (or
-// two Sends) never both see "not running" and start turn n+1 twice.
+// locked runs f holding the thread's lock (an OS file lock on <d>/lock,
+// never removed), so a Send and a Status (or two Sends) never both see
+// "not running" and start turn n+1 twice, however long f takes.
 func locked(d string, f func() error) error {
-	lock := filepath.Join(d, "lock")
-	for end := time.Now().Add(lockStale); ; {
-		fh, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if err == nil {
-			fh.Close()
-			break
-		}
-		if !os.IsExist(err) {
-			return err
-		}
-		if st, serr := os.Stat(lock); serr == nil && time.Since(st.ModTime()) > lockStale {
-			// Take a crashed holder's lock over by renaming it: of two
-			// waiters only one rename succeeds, so only one goes on.
-			stale := lock + ".stale-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-			if os.Rename(lock, stale) == nil {
-				os.Remove(stale)
-			}
-			continue
-		}
-		if time.Now().After(end) {
-			return fmt.Errorf("claude runner: %s is held", lock)
-		}
-		time.Sleep(20 * time.Millisecond)
+	unlock, err := lockFile(filepath.Join(d, "lock"))
+	if err != nil {
+		return fmt.Errorf("claude runner: lock %s: %w", d, err)
 	}
-	defer os.Remove(lock)
+	defer unlock()
 	return f()
 }
 
@@ -191,22 +187,47 @@ func queued(d string) ([]string, error) {
 	return names, nil
 }
 
-// enqueue puts text at the back of the queue.
+// enqueue puts text at the back of the queue, held by the caller's lock:
+// <unixnano>-<random>.txt, its time past the newest queued one's so a
+// coarse clock keeps the order, and the random part so no two sends share
+// a name.
 func enqueue(d, text string) error {
 	q := filepath.Join(d, "queue")
 	if err := os.MkdirAll(q, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(q, strconv.FormatInt(time.Now().UnixNano(), 10)+".txt"), []byte(text), 0o644)
+	names, err := queued(d)
+	if err != nil {
+		return err
+	}
+	ts := time.Now().UnixNano()
+	if len(names) > 0 {
+		last := names[len(names)-1]
+		if i := strings.IndexAny(last, "-."); i > 0 {
+			if prev, err := strconv.ParseInt(last[:i], 10, 64); err == nil && prev >= ts {
+				ts = prev + 1
+			}
+		}
+	}
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return err
+	}
+	name := strconv.FormatInt(ts, 10) + "-" + hex.EncodeToString(b[:]) + ".txt"
+	f, err := os.OpenFile(filepath.Join(q, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(text); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
-// drain starts the oldest queued send as turn n+1 when no turn is running;
+// drain starts the oldest queued send as turn n+1, turn n having ended;
 // it reports whether one was started.
-func (r Claude) drain(d, thread string) (bool, error) {
-	n := readInt(filepath.Join(d, "turn"))
-	if running(d, n) {
-		return false, nil
-	}
+func (r Claude) drain(d, thread string, n int) (bool, error) {
 	names, err := queued(d)
 	if err != nil || len(names) == 0 {
 		return false, err
@@ -232,12 +253,36 @@ func readInt(path string) int {
 	return n
 }
 
+// turnPid is the running turn's pid, 0 when its process is gone or the pid
+// now names another process (one started at another time).
+func turnPid(d string) int {
+	b, err := os.ReadFile(filepath.Join(d, "pid"))
+	if err != nil {
+		return 0
+	}
+	f := strings.Fields(string(b))
+	if len(f) == 0 {
+		return 0
+	}
+	pid, err := strconv.Atoi(f[0])
+	if err != nil || pid <= 0 || !alive(pid) {
+		return 0
+	}
+	if len(f) > 1 {
+		if want, err := strconv.ParseInt(f[1], 10, 64); err == nil && want != 0 {
+			if got, ok := startTime(pid); ok && got != want {
+				return 0
+			}
+		}
+	}
+	return pid
+}
+
 // running reports whether turn n is mid-turn: its process is alive and its
 // output is not yet a result. Both, so a reaped or recycled pid never reads
 // as running forever.
 func running(d string, n int) bool {
-	pid := readInt(filepath.Join(d, "pid"))
-	if pid <= 0 || !alive(pid) {
+	if turnPid(d) == 0 {
 		return false
 	}
 	_, ok := turnResult(d, n)
@@ -310,8 +355,9 @@ func (r Claude) Status(ctx context.Context, thread string) (Status, error) {
 	// is never read as a dead one.
 	err = locked(d, func() error {
 		n := readInt(filepath.Join(d, "turn"))
-		st.Running = running(d, n)
-		if reply, ok := turnResult(d, n); ok {
+		reply, done := turnResult(d, n)
+		st.Running = !done && turnPid(d) != 0
+		if done {
 			st.LastReply = reply
 		} else if !st.Running && n > 0 {
 			// The turn ended without a result (a failed --resume, an auth
@@ -322,7 +368,7 @@ func (r Claude) Status(ctx context.Context, thread string) (Status, error) {
 		if st.Running {
 			return nil
 		}
-		started, err := r.drain(d, thread)
+		started, err := r.drain(d, thread, n)
 		st.Running = started
 		return err
 	})
@@ -392,9 +438,10 @@ func (r Claude) Interrupt(ctx context.Context, thread string) error {
 				return err
 			}
 		}
-		if !running(d, readInt(filepath.Join(d, "turn"))) {
+		pid := turnPid(d)
+		if _, done := turnResult(d, readInt(filepath.Join(d, "turn"))); pid == 0 || done {
 			return nil
 		}
-		return kill(readInt(filepath.Join(d, "pid")))
+		return kill(pid)
 	})
 }

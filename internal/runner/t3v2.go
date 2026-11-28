@@ -26,12 +26,18 @@ var activeRun = map[string]bool{"preparing": true, "queued": true, "starting": t
 var terminalItem = map[string]bool{"completed": true, "failed": true, "cancelled": true, "interrupted": true}
 
 // replyCursor is how far a thread's timeline has been read: the position
-// after which the next read starts (-1 = from the start) and the newest
-// assistant message seen.
+// after which the next read starts (-1 = from the start), the newest
+// assistant message seen, and when it was last used (a tick of the
+// runner's, for eviction).
 type replyCursor struct {
 	after int
 	reply string
+	used  uint64
 }
+
+// maxCursors bounds the threads whose cursors are kept; past it the least
+// recently read is dropped, and its next Status reads from the start.
+const maxCursors = 1024
 
 // token reads the sign-in and refuses a missing, expired or foreign one.
 func (r *T3) token(ctx context.Context) (t3mcp.Token, error) {
@@ -184,20 +190,52 @@ func (r *T3) status(ctx context.Context, thread string) (Status, error) {
 		}
 	}
 	st.LastReply = cur.reply
+	r.keepCursor(thread, cur)
+	return st, nil
+}
+
+// keepCursor stores cur for thread unless a concurrent Status already
+// stored one further on (a cursor only moves forward), then drops the
+// least recently used cursor past maxCursors.
+func (r *T3) keepCursor(thread string, cur replyCursor) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.replies == nil {
 		r.replies = map[string]replyCursor{}
 	}
+	if old, ok := r.replies[thread]; ok && old.after > cur.after {
+		cur = old
+	}
+	r.tick++
+	cur.used = r.tick
 	r.replies[thread] = cur
-	r.mu.Unlock()
-	return st, nil
+	if len(r.replies) <= maxCursors {
+		return
+	}
+	oldest, at := "", ^uint64(0)
+	for id, c := range r.replies {
+		if c.used < at {
+			oldest, at = id, c.used
+		}
+	}
+	delete(r.replies, oldest)
+}
+
+// Forget drops what the runner keeps about thread (its read cursor), for a
+// thread that is gone or no longer watched. Forgetting an unknown thread
+// changes nothing.
+func (r *T3) Forget(thread string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.replies, thread)
 }
 
 // send refuses a running thread, then queues the text: queue, never
 // steer, so a turn that starts between the check and the send gets the
-// message after it. The request id is the thread, text and minute, so a
-// retried wake isn't sent twice.
-func (r *T3) send(ctx context.Context, thread, text string) error {
+// message after it. The request id is keyed (keyedRequestID) when key is
+// set, else the thread, text and minute, so a retried wake isn't sent
+// twice.
+func (r *T3) send(ctx context.Context, thread, text, key string) error {
 	st, err := r.status(ctx, thread)
 	if err != nil {
 		return err
@@ -205,13 +243,24 @@ func (r *T3) send(ctx context.Context, thread, text string) error {
 	if st.Running {
 		return ErrRunning
 	}
+	id := sendRequestID(thread, text, r.now())
+	if key != "" {
+		id = keyedRequestID(thread, key)
+	}
 	return r.call(ctx, "t3_thread_send", map[string]any{"threadId": thread, "message": text, "mode": "queue",
-		"clientRequestId": sendRequestID(thread, text, r.now())}, nil)
+		"clientRequestId": id}, nil)
 }
 
 // sendRequestID is bmesh-<sha256(thread, text, minute)>.
 func sendRequestID(thread, text string, now time.Time) string {
 	sum := sha256.Sum256([]byte(thread + "\x00" + text + "\x00" + now.UTC().Truncate(time.Minute).Format(time.RFC3339)))
+	return "bmesh-" + hex.EncodeToString(sum[:])
+}
+
+// keyedRequestID is bmesh-<sha256(thread, key)>: the same on every retry of
+// one send, whatever the clock says.
+func keyedRequestID(thread, key string) string {
+	sum := sha256.Sum256([]byte(thread + "\x00" + key))
 	return "bmesh-" + hex.EncodeToString(sum[:])
 }
 

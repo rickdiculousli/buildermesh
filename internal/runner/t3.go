@@ -59,6 +59,7 @@ type T3 struct {
 	mcp      *t3mcp.Client
 	projects map[string]string // repo path -> project id
 	replies  map[string]replyCursor
+	tick     uint64 // replyCursor.used clock
 }
 
 func (r *T3) now() time.Time {
@@ -152,7 +153,17 @@ func (r *T3) Send(ctx context.Context, thread, text string) error {
 	if err := r.check(ctx, thread); err != nil {
 		return err
 	}
-	return r.send(ctx, thread, text)
+	return r.send(ctx, thread, text, "")
+}
+
+// SendWithKey is Send with the retry key the caller holds for this message
+// (an inbox id): T3 delivers every retry with the same key once, across any
+// clock boundary. An empty key is Send.
+func (r *T3) SendWithKey(ctx context.Context, thread, text, key string) error {
+	if err := r.check(ctx, thread); err != nil {
+		return err
+	}
+	return r.send(ctx, thread, text, key)
 }
 
 // Start starts a thread.
