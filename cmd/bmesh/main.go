@@ -1,27 +1,22 @@
-// Command bmesh is the buildermesh CLI: nodes report events, message each
-// other and watch the mesh through it.
+// Command bmesh is the buildermesh CLI: it sets a box up, runs its daemon
+// and hub (serve), dispatches and lands work, and is how agent sessions
+// report to the hub.
 package main
 
 import (
 	"bufio"
-	"cmp"
-	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
-	"time"
-
-	"github.com/nats-io/nats.go"
 
 	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/gitwork"
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
+	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 )
 
 // Exit codes.
@@ -31,231 +26,117 @@ const (
 	exitUsage   = 2
 	exitRefused = 3
 	exitTimeout = 5
-	exitConfig  = 78 // EX_CONFIG: serve or hub refused this box's config; their units don't restart on it
+	exitConfig  = 78 // EX_CONFIG: serve refused this box's config; its units don't restart on it
 )
 
-const usage = `usage: bmesh [--config FILE] [--node PATH] [--json] <command> [args]
+const usageText = `usage: bmesh [--config FILE] [--node PATH] [--json] <command> [args]
 
---config, --node and --json are accepted before or after the command.
-Every command but init, help, version, context, plugin, hosts --here and update --notice needs the box set up (the flag
-<config dir>/.setup-complete or a config.toml): a terminal run runs init first, a non-interactive one is
-refused (exit 3).
+--config, --node and --json are accepted before or after the command; --version is version.
 
-commands:
-  init [--service] [--force] [--role hub|leaf|client] [--hub URL] [--token-file F] [--runner K] [--no-repo]
-                                           set this box up: config.toml (multi-box: [hub] and [mesh] for a hub,
-                                           leaf or client; a hub makes <config dir>/nats.token), this repo in
-                                           repos.toml (it needs a main branch), --service the unit for bmesh serve
-                                           (on Windows, the schtasks commands for a logon task running serve
-                                           --restart) and with [hub] role the one for bmesh hub; asks what the
-                                           flags don't say, then prints every setting in effect and the key that
-                                           changes it
-  init --hosts [--admin]                   join this box to the mesh with a one-time invite code (asked at the
-                                           prompt), or --admin make it the admin; writes only [hosts] and, with
-                                           routines off, [runner] checkouts = "" (keeps config.toml.prev)
-  hosts [--json]                           the roster joined with presence: awake, asleep, unverified or absent
-  hosts --here                             this box's session line (<state dir>/this-box.txt, the daemon's);
-                                           nothing when [hosts] is off or the file is missing; never dials the hub;
-                                           then, [hosts] on or off, hub runs <old>, serve <new>: restart bmesh-hub
-                                           when this box's hub runs an older binary than its serve
-  hosts --notes [--json]                   every box's verified notes (<config dir>/notes.md, in its presence)
-  hosts invite <name> [--secure] [--accept a,b] [--replace]
-                                           (admin) print a one-time code for a box to join with; waits 10m
-  hosts set <name> [--secure=true|false] [--accept a,b]
-                                           (admin) change a box's row in the roster
-  hosts revoke <name>                      (admin) publish the next roster without the box
-  hosts ping [<host>] [--wait D]           ping every roster box (or one); print each answer, or asleep: queued
-  hosts replies [--json]                   the replies this box's jobs got, checked
-  hosts held [--json]                      the levels this secure box holds for the operator, and on the admin
-                                           box the registry proposals
-  hosts approve [<repo> | <id>]            show a hold's log, sign the approval with the approve key (the
-                                           announced Keychain dialog) and level; asks again when origin moved;
-                                           a registry proposal (registry) is published as the next registry
-                                           version; with no argument, every hold on this box in turn
-  hosts deny [<repo> | <id>]               drop a hold, answering its sender; with no argument, the box's one hold
-  sync [--repo R | --all] [--wait 30s]     level this box's checkout (pushing when ahead and allowed), then send
-                                           level with origin's head to every box that has the repo; print each
-                                           answer within --wait, or asleep, queued until <expires>
-  repos [--json]                           the registry (repos.toml): name, mode, remote, verify, host, ux_host,
-                                           surfaces, pin; --json prints the rows
-  repos show <name> [--json]               one row
-  repos publish                            (admin) print the row diff from the current registry and publish this
-                                           box's repos.toml as its next version, signed with the admin key
-  repos propose [--wait 30s]               send this box's repos.toml, as a diff from its registry, to the admin
-                                           box, which holds it for the operator's approval
-  repos remove <name> [--checkouts [--ignored-ok]] [--apply] [--wait 1m]
-                                           (admin) publish the registry without the row; --checkouts first asks
-                                           every box that lists it to nix its checkout, and publishes only once
-                                           each answered removed or absent; with [hosts] off, edit repos.toml
-  prune [--repo R | --all] [--apply] [--wait 30s]
-                                           judge this box's bmesh worktrees and bmesh/* branches (keep or remove,
-                                           with the reason), then every other box that accepts prune; a dry run
-                                           unless --apply
-  whoami                                   print this node's path
-  context [--json]                         this session's context and what to do about it: context 312k (claude
-                                           session ec03a02c): <advice>; every other command on a session's main
-                                           thread ends with one stderr line when its context crosses a [context]
-                                           nudge it hasn't heard, or drops (a compaction)
-  usage [<path> | --session <id>] [--since D] [--repo R] [--calls] [--json]
-                                           token use every box put on the mesh, per agent (most read first), or
-                                           one agent's: read by kind, main and subagents, its context; --calls
-                                           one line per model call
-  started|progress|blocked|ask [--text T]  report an event; print <event> <path> (started keeps the Claude Code
-                                           session it ran from on the node's record)
-  done --commit SHA [--text T]             report done (a lead's commit must be its landing on main, its trailers
-                                           matched by results); print
-                                           done <path> <sha8>, or already done at <sha8> for a repeat
-  send <path> <text|->                     message a node (- reads stdin)
-  inbox [--peek] [--json]                  read (and ack) this node's messages; inbox: empty when none
-  thread-status [<path>] [--json]          print a node's state
-  mesh-status [--all] [--json]             every node's state, runner and unread count; nodes done longer than
-                                           [status] keep_done are counted, not listed, unless --all (or --json)
-  node forget <path> [--worktree [--wait 30s]]
-                                           delete a done or blocked node (or an idle one that never reported and
-                                           whose thread isn't running), its state and inbox; --worktree also
-                                           removes its clean worktree and merged branch, on another box through
-                                           a forget-worktree job (the node stays until that box answers); a round
-                                           whose children are all gone is forgotten whatever its state
-  node stop <path> [--text "<why>"] [--wait 30s]
-                                           stop a node's thread (a round's children, a lead's executors first) and
-                                           write it blocked, "stopped by <who>: <why>"; the daemon never wakes it
-                                           again but for a bmesh send; another box's through a stop-thread job
-  watch --nodes a,b [--since T] [--timeout D]
-                                           follow nodes until all are done, blocked or silent
-  lead start --repo R --spec NNN --brief FILE [--model M] [--effort E] [--title T] [--path P]
-                                           start a lead through the runner and register it
-  ideate <repo> [--idea] [--model M] [--effort E] [--context <text|->] [--force]
-                                           run a proposal round: one thread ranking engineering and UI/UX ideas in
-                                           one list, in a bmesh worktree from main, as node <repo>-round-<N>.eng (and
-                                           .ux, the UI/UX part, when ux_host is another box); --context puts the
-                                           operator's words in the briefs; --idea starts only the engineer, to
-                                           write the one idea --context gives as its spec
-  build <repo> <NNN> [<NNN>...] [--model M] [--effort E] [--path P] [--family F] [--hold land|now] [--context <text|->] [--force]
-                                           build the specs the operator picked (any not done or rejected): render
-                                           each build brief and start its lead (as lead start), recording nothing
-                                           on main; several go in id order, a spec naming a lower id after that
-                                           one is done, three leads at a time, printing a line each; the leads
-                                           join build family F, else a fresh <repo>-build-<N>; --context puts the
-                                           operator's words in each brief; --hold writes each lead's hold first
-  release <repo> [--minor|--patch] [--dry-run]
-                                           tag main's code head as the next vX.Y.Z (v0.1.0 first; minor up when a
-                                           feature landed since, else patch) and push the tag; refused while a lead
-                                           works, feedback is pending, verify isn't ok or nothing under code changed
-  hold <path>|--family F [--gate land|now] --text T
-                                           hold a lead (every live lead of the family) at a gate: bm-holds <path>
-                                           and a hold message; land refuses bmesh land, now stops it at its next
-                                           inbox; executors are never held
-  unhold <path>|--family F [--text T]      release the hold and wake the lead with a release message; <path>: not
-                                           held when there is none (exit 0)
-  held                                     a held lead at its gate: publish held with the hold's gate and why, then
-                                           end the turn; the release wakes it (refused when not held)
-  feedback "<text>" [--repo R] [--where <file|command>] [--fixed SHA]
-                                           a lead's lesson for its build family's coordinator, before done
-  feedback list <family>|--repo R [--json]
-                                           the family's pending feedback, each with its stream sequence; --repo:
-                                           every family's naming R, less what a spec on R's main names (#<seq>)
-  feedback drain <family> [--through SEQ]  delete the family's feedback from the stream, up to SEQ
-  feedback drain --seq SEQ[,SEQ...]        delete exactly those feedback messages, whatever their family
-  fix [--model M] [--effort E]             start the fixer on bmesh's own repo (<repo>-fix-<N>, role fixer, on
-                                           the row's host): it rules on the feedback naming that repo and builds
-                                           the fixes; refused with no own row or beside a live fixer
-  scaffold <repo> [--check]                give a ship repo its AGENTS.md sections, docs/proposals and the routine
-                                           kinds its row names; --check prints the diff and exits 1 when any
-  executor new --name N [--base REF] [--model M] [--json]
-                                           make a worktree, branch and node for an executor under this node;
-                                           print {"path","branch","worktree"} and (without --json) its header
-  executor list [--json]                   this lead's tree: path, state, branch, head, unread
-  executor remove <name> [--force]         remove a merged executor's worktree and branch (exit 3 unmerged)
-  serve [--listen ADDR] [--restart [--detach]]
-                                           run the daemon and the map (embedded NATS when [mesh] nats is empty);
-                                           with [update] repo, it rebuilds itself when what [update] track
-                                           follows on that repo's main moves (a new release, or code head);
-                                           else every [update] check_every it writes the notice when behind;
-                                           --restart runs it as a child, started again 5s after every exit
-                                           but 78; --detach (Windows) starts that with no console window and
-                                           returns; exit 78 when config check refuses the config
-  hub                                      run this box's NATS hub or leaf from [hub] (role hub: JetStream, the
-                                           leaf port; role leaf: dials [hub] remote forever) until stopped; its
-                                           own process apart from serve, so an update never drops the mesh;
-                                           exit 3 naming the key when role, listen or the token file won't do;
-                                           exit 78 when config check refuses the config
-  config check                             load this box's config.toml and repos.toml with this binary: config ok:
-                                           <path>, or config check failed: <the key> (exit 3)
-  t3 login [--server URL] [--callback-port 52299] [--timeout D]
-                                           sign bmesh in to this box's T3 0.1.0 (default [runner] t3_server):
-                                           print the authorize URL, take the redirect on localhost or pasted,
-                                           write <config dir>/t3-token.json; lasts 30 days
-  t3 login --status                        print the sign-in: <host>: <access>, N days left; server and scopes
-  version                                  print this binary's commit: <rev8> <time> [modified], or unknown;
-                                           <release> (<rev8> <time>) when built at or past a release tag; a
-                                           tagged module install prints its release alone
-  update [--repo R] [--latest]             build what [update] track follows on R's main (the newest vX.Y.Z tag,
-                                           or the code head; --latest: the code head this once) over this binary
-                                           (default [update] repo, else the row this binary's module is from;
-                                           with none, go install it from the module), keeping it as bmesh.prev;
-                                           the new binary checks the config first (refused: the old binary kept)
-                                           and writes the plugin it carries after the swap; print <old> -> <new>
-                                           (v0.1.0 -> v0.2.0), up to date, or ahead of <release>, up to date
-                                           (never back); then the restart this box's daemon needs, and the hub's
-                                           when it runs older
-  update --notice                          print the daemon's behind-main notice (<state dir>/update.txt)
-  plugin                                   print the plugin dir (<state dir>/plugin), the bmesh that wrote it and
-                                           whether Claude Code reads it
-  plugin --install                         write the plugin this binary carries to its dir, then point Claude
-                                           Code at it: remove a buildermesh marketplace that reads another path,
-                                           add the dir as the buildermesh marketplace, install
-                                           buildermesh@buildermesh at user scope; print each change
-  setup [--check] [--force]                run this worktree's [setup] (.bmesh/config.toml) when its installs aren't
-                                           current, and mark them current; --check runs nothing and exits 1 when
-                                           stale or missing; --force runs it anyway
-  land [--spec NNN] [--ttl D] [--wait D]   land this worktree's branch on main under the lease land.<repo> (waits
-                                           while another lead holds it): print the kinds it requires (a branch
-                                           rebased by hand requires what the head before the rebase had), fetch,
-                                           rebase, run or require the results, reword HEAD with the Spec and
-                                           Verified trailers, push; the spec must read done; a push main refuses
-                                           starts again from the fetch; prints landed <sha8>
-  ready --text "<done line>" [--size S]     a lead hands its landing to its box's daemon: state landing, bm-ready
-                                           <path>; the daemon runs land and done and wakes the lead only when land
-                                           refuses, and once at the end; refused off this box, without a thread,
-                                           dirty, with operator mail, a second time, or when the daemon is older
-  ready --cancel                           withdraw the request: the daemon cancels a running step; a step that
-                                           had pushed still gets done and the final wake
-  result find <kind> [--commit C] [--model M] [--json] [-- args...]
-                                           print the result of kind at the commit's tree, without --model every
-                                           model's (exit 3 when none)
-  result record <kind> --ok|--fail [--commit C] [--model M [--base B]] [--output FILE|-] [-- args...]
-                                           record a result of kind at the commit's tree
-  lock-lease acquire <slot> [--ttl D]      take a place in a slot and print its key (exit 3 when busy)
-  lock-lease renew <key> [--ttl D]         extend a held lease
-  lock-lease release <key>                 give back a held lease
-  lock-lease run <slot> [--ttl D] -- <cmd...>
-                                           hold a lease while a command runs; exit with its code
-  routine list [--json]                    the repo's kinds with their instances and queue depth
-  routine status [<kind>] [--json]         a kind's (or every kind's) instances with state and model
-  routine queue <kind> [--commit C] [--model M] [--effort E] [--rerun] [--again] [--text T] [-- args...]
-                                           queue a job (a deterministic kind answers from a recorded result; a
-                                           review for a branch that has one is refused without --again)
-  routine wait <job id> [--timeout D]      wait for a job's reply; print its output, exit 0 ok / 1 fail / 5 timeout
-  routine run <kind> [--commit HEAD] [--model M] [--effort E] [--here] [--rerun] [--text T] [-- args...]
-                                           run a kind on this worktree's HEAD (its tree clean) and record its
-                                           result, a deterministic kind answering from a recorded one; with no
-                                           hub it runs and records nothing; ends with <kind> ok|fail t:<tree8>;
-                                           exit 0 ok / 1 fail
-  spec list [--repo R] [--status S] [--json]
-                                           the repo's specs, one row each (id, status, size, kind, lens, title)
-  spec next-id [--repo R] [--count N] [--peek]
-                                           claim the repo's next spec id (a block of N) on the mesh
-  spec set --id NNN[,NNN...] --status S [--repo R] [--from A,B] [--field K=V]... [--land]
-                                           set specs' status and fields (--from refuses another status); --land
-                                           lands the edit on main in one commit, from a bmesh worktree
-  spec template [--repo R]                 print the half-pager (the repo's .bmesh/briefs/half-pager.md, else embedded)
-  spec rulings                             print the fixer's rulings, which a spec's review holds it to
-  spec steps [<NNN>] [--repo R] [--tick N,N [--note W] | --check [--wait D]]
-                                           a landed spec's steps for the operator, or with no id every open one;
-                                           --tick records steps done on the hub, --check runs their checks
-  spec verified [--commit C]              print the verified line from the results for HEAD's tree, or C's (exit 3
-                                           when none); land puts it on the landed commit
+setup and run:
+  init [--hub URL --invite CODE] [--role admin|worker|secure] [--runner t3|claude] [--service] [--force] [--no-repo]
+                                  set this box up: config.toml, its box key, and the repo it runs in on the
+                                  registry; with --hub, join that hub with a one-time invite code (an approval
+                                  key in the Keychain on an admin or secure box); --service writes the unit
+                                  that runs bmesh serve (systemd, launchd, or the schtasks lines on Windows)
+  serve [--hub] [--listen ADDR] [--console-listen ADDR] [--check] [--restart [--detach]]
+                                  run this box's daemon, and the hub on [hub] listen when this box is the
+                                  hub (one box, or --hub); the console on a loopback listener; imports a v1
+                                  box on its first start; --check validates the config (exit 0 or 78);
+                                  --restart runs serve as a child, started again after each exit but 78
+  update [--latest] [--notice] [--write-plugin]
+                                  build what [update] track follows over this binary; --notice prints the
+                                  daemon's behind-main notice; --write-plugin writes the embedded plugin
+  t3 login [--status] [--server URL] [--callback-port N] [--timeout D]
+                                  sign bmesh in to this box's T3 (t3-token.json beside the config)
+  version | help [command]
+
+visibility:
+  status [path] [--all] [--json]  the mesh: leads and their trees, boxes (online, CPU/RAM/disk, version, T3
+                                  sign-in), approvals waiting, uncloned repos, plugin drift; with a path,
+                                  that node's state, inbox and events
+
+workflow:
+  ideate <repo> [--idea] [--model M] [--effort E] [--context T|-] [--force]
+                                  run a proposal round on the repo's host (another box's through the hub)
+  spec list|next-id|set|template|steps|verified ...
+                                  the repo's specs (see bmesh help spec)
+  build <repo> <NNN>... [--model M] [--effort E] [--family F] [--hold land|now] [--context T|-] [--force]
+                                  start a lead per spec on the repo's host (another box's through the hub)
+  land [--sync] [--cancel] [--spec NNN] [--size XS|S|M|L] [--text "<done line>"]
+                                  a lead hands its landing to its box's daemon; --cancel withdraws it;
+                                  --sync lands this worktree's branch here and now
+  hold <path> [--gate land|now] --text T
+                                  hold a lead: land refuses it (now: stop at its next inbox read)
+  release <path> [--text T]       lift a lead's hold and wake it
+  fix [--repo R] [--model M] [--effort E]
+                                  start the fixer on the repo's pending feedback
+
+fleet:
+  repo list|show|add|edit|remove|import|export|sync|scaffold|prune|release ...
+                                  the hub's repo registry and what acts on its checkouts
+  box list|here|notes|invite|approve|deny|revoke ...
+                                  the boxes on the mesh and the approvals waiting on this one
+
+agent plumbing:
+  node whoami|event|send|inbox|stop|forget|executor|feedback|context|usage|setup ...
+                                  what a session reports and reads, as its node
+  routine list|status|run|queue|wait|result ...
+                                  the repo's routine kinds: run inline, queue fresh, recorded results
+  lease acquire|renew|release|force-release|run ...
+                                  hub-clock mutex leases
 `
+
+// helpTopics are the per-command usage lines `help <command>` prints.
+var helpTopics = map[string]string{
+	"spec": `  spec list [--repo R] [--status S] [--json]
+  spec next-id [--repo R] [--count N]
+  spec set --id NNN[,NNN] --status S [--repo R] [--from A,B] [--field K=V]... [--land]
+  spec template [--repo R]
+  spec steps [NNN] [--repo R] [--tick N,N [--note W]]
+  spec verified [--commit C] [--repo R]
+`,
+	"repo": `  repo list [--json] | repo show <name> [--json]
+  repo add <name> --path P [--mode M] [--remote U] [--host B] [--key value]...
+  repo edit <name> key=value...
+  repo remove <name>
+  repo import <repos.toml> | repo export
+  repo sync [<name>] [--dry-run]
+  repo scaffold <name> [--check]
+  repo prune [<name>] [--apply]
+  repo release <name> [--minor|--patch] [--dry-run]
+`,
+	"box": `  box list [--json] | box here | box notes [--json]
+  box invite <name> [--role worker|secure|admin] [--ttl D]
+  box approve [<id>] | box deny [<id>]
+  box revoke <name>
+`,
+	"node": `  node whoami
+  node event started|progress|ask|blocked|stopped|done [--text T] [--commit SHA]
+  node send <path> <text|->
+  node inbox [--peek] [--json]
+  node stop <path> [--text T]
+  node forget <path>
+  node executor new --name N [--base REF] [--model M] | executor list | executor remove <name> [--force]
+  node feedback add "<text>" [--where W] [--fixed SHA] | feedback list [<family>] | feedback drain <family>
+  node context [--json]
+  node usage [<path>] [--since D] [--repo R] [--json]
+  node setup [--check] [--force]
+`,
+	"routine": `  routine list [--json]
+  routine status [<kind>] [--json]
+  routine run <kind> [--commit C] [--model M] [-- args]
+  routine queue <kind> [--commit C] [--model M] [-- args]
+  routine wait <job> [--timeout D]
+  routine result find <kind> [--commit C] [-- args] | result record <kind> --ok|--fail [--commit C] [--model M] [--output F|-]
+`,
+	"lease": `  lease acquire <slot> [--ttl D]
+  lease renew <slot> [--ttl D]
+  lease release <slot>
+  lease force-release <slot>
+  lease run <slot> [--ttl D] -- <cmd...>
+`,
+}
 
 // exitErr carries an exit code and the message printed as "bmesh: <msg>".
 type exitErr struct {
@@ -278,25 +159,16 @@ type app struct {
 	node           string
 	json           bool
 	cfg            *config.Config
-	client         *mesh.Client
-	hint           string // the revision hint, printed once after the command's output
-	measure        bool   // the command ends with this session's context line when it is owed one (094)
-	self           string // the node identity resolved from this checkout, "" before or without one
+	hc             *hubclient.Client // the operator's (or BMESH_TOKEN's) client, once made
+	self           string            // the node identity resolved from this checkout, "" before or without one
+	measure        bool              // the command ends with this session's context line when it is owed one
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	a := &app{stdin: stdin, stdout: stdout, stderr: stderr}
-	defer func() {
-		if a.client != nil {
-			a.client.Close()
-		}
-	}()
 	code := a.report(a.dispatch(args))
-	if a.hint != "" {
-		fmt.Fprintln(stderr, a.hint)
-	}
 	if a.measure {
 		if line := a.contextLine(); line != "" {
 			fmt.Fprintln(stderr, line)
@@ -317,134 +189,92 @@ func (a *app) report(err error) int {
 		}
 		return ee.code
 	}
-	if errors.As(err, new(*gitwork.Refused)) {
-		fmt.Fprintf(a.stderr, "bmesh: %s\n", err)
+	fmt.Fprintf(a.stderr, "bmesh: %s\n", err)
+	switch {
+	case errors.As(err, new(*gitwork.Refused)), errors.Is(err, hubclient.ErrForbidden), errors.Is(err, hubclient.ErrConflict):
 		return exitRefused
 	}
-	fmt.Fprintf(a.stderr, "bmesh: %s\n", err)
 	return exitError
+}
+
+// commands is every top-level command.
+func commands() map[string]func(a *app, args []string) error {
+	return map[string]func(a *app, args []string) error{
+		"init": (*app).cmdInit, "serve": (*app).cmdServe, "update": (*app).cmdUpdate, "t3": (*app).cmdT3,
+		"version": (*app).cmdVersion, "help": (*app).cmdHelp, "status": (*app).cmdStatus,
+		"ideate": (*app).cmdIdeate, "spec": (*app).cmdSpec, "build": (*app).cmdBuild, "land": (*app).cmdLand,
+		"hold": (*app).cmdHold, "release": (*app).cmdRelease, "fix": (*app).cmdFix,
+		"repo": (*app).cmdRepo, "box": (*app).cmdBox, "node": (*app).cmdNode, "routine": (*app).cmdRoutine,
+		"lease": (*app).cmdLease,
+	}
+}
+
+// needsNoSetup are the commands that run before or without a set-up box:
+// the session hook's (box here, update --notice) never refuse.
+func needsNoSetup(cmd string, rest []string) bool {
+	switch cmd {
+	case "init", "help", "version", "t3":
+		return true
+	case "box":
+		return len(rest) > 0 && rest[0] == "here"
+	case "update":
+		return slices.Contains(rest, "--notice") || slices.Contains(rest, "--write-plugin")
+	case "node":
+		return len(rest) > 0 && rest[0] == "context"
+	case "serve":
+		return slices.Contains(rest, "--check")
+	}
+	return false
 }
 
 func (a *app) dispatch(args []string) error {
 	fs := a.flags("bmesh")
+	version := fs.Bool("version", false, "print the version")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(a.stdout, usage)
+			fmt.Fprint(a.stdout, usageText)
 			return nil
 		}
 		return fail(exitUsage, "%v", err)
 	}
 	rest := fs.Args()
+	if *version {
+		return a.cmdVersion(nil)
+	}
 	if len(rest) == 0 {
-		fmt.Fprint(a.stderr, usage)
+		fmt.Fprint(a.stderr, usageText)
 		return fail(exitUsage, "")
 	}
 	cmd, rest := rest[0], rest[1:]
-	// hosts --here runs from a session hook: it reads one file and never
-	// sets the box up or refuses, so a session on a box without bmesh set
-	// up opens as silently as one with [hosts] off.
-	// So does update --notice, beside it in the same hook.
-	here := cmd == "hosts" && slices.Contains(rest, "--here") || cmd == "update" && slices.Contains(rest, "--notice")
-	// Every other command tells a session it can measure its context once
-	// it crosses a nudge; context prints it itself, and the daemons and
-	// the session hook's commands run outside any turn.
-	a.measure = !here && !slices.Contains([]string{"context", "serve", "hub"}, cmd)
-	if cmd != "init" && cmd != "help" && cmd != "version" && cmd != "context" && cmd != "plugin" && !here {
-		if err := a.ensureSetup(rest); err != nil {
+	f, ok := commands()[cmd]
+	if !ok {
+		return fail(exitUsage, "unknown command %q (run `bmesh help`)", cmd)
+	}
+	hook := cmd == "box" && len(rest) > 0 && rest[0] == "here" || cmd == "update" && slices.Contains(rest, "--notice")
+	a.measure = !hook && cmd != "serve" && !(cmd == "node" && len(rest) > 0 && rest[0] == "context")
+	if !needsNoSetup(cmd, rest) {
+		if err := a.ensureSetup(); err != nil {
 			return err
 		}
 	}
-	switch cmd {
-	case "init":
-		return a.cmdInit(rest)
-	case "repos":
-		return a.cmdRepos(rest)
-	case "whoami":
-		return a.cmdWhoami(rest)
-	case "context":
-		return a.cmdContext(rest)
-	case "usage":
-		return a.cmdUsage(rest)
-	case "started", "progress", "blocked", "ask", "done":
-		return a.cmdEvent(cmd, rest)
-	case "send":
-		return a.cmdSend(rest)
-	case "inbox":
-		return a.cmdInbox(rest)
-	case "thread-status":
-		return a.cmdThreadStatus(rest)
-	case "mesh-status":
-		return a.cmdMeshStatus(rest)
-	case "watch":
-		return a.cmdWatch(rest)
-	case "lead":
-		return a.cmdLead(rest)
-	case "ideate":
-		return a.cmdIdeate(rest)
-	case "build":
-		return a.cmdBuild(rest)
-	case "release":
-		return a.cmdRelease(rest)
-	case "fix":
-		return a.cmdFix(rest)
-	case "hold":
-		return a.cmdHold(rest)
-	case "unhold":
-		return a.cmdUnhold(rest)
-	case "held":
-		return a.cmdHeld(rest)
-	case "feedback":
-		return a.cmdFeedback(rest)
-	case "scaffold":
-		return a.cmdScaffold(rest)
-	case "serve":
-		return a.cmdServe(rest)
-	case "hub":
-		return a.cmdHub(rest)
-	case "land":
-		return a.cmdLand(rest)
-	case "ready":
-		return a.cmdReady(rest)
-	case "result":
-		return a.cmdResult(rest)
-	case "lock-lease":
-		return a.cmdLease(rest)
-	case "routine":
-		return a.cmdRoutine(rest)
-	case "spec":
-		return a.cmdSpec(rest)
-	case "executor":
-		return a.cmdExecutor(rest)
-	case "node":
-		return a.cmdNode(rest)
-	case "t3":
-		return a.cmdT3(rest)
-	case "version":
-		return a.cmdVersion(rest)
-	case "update":
-		return a.cmdUpdate(rest)
-	case "plugin":
-		return a.cmdPlugin(rest)
-	case "config":
-		return a.cmdConfig(rest)
-	case "hosts":
-		return a.cmdHosts(rest)
-	case "sync":
-		return a.cmdSync(rest)
-	case "prune":
-		return a.cmdPrune(rest)
-	case "setup":
-		return a.cmdSetup(rest)
-	case "help":
-		return a.cmdHelp(rest)
+	return f(a, rest)
+}
+
+// ensureSetup refuses (exit 3) a box bmesh init hasn't set up.
+func (a *app) ensureSetup() error {
+	p := a.configFile()
+	if _, err := os.Stat(config.SetupFlag(p)); err == nil {
+		return nil
 	}
-	return fail(exitUsage, "unknown command %q (run `bmesh help`)", cmd)
+	if _, err := os.Stat(p); err == nil {
+		return nil
+	}
+	return fail(exitRefused, "this box isn't set up: run bmesh init")
 }
 
 // flags returns a FlagSet that reports errors through exit code 2 and has
 // the global flags (--config, --node, --json) bound, so they are accepted
-// before or after the subcommand. The config is loaded lazily, after the
-// subcommand's flags are parsed, so a --config given late still counts.
+// before or after the subcommand.
 func (a *app) flags(name string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -483,19 +313,22 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-// cmdHelp prints the usage text, or with words only the entries of the
-// command they begin (`help executor` prints every executor entry).
+// cmdHelp prints the usage text, or a command's own lines.
 func (a *app) cmdHelp(words []string) error {
 	if len(words) == 0 {
-		fmt.Fprint(a.stdout, usage)
+		fmt.Fprint(a.stdout, usageText)
+		return nil
+	}
+	if t, ok := helpTopics[words[0]]; ok {
+		fmt.Fprint(a.stdout, t)
 		return nil
 	}
 	var b strings.Builder
 	in := false
-	for _, line := range strings.SplitAfter(usage, "\n") {
+	for _, line := range strings.SplitAfter(usageText, "\n") {
 		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") {
 			f := strings.Fields(line)
-			in = len(f) >= len(words) && slices.Contains(strings.Split(f[0], "|"), words[0]) && slices.Equal(f[1:len(words)], words[1:])
+			in = len(f) > 0 && slices.Contains(strings.Split(f[0], "|"), words[0])
 		} else if !strings.HasPrefix(line, "   ") {
 			in = false
 		}
@@ -510,8 +343,6 @@ func (a *app) cmdHelp(words []string) error {
 	return nil
 }
 
-// flagMeanings lists a subcommand's own flags with their meanings, one per
-// line, each line starting with a newline.
 func flagMeanings(fs *flag.FlagSet) string {
 	var b strings.Builder
 	fs.VisitAll(func(f *flag.Flag) {
@@ -522,8 +353,6 @@ func flagMeanings(fs *flag.FlagSet) string {
 	return b.String()
 }
 
-// ownFlags names the flags a subcommand adds to the global ones, as
-// " [--a] [--b]", or "" when it has none.
 func ownFlags(fs *flag.FlagSet) string {
 	var b strings.Builder
 	fs.VisitAll(func(f *flag.Flag) {
@@ -534,125 +363,46 @@ func ownFlags(fs *flag.FlagSet) string {
 	return b.String()
 }
 
-func (a *app) loadConfig() error {
-	if a.cfg != nil {
-		return nil
-	}
-	p := a.configPath
-	if p == "" {
-		p = config.Path()
-	}
-	cfg, err := config.Load(p)
+// printJSON writes v as one line of JSON.
+func (a *app) printJSON(v any) error {
+	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	for _, l := range cfg.Ignored() {
-		fmt.Fprintln(a.stderr, l)
-	}
-	a.cfg = cfg
+	fmt.Fprintln(a.stdout, string(b))
 	return nil
 }
 
-// noHubError is connect's error when no server answers at the hub's
-// address (nats.ErrNoServers): bmesh serve isn't running the embedded hub,
-// or [mesh] nats has no server. It reports as err; routine run runs on
-// without a hub.
-type noHubError struct {
-	addr string // the hub's address, without nats://
-	err  error
-}
-
-func (e *noHubError) Error() string { return e.err.Error() }
-func (e *noHubError) Unwrap() error { return e.err }
-
-// connect loads the config and dials the hub ([mesh] nats, else the hub
-// bmesh serve embeds on [mesh] listen); name labels the connection. Once
-// connected it reads the revision hint, which run prints after the
-// command's output, when the daemon runs another build. A hub no server
-// answers for is a *noHubError.
-func (a *app) connect(ctx context.Context, name string) error {
-	if a.client != nil {
-		return nil
+// sub dispatches a command's subcommands.
+func (a *app) sub(name string, args []string, subs map[string]func([]string) error) error {
+	if len(args) == 0 {
+		return fail(exitUsage, "usage: bmesh %s <%s> (see `bmesh help %s`)", name, strings.Join(sortedKeys(subs), "|"), name)
 	}
-	if err := a.loadConfig(); err != nil {
-		return err
-	}
-	token, err := a.cfg.Token()
-	if err != nil {
-		return fmt.Errorf("token: %w", err)
-	}
-	url, embedded := a.cfg.HubURL()
-	domain := a.cfg.Mesh.Domain
-	if embedded {
-		domain = "hub" // the embedded server's domain, as serve dials it
-		if _, port, err := net.SplitHostPort(a.cfg.Mesh.Listen); err == nil && port == "0" {
-			return fail(exitError, "[mesh] listen %s lets bmesh serve pick a port, which the CLI can't know: give it one, or set [mesh] nats", a.cfg.Mesh.Listen)
-		}
-	}
-	c, err := mesh.Connect(ctx, url, token, domain, "bmesh/"+name, false)
-	if errors.Is(err, nats.ErrNoServers) {
-		addr := strings.TrimPrefix(url, "nats://")
-		if embedded {
-			err = fail(exitError, "no hub at %s: is bmesh serve running?", addr)
-		}
-		return &noHubError{addr: addr, err: err}
-	}
-	if err != nil {
-		return err
-	}
-	a.client = c
-	a.versionHint(ctx)
-	return nil
-}
-
-// errNoNode is identity's error when no node resolves.
-var errNoNode = fail(exitUsage, "no node for this directory; pass --node or set BMESH_NODE")
-
-// givenNode is the node path --node, else BMESH_NODE, names; "" for none.
-func (a *app) givenNode() string { return cmp.Or(a.node, os.Getenv("BMESH_NODE")) }
-
-// identity resolves this node's path: --node, else BMESH_NODE, else the
-// registered node whose worktree is this checkout on this host. It connects.
-func (a *app) identity(ctx context.Context, cmd string) (mesh.Path, error) {
-	if given := a.givenNode(); given != "" {
-		p, err := mesh.ParsePath(given)
-		if err != nil {
-			return nil, fail(exitUsage, "node %q: %v", given, err)
-		}
-		return p, a.connect(ctx, p.String())
-	}
-	if err := a.connect(ctx, cmd); err != nil {
-		return nil, err
-	}
-	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		return nil, errNoNode
-	}
-	n, ok, err := mesh.NodeForWorktree(ctx, a.client, strings.TrimSpace(string(top)), a.cfg.HostName())
-	if err != nil {
-		return nil, err
-	}
+	f, ok := subs[args[0]]
 	if !ok {
-		return nil, errNoNode
+		return fail(exitUsage, "unknown %s command %q (want %s)", name, args[0], strings.Join(sortedKeys(subs), ", "))
 	}
-	a.self = n.Path
-	return mesh.ParsePath(n.Path)
+	return f(args[1:])
 }
 
-// identityOrHost is identity for commands a person may run outside any node
-// (result, lease): when no node resolves it acts as this host's name.
-func (a *app) identityOrHost(ctx context.Context, cmd string) (string, error) {
-	p, err := a.identity(ctx, cmd)
-	if errors.Is(err, errNoNode) {
-		return a.cfg.HostName(), nil
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
 	}
-	if err != nil {
-		return "", err
-	}
-	return p.String(), nil
+	slices.Sort(out)
+	return out
 }
 
-// cmdCtx bounds a one-shot command.
-func cmdCtx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), time.Minute)
+// readWords is the operator's words a flag gives, trimmed; - reads them
+// from stdin.
+func (a *app) readWords(v string) (string, error) {
+	if v == "-" {
+		b, err := io.ReadAll(a.stdin)
+		if err != nil {
+			return "", fmt.Errorf("read stdin: %w", err)
+		}
+		v = string(b)
+	}
+	return strings.TrimSpace(v), nil
 }

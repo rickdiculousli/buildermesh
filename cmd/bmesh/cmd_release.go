@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/gitfetch"
 	"github.com/rickdiculousli/buildermesh/internal/gitwork"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
+	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
-const releaseUsage = "usage: bmesh release <repo> [--minor|--patch] [--dry-run]"
+const releaseUsage = "usage: bmesh repo release <repo> [--minor|--patch] [--dry-run]"
 
 // firstRelease is the version a repo with no release tag gets.
 const firstRelease = "v0.1.0"
@@ -74,8 +74,8 @@ type released struct {
 // the repo has feedback pending (heldBy, with no family of its own), and
 // while verify at the code head isn't ok (verifyMain). --dry-run prints
 // the tag and its message and tags nothing.
-func (a *app) cmdRelease(args []string) error {
-	fs := a.flags("release")
+func (a *app) repoRelease(args []string) error {
+	fs := a.flags("repo release")
 	minor := fs.Bool("minor", false, "bump the minor version, whatever kinds the specs are")
 	patch := fs.Bool("patch", false, "bump the patch version, whatever kinds the specs are")
 	dry := fs.Bool("dry-run", false, "print the tag and its message; tag and push nothing")
@@ -89,24 +89,21 @@ func (a *app) cmdRelease(args []string) error {
 	if err := a.loadConfig(); err != nil {
 		return err
 	}
-	name, repoPath, err := a.cfg.RepoPath(pos[0])
-	if err != nil {
-		return fail(exitUsage, "%v", err)
-	}
-	row, ok := a.cfg.Repos[name]
-	if !ok {
-		return fail(exitUsage, "%s is not in repos.toml; a release needs its row (verify, remote)", name)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
+	row, err := a.repo(ctx, pos[0])
+	if err != nil {
+		return err
+	}
+	repoPath := repoDir(row)
 	ref, origin := "main", gitwork.HasOrigin(ctx, repoPath)
 	if origin {
-		if _, err := gitIn(ctx, repoPath, gitfetch.Args("--quiet", "--tags", "origin")...); err != nil {
+		if _, err := gitOut(ctx, repoPath, "fetch", "--quiet", "--tags", "origin"); err != nil {
 			return err
 		}
 		ref = "origin/main"
 	}
-	head, err := a.codeHead(row.Name, repoPath, ref)
+	head, err := selfupdate.CodeHead(repoPath, ref, codePaths(row, a.cfg.Spec.Glob))
 	if err != nil {
 		return err
 	}
@@ -117,12 +114,12 @@ func (a *app) cmdRelease(args []string) error {
 	revs := ref
 	if last != "" {
 		revs = last + ".." + ref
-		code, err := gitIn(ctx, repoPath, append([]string{"rev-list", "-1", revs, "--"}, a.codePaths(row.Name)...)...)
+		code, err := gitOut(ctx, repoPath, append([]string{"rev-list", "-1", revs, "--"}, codePaths(row, a.cfg.Spec.Glob)...)...)
 		if err != nil {
 			return err
 		}
 		if code == "" {
-			tagged, err := gitIn(ctx, repoPath, "rev-parse", "--verify", last+"^{commit}")
+			tagged, err := gitOut(ctx, repoPath, "rev-parse", "--verify", last+"^{commit}")
 			if err != nil {
 				return err
 			}
@@ -149,7 +146,7 @@ func (a *app) cmdRelease(args []string) error {
 	for _, l := range landings {
 		n, _ := strconv.Atoi(l.ID)
 		s, ok := spec.Find(specs, n)
-		if _, err := gitIn(ctx, repoPath, "merge-base", "--is-ancestor", l.At, head); err != nil {
+		if _, err := gitOut(ctx, repoPath, "merge-base", "--is-ancestor", l.At, head); err != nil {
 			continue
 		}
 		ids = append(ids, l.ID)
@@ -162,17 +159,20 @@ func (a *app) cmdRelease(args []string) error {
 		feature := slices.ContainsFunc(landed, func(s *spec.Spec) bool { return s.Fields["kind"] == "feature" })
 		tag = r.next(*minor || (feature && !*patch)).String()
 	}
-	if err := a.connect(ctx, "release"); err != nil {
-		return err
-	}
-	hold, err := a.heldBy(ctx, row.Name, "")
+	c, err := a.hub()
 	if err != nil {
 		return err
 	}
-	if hold != nil {
-		return fail(exitRefused, "%s", hold.line())
+	nodes, err := c.ListNodes(ctx, store.NodeFilter{Repo: row.Name})
+	if err != nil {
+		return err
 	}
-	if err := a.verifyMain(ctx, row, repoPath, ref, head, a.stderr, false, "release once main is green"); err != nil {
+	if hold, err := a.familyGate(ctx, c, row.Name, "", nodes); err != nil {
+		return err
+	} else if hold != "" {
+		return fail(exitRefused, "held: %s", hold)
+	}
+	if err := a.verifyMain(ctx, c, row, repoPath, a.stderr, false); err != nil {
 		return err
 	}
 	msg := releaseMessage(row.Name, tag, last, landed)
@@ -187,14 +187,14 @@ func (a *app) cmdRelease(args []string) error {
 		fmt.Fprintf(a.stdout, "would release %s %s at %s (%s); --dry-run tags nothing\n\n%s\n", row.Name, tag, head[:8], specList(ids), msg)
 		return nil
 	}
-	if _, err := gitIn(ctx, repoPath, "tag", "--annotate", "--message", msg, "--end-of-options", tag, head); err != nil {
+	if _, err := gitOut(ctx, repoPath, "tag", "--annotate", "--message", msg, "--end-of-options", tag, head); err != nil {
 		return err
 	}
 	if origin {
-		if _, err := gitIn(ctx, repoPath, "push", "--quiet", "origin", "refs/tags/"+tag); err != nil {
+		if _, err := gitOut(ctx, repoPath, "push", "--quiet", "origin", "refs/tags/"+tag); err != nil {
 			// A tag origin doesn't have isn't a release; the next run
 			// starts again.
-			_, _ = gitIn(context.WithoutCancel(ctx), repoPath, "tag", "--delete", tag)
+			_, _ = gitOut(context.WithoutCancel(ctx), repoPath, "tag", "--delete", tag)
 			return fmt.Errorf("pushing %s: %v", tag, err)
 		}
 		out.Pushed = true

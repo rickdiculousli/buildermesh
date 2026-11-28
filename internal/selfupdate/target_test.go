@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 // bareOrigin is a bare repo pushed from a work repo with one code commit,
@@ -19,8 +19,8 @@ func bareOrigin(t *testing.T) (origin, work string, push func()) {
 	t.Helper()
 	work, _ = repo(t, "one")
 	origin = filepath.Join(t.TempDir(), "origin.git")
-	meshtest.Git(t, filepath.Dir(origin), "init", "-q", "--bare", "-b", "main", origin)
-	push = func() { meshtest.Git(t, work, "push", "-q", "--tags", origin, "main") }
+	testutil.Git(t, filepath.Dir(origin), "init", "-q", "--bare", "-b", "main", origin)
+	push = func() { testutil.Git(t, work, "push", "-q", "--tags", origin, "main") }
 	push()
 	return origin, work, push
 }
@@ -31,12 +31,12 @@ var specs = CodePaths(nil, nil, "docs/proposals/{id}-*.md")
 // code commits a change outside the spec files in dir; ledger a spec file.
 func code(t *testing.T, dir, name string) string {
 	t.Helper()
-	return meshtest.CommitFiles(t, dir, map[string]string{name: name})
+	return testutil.CommitFiles(t, dir, map[string]string{name: name})
 }
 
 func ledger(t *testing.T, dir, name string) string {
 	t.Helper()
-	return meshtest.CommitFiles(t, dir, map[string]string{"docs/proposals/" + name + ".md": name})
+	return testutil.CommitFiles(t, dir, map[string]string{"docs/proposals/" + name + ".md": name})
 }
 
 // CodeHead and CodeSame read a row's code, and the routine kinds always;
@@ -50,8 +50,8 @@ func TestCodePathsIncludeSetupInputs(t *testing.T) {
 	if want := []string{"*.go", ":(glob)**/package-lock.json", AlwaysCode}; !slices.Equal(paths, want) {
 		t.Fatalf("paths %q, want %q", paths, want)
 	}
-	goFile := meshtest.CommitFiles(t, dir, map[string]string{"x.go": "package x\n"})
-	lock := meshtest.CommitFiles(t, dir, map[string]string{"web/package-lock.json": "{}\n"})
+	goFile := testutil.CommitFiles(t, dir, map[string]string{"x.go": "package x\n"})
+	lock := testutil.CommitFiles(t, dir, map[string]string{"web/package-lock.json": "{}\n"})
 	ledger(t, dir, "001-a")
 	if sha, err := CodeHead(dir, "HEAD", paths); err != nil || sha != lock {
 		t.Fatalf("head %s %v, want the lockfile commit %s", sha, err, lock)
@@ -80,7 +80,7 @@ func TestCodeHeadAndCodeSame(t *testing.T) {
 		}
 		return ok
 	}
-	goFile := meshtest.CommitFiles(t, dir, map[string]string{"internal/x/x.go": "package x\n"})
+	goFile := testutil.CommitFiles(t, dir, map[string]string{"internal/x/x.go": "package x\n"})
 	readme := code(t, dir, "README.md")
 	art := code(t, dir, "art/logo.svg")
 	spec := ledger(t, dir, "001-a")
@@ -96,11 +96,11 @@ func TestCodeHeadAndCodeSame(t *testing.T) {
 	if same(readme+"^{tree}", goFile+"~1^{tree}", listed) {
 		t.Fatal("CodeSame across the .go commit")
 	}
-	indexReadme := meshtest.CommitFiles(t, dir, map[string]string{"docs/proposals/README.md": "how\n"})
+	indexReadme := testutil.CommitFiles(t, dir, map[string]string{"docs/proposals/README.md": "how\n"})
 	if head(specs) != indexReadme || same(spec, indexReadme, specs) {
 		t.Fatal("without code, a README beside the spec files is code")
 	}
-	kind := meshtest.CommitFiles(t, dir, map[string]string{".bmesh/routines/verify.toml": "mode = \"inline\"\n"})
+	kind := testutil.CommitFiles(t, dir, map[string]string{".bmesh/routines/verify.toml": "mode = \"inline\"\n"})
 	if head(listed) != kind || same(indexReadme, kind, listed) {
 		t.Fatal("a routine kind is code whatever code says")
 	}
@@ -138,7 +138,7 @@ func TestFollowReleaseAndLatestOverATaggedOrigin(t *testing.T) {
 	}
 	// A tag, pushed: release follows it; a later untagged code commit and a
 	// ledger commit don't move it.
-	meshtest.Git(t, work, "tag", "-a", "-m", "v0.1.0", "v0.1.0", c1)
+	testutil.Git(t, work, "tag", "-a", "-m", "v0.1.0", "v0.1.0", c1)
 	c2 := code(t, work, "b")
 	ledger(t, work, "002-b")
 	push()
@@ -149,9 +149,9 @@ func TestFollowReleaseAndLatestOverATaggedOrigin(t *testing.T) {
 		t.Fatalf("latest past the tag %+v", tg)
 	}
 	// The newest release wins by version, not by name order.
-	meshtest.Git(t, work, "tag", "-a", "-m", "v0.10.0", "v0.10.0", c2)
-	meshtest.Git(t, work, "tag", "-a", "-m", "v0.9.0", "v0.9.0", c1)
-	meshtest.Git(t, work, "tag", "v0.11.0-rc1", c2) // a pre-release is no release
+	testutil.Git(t, work, "tag", "-a", "-m", "v0.10.0", "v0.10.0", c2)
+	testutil.Git(t, work, "tag", "-a", "-m", "v0.9.0", "v0.9.0", c1)
+	testutil.Git(t, work, "tag", "v0.11.0-rc1", c2) // a pre-release is no release
 	push()
 	if tg := follow(TrackRelease); tg != (Target{Commit: c2, Tag: "v0.10.0"}) {
 		t.Fatalf("newest %+v", tg)
@@ -163,7 +163,7 @@ func TestFollowReleaseAndLatestOverATaggedOrigin(t *testing.T) {
 
 func TestStandAndLabel(t *testing.T) {
 	dir, shas := repo(t, "one", "two", "three")
-	meshtest.Git(t, dir, "tag", "-a", "-m", "v0.1.0", "v0.1.0", shas[0])
+	testutil.Git(t, dir, "tag", "-a", "-m", "v0.1.0", "v0.1.0", shas[0])
 	for _, c := range []struct {
 		own, target string
 		want        Standing
@@ -211,7 +211,7 @@ func TestTaggedInstallResolvesItsCommit(t *testing.T) {
 
 	origin, work, push := bareOrigin(t)
 	c1 := code(t, work, "a")
-	meshtest.Git(t, work, "tag", "-a", "-m", "v0.2.0", "v0.2.0", c1)
+	testutil.Git(t, work, "tag", "-a", "-m", "v0.2.0", "v0.2.0", c1)
 	push()
 	t.Setenv("BMESH_UPSTREAM_URL", origin)
 	dir := UpstreamDir(t.TempDir())
@@ -258,7 +258,7 @@ func TestInstallBuildsTheTargetAndMovesBack(t *testing.T) {
 	log := fakeGo(t)
 	origin, work, push := bareOrigin(t)
 	c1 := code(t, work, "a")
-	meshtest.Git(t, work, "tag", "-a", "-m", "v0.1.0", "v0.1.0", c1)
+	testutil.Git(t, work, "tag", "-a", "-m", "v0.1.0", "v0.1.0", c1)
 	code(t, work, "b")
 	push()
 	dir, unlock, err := MainCheckout(origin, "", filepath.Join(t.TempDir(), "update"), "bm")

@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
+	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
 // NeedsSection is the heading a spec's steps for the operator live under.
@@ -173,16 +174,12 @@ func (s Step) Words() string {
 	return "[" + s.Box + "] " + s.Text
 }
 
-// Ticked is steps with the hub's ticks laid on: each tick on the first
-// step not yet ticked whose words it names; a tick no step names is
-// dropped.
-func Ticked(steps []Step, ticks []mesh.StepTick) []Step {
+// Ticked is steps with the hub's ticks laid on: each tick on the step of
+// its number (1-based); a tick past the last step is dropped.
+func Ticked(steps []Step, ticks []store.Step) []Step {
 	for _, t := range ticks {
-		for i := range steps {
-			if steps[i].Done == "" && steps[i].Words() == t.Step {
-				steps[i].Done, steps[i].Note = t.Done, t.Note
-				break
-			}
+		if i := t.StepNum - 1; i >= 0 && i < len(steps) && steps[i].Done == "" {
+			steps[i].Done, steps[i].Note = t.DoneAt.UTC().Format(time.RFC3339), t.Note
 		}
 	}
 	return steps

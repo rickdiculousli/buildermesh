@@ -11,14 +11,14 @@ import (
 	wsetup "github.com/rickdiculousli/buildermesh/internal/setup"
 )
 
-const setupUsage = "usage: bmesh setup [--check] [--force]"
+const setupUsage = "usage: bmesh node setup [--check] [--force]"
 
 // cmdSetup runs the cwd worktree's [setup] (its .bmesh/config.toml) when
 // its installs aren't current, and marks them current (wsetup.Ensure).
 // --check runs nothing and exits 1 when they are stale or missing; --force
 // runs it anyway. A worktree whose repo names no setup has nothing to do.
 func (a *app) cmdSetup(args []string) error {
-	fs := a.flags("setup")
+	fs := a.flags("node setup")
 	check := fs.Bool("check", false, "say whether the installs are current; exit 1 when stale or missing; run nothing")
 	force := fs.Bool("force", false, "run even when the installs are current")
 	pos, err := parse(fs, args)
@@ -28,7 +28,7 @@ func (a *app) cmdSetup(args []string) error {
 	if len(pos) != 0 || *check && *force {
 		return fail(exitUsage, setupUsage)
 	}
-	top, err := gitRev("--show-toplevel")
+	top, err := gitOut(context.Background(), ".", "rev-parse", "--show-toplevel")
 	if err != nil {
 		return fail(exitUsage, "bmesh setup runs in a worktree: %v", err)
 	}
@@ -59,13 +59,13 @@ func (a *app) cmdSetup(args []string) error {
 		if _, err := os.Stat(m); errors.Is(err, os.ErrNotExist) {
 			what = "missing"
 		}
-		fmt.Fprintf(a.stdout, "setup: %s (%s); run bmesh setup\n", what, s.Command)
+		fmt.Fprintf(a.stdout, "setup: %s (%s); run bmesh node setup\n", what, s.Command)
 		return fail(exitError, "")
 	}
 	start := time.Now()
 	ran, _, err := wsetup.Ensure(ctx, top, s, wsetup.Options{Always: *force, Out: a.stdout})
 	if se := (*wsetup.Error)(nil); errors.As(err, &se) {
-		return fail(exitError, "%s; its output is above: fix what it says (the command is [setup] in %s), then run bmesh setup again", se.Msg, kind.ConfigFile)
+		return fail(exitError, "%s; its output is above: fix what it says (the command is [setup] in %s), then run bmesh node setup again", se.Msg, kind.ConfigFile)
 	}
 	if err != nil {
 		return err

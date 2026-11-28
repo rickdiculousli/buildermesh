@@ -1,42 +1,40 @@
 package main
 
 import (
-	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
-	"strings"
+	"regexp"
+	"strconv"
 	"time"
 
+	"github.com/rickdiculousli/buildermesh/internal/auth"
+	"github.com/rickdiculousli/buildermesh/internal/boxd"
 	"github.com/rickdiculousli/buildermesh/internal/brief"
+	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/gitwork"
 	"github.com/rickdiculousli/buildermesh/internal/kind"
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
+	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
-const fixUsage = "usage: bmesh fix [--model M] [--effort E]"
+const fixUsage = "usage: bmesh fix [--repo R] [--family F] [--model M] [--effort E]"
 
-// fixStarted is what fix prints with --json: the fixer's node and session,
-// its model and family, and the host it runs on.
-type fixStarted struct {
-	leadStarted
-	Model  string `json:"model"`
-	Family string `json:"family"`
-	Host   string `json:"host"`
-}
+var fixerRE = regexp.MustCompile(`^(.*)-fix-(\d+)$`)
 
-// cmdFix starts the fix lead on bmesh's own repo (ownRepo): node, family
-// and path <repo>-fix-<N>, role fixer, on the row's host (over ssh, this
-// command's own form there, when that is another box), on Opus (or
-// --model) at [models] lead_effort (or --effort). Its brief, the embedded
-// fix template with no repo override, carries the rulings and points at
-// the fix skill. It refuses (exit 3) with no row holding bmesh's module and
-// while a fixer of that repo is live (neither done nor blocked), so the
-// queue has one writer.
+// cmdFix starts the fix lead on a repo's pending feedback: node and
+// family <repo>-fix-<N>, role fixer, on the row's host (another box's
+// through the hub), on Opus (or --model). Its brief is the embedded fix
+// template, which carries the rulings. It refuses beside a live fixer of
+// the repo, so the queue has one writer. The repo is --repo, else the one
+// bmesh is built from, else this directory's.
 func (a *app) cmdFix(args []string) error {
 	fs := a.flags("fix")
+	repoName := fs.String("repo", "", "the repo whose feedback the fixer rules on")
+	family := fs.String("family", "", "the build family whose feedback started it (the daemon's start)")
 	model := fs.String("model", "", "model the fixer runs on (default Opus)")
 	effort := fs.String("effort", "", "the fixer's effort (default [models] lead_effort)")
+	here := fs.Bool("here", false, "start it on this box, whatever the repo's host")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -44,47 +42,62 @@ func (a *app) cmdFix(args []string) error {
 	if len(pos) != 0 {
 		return fail(exitUsage, fixUsage)
 	}
-	if err := checkModel(*model); err != nil {
-		return err
-	}
 	if err := checkEffort(*effort); err != nil {
 		return err
 	}
 	if err := a.loadConfig(); err != nil {
 		return err
 	}
-	own := a.ownRepo()
-	if own == "" {
-		return fail(exitRefused, "refused: no registry row holds the module bmesh was built from")
-	}
-	row := a.cfg.Repos[own]
-	if row.Mode != "ship" {
-		return fail(exitRefused, "refused: %s is %s; builds are for ship repos only", own, row.Mode)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	if me := a.cfg.HostName(); row.Host != "" && row.Host != me {
-		return a.fixRemote(ctx, row.Host, *model, *effort)
-	}
-	_, repoPath, err := a.cfg.RepoPath(own)
-	if err != nil {
-		return fail(exitUsage, "%v", err)
-	}
-	if err := a.connect(ctx, "fix"); err != nil {
-		return err
-	}
-	n, err := a.nextFixer(ctx, own)
+	c, err := a.boxHub()
 	if err != nil {
 		return err
 	}
+	a.hc = c
+	if *repoName == "" {
+		*repoName = a.ownRepo(ctx)
+	}
+	row, err := a.repoFlag(ctx, *repoName)
+	if err != nil {
+		return err
+	}
+	if row.Mode != "ship" {
+		return fail(exitRefused, "refused: %s is %s; fixes are for ship repos only", row.Name, row.Mode)
+	}
+	if host := cmpOr(row.Host, a.cfg.BoxName()); host != a.cfg.BoxName() && !*here {
+		b, _ := json.Marshal(rpcArgsT{Model: *model, Effort: *effort})
+		return a.dispatchTo(ctx, c, host, boxd.RPCRequest{Op: "fix", Repo: row.Name, Family: *family, Args: b}, 2*time.Minute)
+	}
+	if a.cfg.Box.Role == auth.BoxSecure {
+		return fail(exitRefused, "refused: %s is a secure box; a fixer never runs on one", a.cfg.BoxName())
+	}
+	nodes, err := c.ListNodes(ctx, store.NodeFilter{Repo: row.Name})
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, x := range nodes {
+		m := fixerRE.FindStringSubmatch(x.Path)
+		if m == nil || m[1] != gitwork.RepoToken(row.Name) {
+			continue
+		}
+		if x.Role == auth.RoleFixer && live(x.State) {
+			return fail(exitRefused, "refused: fixer %s is %s; one fixer writes the queue", x.Path, x.State)
+		}
+		if k, _ := strconv.Atoi(m[2]); k > n {
+			n = k
+		}
+	}
+	repoPath := repoDir(row)
 	if err := gitwork.LevelMain(ctx, repoPath); err != nil {
 		return fail(exitRefused, "refused: %v", err)
 	}
 	if *model == "" {
 		*model = spec.Judges["opus"]
 	}
-	path := fmt.Sprintf("%s-fix-%d", mesh.RepoToken(own), n)
-	values := brief.RowValues(row, repoPath)
+	path := fmt.Sprintf("%s-fix-%d", gitwork.RepoToken(row.Name), n+1)
+	values := brief.RowValues(configRepo(row), repoPath)
 	values["node"], values["date"], values["plain_words"], values["rulings"] = path, time.Now().UTC().Format("2006-01-02"), brief.PlainWords, brief.Rulings
 	text, err := brief.Render("", "fix", values) // the rulings are bmesh's: no repo overrides them
 	if err != nil {
@@ -95,66 +108,35 @@ func (a *app) cmdFix(args []string) error {
 		return err
 	}
 	text = brief.WithSetup(text, brief.SetupStep(rc.Setup.Command, ""))
-	briefPath, err := writeBrief(path, text)
+	ss, err := a.startSession(ctx, c, sessionSpec{Path: path, Role: auth.RoleFixer, Family: cmpOr(*family, path), Repo: row, RepoPath: repoPath,
+		Model: *model, Effort: cmpOr(*effort, a.cfg.Models.LeadEffort), Title: fmt.Sprintf("[fix] %s: feedback", row.Name), Brief: text})
 	if err != nil {
 		return err
 	}
-	started, err := a.startLead(leadStart{Name: own, RepoPath: repoPath, BriefPath: briefPath, Model: *model, Effort: *effort,
-		Title: fmt.Sprintf("[fix] %s: feedback", own), Path: path, Family: path, Role: "fixer"})
-	if err != nil {
-		return err
-	}
-	out := fixStarted{leadStarted: started, Model: *model, Family: path, Host: a.cfg.HostName()}
 	if a.json {
-		return a.printJSON(out)
+		return a.printJSON(map[string]string{"path": path, "thread": ss.Thread, "model": *model, "host": a.cfg.BoxName()})
 	}
-	fmt.Fprintf(a.stdout, "fix: %s started (thread %s, %s, on %s)\n", path, started.Thread, *model, out.Host)
+	fmt.Fprintf(a.stdout, "fix: %s started (thread %s, %s, on %s)\n", path, ss.Thread, *model, a.cfg.BoxName())
 	return nil
 }
 
-// nextFixer refuses while a fixer of repo is live and otherwise returns
-// one past the highest <repo>-fix-<N> registered in bm-nodes (as a path or
-// a fix lead's family) or still holding feedback, so a fixer's family is
-// never joined by the next.
-func (a *app) nextFixer(ctx context.Context, repo string) (int, error) {
-	nodes, err := mesh.ListNodes(ctx, a.client)
+// ownRepo is the registry row whose checkout's go.mod declares the module
+// this binary was built from, "" for none.
+func (a *app) ownRepo(ctx context.Context) string {
+	m := buildModule()
+	if m == "" {
+		return ""
+	}
+	rs, err := a.repos(ctx)
 	if err != nil {
-		return 0, err
+		return ""
 	}
-	states, err := mesh.ReadAllStates(ctx, a.client)
-	if err != nil {
-		return 0, err
+	for _, r := range rs {
+		if modulePath(repoDir(r)+"/go.mod") == m {
+			return r.Name
+		}
 	}
-	pending, err := mesh.PendingFeedback(ctx, a.client)
-	if err != nil {
-		return 0, err
-	}
-	f := mesh.ReadFixers(nodes, states, pending, repo)
-	if f.Live.Path != "" {
-		return 0, fail(exitRefused, "refused: fixer %s is %s; one fixer writes the queue", f.Live.Path, cmp.Or(f.LiveState.State, "idle"))
-	}
-	return f.Next, nil
+	return ""
 }
 
-// fixRemote runs fix on host, the row's, and prints what it printed.
-func (a *app) fixRemote(ctx context.Context, host, model, effort string) error {
-	parts := []string{"bmesh", "fix"}
-	if a.json {
-		parts = append(parts, "--json")
-	}
-	if model != "" {
-		parts = append(parts, "--model", model)
-	}
-	if effort != "" {
-		parts = append(parts, "--effort", effort)
-	}
-	for i, p := range parts {
-		parts[i] = shellQuote(p)
-	}
-	out, err := ssh(ctx, host, strings.Join(parts, " "))
-	if err != nil {
-		return fmt.Errorf("fix on %s: %w", host, err)
-	}
-	_, err = a.stdout.Write(out)
-	return err
-}
+func modulePath(goMod string) string { return config.ModulePath(goMod) }

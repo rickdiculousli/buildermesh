@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
+	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
 // feedbackSeqRE finds the stream sequences a spec's from_feedback names: #<seq>.
@@ -37,7 +37,7 @@ func FixedSeqs(repo, ref string) (map[uint64]bool, error) {
 // the spec's status, or a fix commit names (fixed, from FixedSeqs), in
 // all's order: what is left to rule on. A pass that stopped between
 // landing a spec or a fix and draining its issue never does it twice.
-func OpenIssues(all []mesh.Feedback, repo string, specs []*Spec, fixed map[uint64]bool) []mesh.Feedback {
+func OpenIssues(all []store.Feedback, repo string, specs []*Spec, fixed map[uint64]bool) []store.Feedback {
 	named := map[uint64]bool{}
 	for n := range fixed {
 		named[n] = true
@@ -45,9 +45,9 @@ func OpenIssues(all []mesh.Feedback, repo string, specs []*Spec, fixed map[uint6
 	for _, s := range specs {
 		addSeqs(named, s.Fields["from_feedback"])
 	}
-	var out []mesh.Feedback
+	var out []store.Feedback
 	for _, f := range all {
-		if f.Repo == repo && !named[f.Seq] {
+		if f.Repo == repo && !named[uint64(f.Seq)] {
 			out = append(out, f)
 		}
 	}

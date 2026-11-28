@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 // repos is an origin with a v1 tag, a checkout of it on main, and peer, a
@@ -22,21 +22,21 @@ func newRepos(t *testing.T) repos {
 	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
 	root := t.TempDir()
 	r := repos{origin: filepath.Join(root, "origin.git"), box: filepath.Join(root, "box"), peer: filepath.Join(root, "peer")}
-	meshtest.Git(t, root, "init", "-q", "--bare", "-b", "main", r.origin)
-	meshtest.Git(t, root, "init", "-q", "-b", "main", r.peer)
-	meshtest.CommitFiles(t, r.peer, map[string]string{"a.txt": "one\n"})
-	meshtest.Git(t, r.peer, "remote", "add", "origin", r.origin)
-	meshtest.Git(t, r.peer, "tag", "v1")
-	meshtest.Git(t, r.peer, "push", "-q", "origin", "main", "v1")
-	meshtest.Git(t, root, "clone", "-q", r.origin, r.box)
+	testutil.Git(t, root, "init", "-q", "--bare", "-b", "main", r.origin)
+	testutil.Git(t, root, "init", "-q", "-b", "main", r.peer)
+	testutil.CommitFiles(t, r.peer, map[string]string{"a.txt": "one\n"})
+	testutil.Git(t, r.peer, "remote", "add", "origin", r.origin)
+	testutil.Git(t, r.peer, "tag", "v1")
+	testutil.Git(t, r.peer, "push", "-q", "origin", "main", "v1")
+	testutil.Git(t, root, "clone", "-q", r.origin, r.box)
 	return r
 }
 
 // land commits on peer and pushes it: origin's main moves ahead of box.
 func (r repos) land(t *testing.T) string {
 	t.Helper()
-	sha := meshtest.CommitFiles(t, r.peer, map[string]string{"b.txt": "two\n"})
-	meshtest.Git(t, r.peer, "push", "-q", "origin", "HEAD:main")
+	sha := testutil.CommitFiles(t, r.peer, map[string]string{"b.txt": "two\n"})
+	testutil.Git(t, r.peer, "push", "-q", "origin", "HEAD:main")
 	return sha
 }
 
@@ -97,7 +97,7 @@ func TestLevelMainIgnoresAnotherFetchsFetchHead(t *testing.T) {
 	if err := LevelMain(context.Background(), r.box); err != nil {
 		t.Fatalf("level: %v", err)
 	}
-	if got := meshtest.Git(t, r.box, "rev-parse", "HEAD"); got != top {
+	if got := testutil.Git(t, r.box, "rev-parse", "HEAD"); got != top {
 		t.Fatalf("main at %s, want origin's %s", got, top)
 	}
 	// The race happened: what it left is what a pull would have merged.
@@ -111,7 +111,7 @@ func TestLevelMainIgnoresAnotherFetchsFetchHead(t *testing.T) {
 func TestLevelMainRefusesLocalCommits(t *testing.T) {
 	r := newRepos(t)
 	r.land(t)
-	meshtest.CommitFiles(t, r.box, map[string]string{"c.txt": "mine\n"})
+	testutil.CommitFiles(t, r.box, map[string]string{"c.txt": "mine\n"})
 	err := LevelMain(context.Background(), r.box)
 	if err == nil || !strings.Contains(err.Error(), "main in "+r.box+" is not level with origin: git merge:") {
 		t.Fatalf("level: %v, want a refusal from the merge", err)
@@ -127,11 +127,11 @@ func TestLevelMainWritesNoFetchHead(t *testing.T) {
 		t.Fatalf("level on main: %v", err)
 	}
 	r.land(t)
-	meshtest.Git(t, r.box, "switch", "-q", "-c", "side")
+	testutil.Git(t, r.box, "switch", "-q", "-c", "side")
 	if err := LevelMain(context.Background(), r.box); err != nil {
 		t.Fatalf("level off main: %v", err)
 	}
-	if got := meshtest.Git(t, r.box, "rev-parse", "main"); got == top {
+	if got := testutil.Git(t, r.box, "rev-parse", "main"); got == top {
 		t.Fatal("main did not move off main")
 	}
 	if _, err := os.Stat(filepath.Join(r.box, ".git", "FETCH_HEAD")); !os.IsNotExist(err) {

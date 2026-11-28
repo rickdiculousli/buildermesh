@@ -1,14 +1,13 @@
-// Package usage puts every agent's token use on the mesh, per model call
-// (105): each box's daemon reads the Claude Code transcripts on its disk,
-// decides once per file which agent it is, and publishes the new calls to
-// the bm-usage stream; Read sums them per agent for `bmesh usage` and the
-// map. Unknown transcript lines are skipped: a missing number beats a
+// Package usage records every agent's token use on the hub: each box's
+// daemon reads the Claude Code transcripts on its disk, decides once per
+// file which agent it is, and adds the new calls as usage rows (one per
+// model per segment); Summarize sums rows per agent for `bmesh node
+// usage`. Unknown transcript lines are skipped: a missing number beats a
 // wrong one.
 package usage
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -34,45 +33,14 @@ type Mark struct {
 	Sub  string `json:"sub,omitempty"`
 }
 
-// Message is what one transcript file's pass publishes: its head and the
-// file's new calls and marks, at most maxCalls calls.
-type Message struct {
-	Agent   string `json:"agent"` // a node's path, or session.<host>.<session id>
-	Role    string `json:"role"`
-	Host    string `json:"host"`
-	Repo    string `json:"repo,omitempty"`
-	Session string `json:"session"`
-	File    string `json:"file"`           // the transcript, under <claude config dir>/projects
-	Sub     string `json:"sub,omitempty"`  // a subagent file's id
-	Desc    string `json:"desc,omitempty"` // and the Agent call's description
-	Calls   []Call `json:"calls,omitempty"`
-	Marks   []Mark `json:"marks,omitempty"`
-}
-
-// maxCalls is the most calls one message carries; a var for the tests.
+// maxCalls is the most calls one segment of a file carries; a var for the tests.
 var maxCalls = 500
 
 // Coordinator is the role of a session no node owns.
 const Coordinator = "coordinator"
 
-// token is what a subject token may be.
-var token = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-
 // SessionAgent names a coordinator session: session.<host>.<id>.
 func SessionAgent(host, id string) string { return "session." + host + "." + id }
-
-// subject is where m's agent publishes: bmusage.node.<path>, or
-// bmusage.session.<host>.<id>; "" when its names can't make one.
-func subject(agent string) string {
-	if rest, ok := strings.CutPrefix(agent, "session."); ok {
-		host, id, _ := strings.Cut(rest, ".")
-		if !token.MatchString(host) || !token.MatchString(id) {
-			return ""
-		}
-		return "bmusage.session." + host + "." + id
-	}
-	return "bmusage.node." + agent
-}
 
 // Short is how an agent prints: a session as session.<host>.<first 8>.
 func Short(agent string) string {
@@ -81,18 +49,6 @@ func Short(agent string) string {
 		return "session." + host + "." + id[:min(8, len(id))]
 	}
 	return agent
-}
-
-// QuotaReading is one provider's quota as the strip shows it and the stream
-// keeps it; ReadAt is when the command that produced it ran. FiveHour is nil
-// on a plan with no five-hour window.
-type QuotaReading struct {
-	Provider  string   `json:"provider"`
-	FiveHour  *float64 `json:"five_hour"`
-	Week      float64  `json:"week"`
-	FiveReset string   `json:"five_reset"`
-	WeekReset string   `json:"week_reset"`
-	ReadAt    string   `json:"read_at"`
 }
 
 // Tokens writes a count in three figures: 845, 18.8k, 303k, 42.2M, 416M.

@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -18,73 +17,35 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-type MeshConfig struct {
-	NATS      string
-	Domain    string
-	TokenFile string `toml:"token_file"`
-	Store     string
-	Listen    string
+// BoxConfig is this box: its name on the mesh (default the short host
+// name), its role (admin, worker or secure), whether its daemon clones
+// every absent ship repo, and where its approval key lives (keychain or
+// file; "" = keychain on macOS, file elsewhere).
+type BoxConfig struct {
+	Name      string
+	Role      string
+	AutoClone bool   `toml:"auto_clone"`
+	KeyStore  string `toml:"key_store"`
 }
 
-type HostConfig struct{ Name string }
+// BoxRoles are [box] role's values.
+var BoxRoles = []string{"admin", "worker", "secure"}
 
-// HubConfig is the server `bmesh hub` runs on this box (040): Role "" for
-// none (a single box's serve embeds the hub; a client dials another box's),
-// "hub" for the mesh's hub with JetStream, "leaf" for a leaf of it. Listen
-// is the client port, LeafListen the hub's leaf port, Remote the hub's leaf
-// URL a leaf dials, Store the hub's store ("" = <state dir>/hub/jetstream).
-// The sizes are as nats-server's config takes them ("8GB" is 8 GiB).
+// HubConfig is the hub: Listen is where serve runs it on this box (a
+// single box, or `serve --hub`), URL the hub a member box dials (set by
+// `init --hub`); TLSCert and TLSKey serve it over TLS off loopback and the
+// tailnet; AllowedHosts are Host headers it accepts besides its own.
 type HubConfig struct {
-	Role           string
-	Listen         string
-	LeafListen     string `toml:"leaf_listen"`
-	Remote         string
-	Store          string
-	MaxFileStore   string `toml:"max_file_store"`
-	MaxMemoryStore string `toml:"max_memory_store"`
+	Listen       string
+	URL          string
+	TLSCert      string   `toml:"tls_cert"`
+	TLSKey       string   `toml:"tls_key"`
+	AllowedHosts []string `toml:"allowed_hosts"`
 }
 
-// HubRoles are the [hub] role values.
-var HubRoles = []string{"", "hub", "leaf"}
-
-// HubStore is [hub] store, expanded, else <state dir>/hub/jetstream.
-func (c *Config) HubStore() string {
-	if c.Hub.Store != "" {
-		return c.Expand(c.Hub.Store)
-	}
-	return filepath.Join(StateDir(), "hub", "jetstream")
-}
-
-// ParseSize reads a byte size the way nats-server's config does: a whole
-// number with an optional suffix, k/m/g/t powers of 1000 and kb/mb/gb/tb
-// (or ki/kib...) powers of 1024, case-insensitive.
-func ParseSize(s string) (int64, error) {
-	t := strings.ToLower(strings.TrimSpace(s))
-	i := 0
-	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
-		i++
-	}
-	n, err := strconv.ParseInt(t[:i], 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("size %q: want a whole number with an optional unit (256MB, 8GB)", s)
-	}
-	mult := map[string]int64{"": 1, "k": 1e3, "m": 1e6, "g": 1e9, "t": 1e12}
-	for i, u := range []string{"k", "m", "g", "t"} {
-		p := int64(1) << (10 * (i + 1))
-		mult[u+"b"], mult[u+"i"], mult[u+"ib"] = p, p, p
-	}
-	m, ok := mult[strings.TrimSpace(t[i:])]
-	if !ok {
-		return 0, fmt.Errorf("size %q: unknown unit %q (want k, kb, m, mb, g, gb, t or tb)", s, t[i:])
-	}
-	return n * m, nil
-}
-
-// ServeConfig is the map's: where it listens, and StaleAfter, how old a
-// needs-you state grows before the map folds it away (0 = never).
+// ServeConfig is the console's listener: loopback only.
 type ServeConfig struct {
-	Listen     string
-	StaleAfter time.Duration
+	ConsoleListen string `toml:"console_listen"`
 }
 
 type RunnerConfig struct {
@@ -92,37 +53,23 @@ type RunnerConfig struct {
 	T3Server  string `toml:"t3_server"`       // this box's T3 0.1.0
 	T3Runtime string `toml:"t3_runtime_mode"` // auto | full-access
 	Worktrees string
-	Checkouts string // routine instances' checkouts
+	Checkouts string // routine jobs' checkouts
 	Claude    string // the claude command, split on spaces when run
-	MaxLeads  int    `toml:"max_leads"` // leads at once on this host; 0 = no cap
+	MaxLeads  int    `toml:"max_leads"` // leads at once on this box; 0 = no cap
 }
 
-// NotifyConfig is where the digest and the pushes go. Push lists the lead
-// events pushed at once (empty = none); MapURL is the map's URL for a push's
-// click-through ("" = none); CatchUp is how old a missed event may be and
-// still be pushed when the daemon starts.
+// NotifyConfig is where a push goes: an ntfy URL with its topic, or a
+// command.
 type NotifyConfig struct {
-	Ntfy        string
-	Command     string
-	DigestEvery time.Duration
-	Push        []string
-	MapURL      string
-	CatchUp     time.Duration
+	Ntfy    string
+	Command string
 }
 
-// DigestPeriod is how often the daemon writes a digest: DigestEvery, or an
-// hour when it is 0 or less.
-func (n NotifyConfig) DigestPeriod() time.Duration {
-	if n.DigestEvery <= 0 {
-		return time.Hour
-	}
-	return n.DigestEvery
-}
-
+// LivenessConfig is the daemon's session poll: a working node with no turn
+// for Grace is silent; PollEvery is the poll.
 type LivenessConfig struct {
 	Grace     time.Duration
 	PollEvery time.Duration
-	WakeEvery time.Duration
 }
 
 type SpecConfig struct{ Glob string }
@@ -145,28 +92,28 @@ func CheckEffort(e string) error {
 	return fmt.Errorf("effort %q: want one of %s", e, strings.Join(Efforts, ", "))
 }
 
-// StatusConfig: KeepDone is how long a done node shows in mesh-status (and
-// how long a stopped routine instance's node stays); ForgetDone is how long
-// any other done node stays on the mesh. 0 = forever.
-type StatusConfig struct{ KeepDone, ForgetDone time.Duration }
-
-// RoutinesConfig: KeepResults is bm-results' age limit; 0 = none.
-type RoutinesConfig struct{ KeepResults time.Duration }
-
-// QuotaConfig names the command whose JSON output the map's strip shows; ""
-// hides the strip. RemindTopic is the ntfy topic the daemon schedules each
-// used 5-hour window's reset reminder on ("" = no reminders).
-type QuotaConfig struct {
-	Command     string
-	RemindTopic string `toml:"remind_topic"`
+// RoutinesConfig: Enabled runs the routine worker on this box (off by
+// default on a secure box); KeepResults is how long results are kept.
+type RoutinesConfig struct {
+	Enabled     *bool // nil: on unless the box is secure
+	KeepResults time.Duration
 }
 
-// topicRE is an ntfy topic name.
-var topicRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+// RoutinesOn is whether this box runs routine jobs.
+func (c *Config) RoutinesOn() bool {
+	if c.Routines.Enabled != nil {
+		return *c.Routines.Enabled
+	}
+	return c.Box.Role != "secure"
+}
 
-// ConsoleConfig holds the thread link templates of the map, {thread} being
-// replaced by a lead's runner thread: ThreadURL for leads on this host, Hosts
-// by host name for leads on other hosts.
+// PruneConfig: a done node's worktree is kept After before auto-prune
+// removes it.
+type PruneConfig struct{ After time.Duration }
+
+// ConsoleConfig holds the thread link templates of the console, {thread}
+// being replaced by a lead's runner thread: ThreadURL for leads on this
+// box, Hosts by box name for leads on other boxes.
 type ConsoleConfig struct {
 	ThreadURL string `toml:"thread_url"`
 	Hosts     map[string]string
@@ -179,11 +126,10 @@ func ThreadLink(tmpl, thread string) string {
 }
 
 // UpdateConfig is the daemon's self-update: Repo names the registry row
-// whose main it builds itself from ("" = off). Without it, the daemon reads
-// the module's main every CheckEvery (0 = never) and writes the notice when
-// this binary is behind; Upstream also installs it. Track is what all of
-// them, and `bmesh update`, follow on main: the newest release tag
-// (release, the default) or the code head (latest).
+// whose main it builds itself from ("" = off: every CheckEvery it writes
+// the notice when behind the module's main; Upstream also installs it).
+// Track is what they and `bmesh update` follow on main: the newest release
+// tag (release, the default) or the code head (latest).
 type UpdateConfig struct {
 	Repo       string
 	CheckEvery time.Duration
@@ -193,37 +139,6 @@ type UpdateConfig struct {
 
 // Tracks are [update] track's values.
 var Tracks = []string{"release", "latest"}
-
-// HostsConfig is the hosts layer (boxes joined by the admin's roster):
-// nothing of it runs unless Enabled, which only `bmesh init --hosts` sets.
-// Admin marks the admin box, Secure a box that holds for the operator what
-// others ask of it, KeyStore where the admin or approval key lives
-// (keychain or file; "" = keychain on macOS, file elsewhere), PushModes
-// the registry modes whose rows a level pushes when this box is ahead (020;
-// nil = ship and fork).
-type HostsConfig struct {
-	Enabled   bool
-	Admin     bool
-	Secure    bool
-	KeyStore  string   `toml:"key_store"`
-	PushModes []string `toml:"push_modes"`
-}
-
-// KeyStoreKind is [hosts] key_store, else $BMESH_KEY_STORE (tests set it,
-// so no test reaches the real Keychain), else keychain on macOS and file
-// elsewhere.
-func (h HostsConfig) KeyStoreKind() string {
-	if h.KeyStore != "" {
-		return h.KeyStore
-	}
-	if k := os.Getenv("BMESH_KEY_STORE"); k == "keychain" || k == "file" {
-		return k
-	}
-	if goos == "darwin" {
-		return "keychain"
-	}
-	return "file"
-}
 
 // AddonsConfig is the optional parts compiled into bmesh that serve runs
 // on this box: Enable names them (empty = none), one of AddonNames each,
@@ -247,10 +162,10 @@ type T3DoneConfig struct {
 }
 
 // ContextConfig is [context]: the context a session hears about at the end
-// of a bmesh command (094). NudgeFrom is the first nudge (0 = off), then
-// one every NudgeEvery (0 = none between); from CompactFrom the advice is
-// to compact at a milestone, from CompactSoon at the next safe point
-// (0 = never). In tokens.
+// of a bmesh command. NudgeFrom is the first nudge (0 = off), then one
+// every NudgeEvery (0 = none between); from CompactFrom the advice is to
+// compact at a milestone, from CompactSoon at the next safe point (0 =
+// never). In tokens.
 type ContextConfig struct {
 	NudgeFrom   int `toml:"nudge_from"`
 	NudgeEvery  int `toml:"nudge_every"`
@@ -258,26 +173,21 @@ type ContextConfig struct {
 	CompactSoon int `toml:"compact_soon"`
 }
 
-// Config is the parsed config.toml plus the registry read from repos.toml
-// beside it. Path-valued fields are stored as written; callers pass them
-// through Expand.
+// Config is the parsed config.toml. Path-valued fields are stored as
+// written; callers pass them through Expand.
 type Config struct {
-	Mesh     MeshConfig
-	Host     HostConfig
+	Box      BoxConfig
 	Hub      HubConfig
 	Serve    ServeConfig
 	Runner   RunnerConfig
 	Notify   NotifyConfig
 	Liveness LivenessConfig
-	Repos    map[string]Repo // from repos.toml, by name
 	Spec     SpecConfig
 	Models   ModelsConfig
-	Quota    QuotaConfig
 	Console  ConsoleConfig
-	Status   StatusConfig
 	Routines RoutinesConfig
+	Prune    PruneConfig
 	Update   UpdateConfig
-	Hosts    HostsConfig
 	Addons   AddonsConfig
 	Context  ContextConfig
 
@@ -330,46 +240,29 @@ func FormatDuration(d time.Duration) string {
 
 // file mirrors the TOML layout; durations use the text-decoding type.
 type file struct {
-	Mesh  MeshConfig `toml:"mesh"`
-	Host  HostConfig `toml:"host"`
-	Hub   HubConfig  `toml:"hub"`
-	Serve struct {
-		Listen     string
-		StaleAfter duration `toml:"stale_after"`
-	}
-	Runner RunnerConfig
-	Notify struct {
-		Ntfy        string
-		Command     string
-		DigestEvery duration  `toml:"digest_every"`
-		Push        *[]string // nil = not in the file, so the default
-		MapURL      string    `toml:"map_url"`
-		CatchUp     duration  `toml:"catch_up"`
-	}
+	Box      BoxConfig
+	Hub      HubConfig
+	Serve    ServeConfig
+	Runner   RunnerConfig
+	Notify   NotifyConfig
 	Liveness struct {
 		Grace     duration
 		PollEvery duration `toml:"poll_every"`
-		WakeEvery duration `toml:"wake_every"`
 	}
-	Repos   map[string]any // refused: the registry lives in repos.toml
-	Spec    SpecConfig
-	Models  ModelsConfig
-	Quota   QuotaConfig
-	Console ConsoleConfig
-	Status  struct {
-		KeepDone   duration `toml:"keep_done"`
-		ForgetDone duration `toml:"forget_done"`
-	}
+	Spec     SpecConfig
+	Models   ModelsConfig
+	Console  ConsoleConfig
 	Routines struct {
+		Enabled     *bool
 		KeepResults duration `toml:"keep_results"`
 	}
+	Prune  struct{ After duration }
 	Update struct {
 		Repo       string
 		CheckEvery duration `toml:"check_every"`
 		Upstream   bool
 		Track      string
 	}
-	Hosts   HostsConfig
 	Context ContextConfig
 	Addons  struct {
 		Enable []string
@@ -381,22 +274,23 @@ type file struct {
 	}
 }
 
+// DefaultListen is the hub's (and a single box's console's) address.
+const DefaultListen = "127.0.0.1:3774"
+
 func defaults() *Config {
 	return &Config{
-		Mesh:  MeshConfig{Domain: "hub", Store: DefaultStore(), Listen: "127.0.0.1:4222"},
-		Hub:   HubConfig{MaxFileStore: "8GB", MaxMemoryStore: "256MB"},
-		Serve: ServeConfig{Listen: "127.0.0.1:3774", StaleAfter: 6 * time.Hour},
+		Box:   BoxConfig{Role: "admin"},
+		Hub:   HubConfig{Listen: DefaultListen},
+		Serve: ServeConfig{ConsoleListen: DefaultListen},
 		Runner: RunnerConfig{Kind: "t3", T3Server: "http://127.0.0.1:3773", T3Runtime: "auto",
 			Worktrees: "~/.bmesh/worktrees", Checkouts: "~/.bmesh/checkouts", Claude: "claude"},
-		Notify:   NotifyConfig{DigestEvery: time.Hour, Push: []string{"ask", "blocked", "done"}, CatchUp: time.Hour},
-		Liveness: LivenessConfig{Grace: 20 * time.Minute, PollEvery: 60 * time.Second, WakeEvery: 10 * time.Minute},
-		Repos:    map[string]Repo{},
+		Liveness: LivenessConfig{Grace: 20 * time.Minute, PollEvery: 15 * time.Second},
 		Spec:     SpecConfig{Glob: "docs/proposals/{id}-*.md"},
 		Models: ModelsConfig{Lead: "claude-opus-5-5", LeadEffort: "high", Proposer: "claude-opus-5-5",
 			ProposerEffort: "xhigh"},
 		Console:  ConsoleConfig{Hosts: map[string]string{}},
-		Status:   StatusConfig{KeepDone: 24 * time.Hour, ForgetDone: 30 * 24 * time.Hour},
 		Routines: RoutinesConfig{KeepResults: 30 * 24 * time.Hour},
+		Prune:    PruneConfig{After: 7 * 24 * time.Hour},
 		Update:   UpdateConfig{CheckEvery: 6 * time.Hour, Track: "release"},
 		Addons:   AddonsConfig{T3Done: T3DoneConfig{Every: 5 * time.Second, MinBusy: 5 * time.Minute}},
 		Context:  ContextConfig{NudgeFrom: 250000, NudgeEvery: 50000, CompactFrom: 300000, CompactSoon: 400000},
@@ -405,21 +299,12 @@ func defaults() *Config {
 
 // file is c in the TOML layout, the defaults a file is decoded over.
 func (c *Config) file() file {
-	f := file{
-		Mesh: c.Mesh, Host: c.Host, Hub: c.Hub, Runner: c.Runner, Spec: c.Spec, Models: c.Models,
-		Quota: c.Quota, Console: c.Console, Hosts: c.Hosts, Context: c.Context,
-	}
-	f.Serve.Listen, f.Serve.StaleAfter = c.Serve.Listen, duration(c.Serve.StaleAfter)
+	f := file{Box: c.Box, Hub: c.Hub, Serve: c.Serve, Runner: c.Runner, Notify: c.Notify, Spec: c.Spec, Models: c.Models,
+		Console: c.Console, Context: c.Context}
+	f.Liveness.Grace, f.Liveness.PollEvery = duration(c.Liveness.Grace), duration(c.Liveness.PollEvery)
+	f.Routines.Enabled, f.Routines.KeepResults = c.Routines.Enabled, duration(c.Routines.KeepResults)
+	f.Prune.After = duration(c.Prune.After)
 	f.Update.Repo, f.Update.CheckEvery, f.Update.Upstream, f.Update.Track = c.Update.Repo, duration(c.Update.CheckEvery), c.Update.Upstream, c.Update.Track
-	f.Notify.Ntfy, f.Notify.Command, f.Notify.MapURL = c.Notify.Ntfy, c.Notify.Command, c.Notify.MapURL
-	f.Notify.DigestEvery = duration(c.Notify.DigestEvery)
-	f.Notify.CatchUp = duration(c.Notify.CatchUp)
-	f.Liveness.Grace = duration(c.Liveness.Grace)
-	f.Liveness.PollEvery = duration(c.Liveness.PollEvery)
-	f.Liveness.WakeEvery = duration(c.Liveness.WakeEvery)
-	f.Status.KeepDone = duration(c.Status.KeepDone)
-	f.Status.ForgetDone = duration(c.Status.ForgetDone)
-	f.Routines.KeepResults = duration(c.Routines.KeepResults)
 	f.Addons.Enable = c.Addons.Enable
 	f.Addons.T3Done.Ntfy, f.Addons.T3Done.Every, f.Addons.T3Done.MinBusy = c.Addons.T3Done.Ntfy, duration(c.Addons.T3Done.Every), duration(c.Addons.T3Done.MinBusy)
 	return f
@@ -442,24 +327,6 @@ func Dir() string {
 		d = filepath.Join(d, ".config")
 	}
 	return filepath.Join(d, "bmesh")
-}
-
-// DefaultStore is the embedded server's store: the store an earlier bmesh
-// made at ~/.local/state/bmesh/jetstream when it exists (so an upgrade keeps
-// its buckets), else under the user's cache dir (os.UserCacheDir: ~/.cache
-// on Linux, ~/Library/Caches on macOS, %LocalAppData% on Windows).
-func DefaultStore() string {
-	if home, err := os.UserHomeDir(); err == nil {
-		if old := filepath.Join(home, ".local", "state", "bmesh", "jetstream"); dirExists(old) {
-			return old
-		}
-	}
-	d, err := os.UserCacheDir()
-	if err != nil {
-		d, _ = os.UserHomeDir()
-		d = filepath.Join(d, ".cache")
-	}
-	return filepath.Join(d, "bmesh", "jetstream")
 }
 
 // CacheDir is where bmesh keeps what it writes for reading later (briefs,
@@ -493,21 +360,15 @@ func SetupFlag(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), ".setup-complete")
 }
 
-// Load reads path over the defaults and the registry from repos.toml beside
-// it. A missing file yields the defaults; unknown keys are ignored, except
-// [repos], which is refused: it moved to repos.toml. Keys bmesh dropped
-// load too, each named by a line in Ignored.
+// Load reads path over the defaults. A missing file yields the defaults;
+// keys this binary doesn't read (an earlier bmesh's) load too, each named
+// by a line in Ignored.
 func Load(path string) (*Config, error) {
 	c := defaults()
 	c.path = path
 	if abs, err := filepath.Abs(path); err == nil {
 		c.dir = filepath.Dir(abs)
 	}
-	repos, err := LoadRepos(ReposPath(path))
-	if err != nil {
-		return nil, err
-	}
-	c.Repos = repos
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return c, nil
 	}
@@ -516,100 +377,85 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
-	for _, key := range []string{"t3_dispatch", "t3_project"} {
-		if md.IsDefined("runner", key) {
-			c.ignored = append(c.ignored, fmt.Sprintf("bmesh: [runner] %s is ignored (T3 0.1.0 needs no script); delete it from %s", key, path))
-		}
+	for _, k := range md.Undecoded() {
+		c.ignored = append(c.ignored, fmt.Sprintf("bmesh: %s is ignored by this bmesh; delete it from %s", keyName(k), path))
 	}
-	c.Mesh, c.Host, c.Hub, c.Runner, c.Spec, c.Models = f.Mesh, f.Host, f.Hub, f.Runner, f.Spec, f.Models
-	c.Serve = ServeConfig{Listen: f.Serve.Listen, StaleAfter: time.Duration(f.Serve.StaleAfter)}
-	if !slices.Contains(HubRoles, c.Hub.Role) {
-		return nil, fmt.Errorf("config %s: [hub] role %q: want \"\" (no hub here), hub or leaf", path, c.Hub.Role)
-	}
-	for key, v := range map[string]string{"max_file_store": c.Hub.MaxFileStore, "max_memory_store": c.Hub.MaxMemoryStore} {
-		if _, err := ParseSize(v); err != nil {
-			return nil, fmt.Errorf("config %s: [hub] %s: %w", path, key, err)
-		}
-	}
-	c.Quota, c.Console, c.Hosts, c.Context = f.Quota, f.Console, f.Hosts, f.Context
-	for key, n := range map[string]int{"nudge_from": c.Context.NudgeFrom, "nudge_every": c.Context.NudgeEvery,
-		"compact_from": c.Context.CompactFrom, "compact_soon": c.Context.CompactSoon} {
-		if n < 0 {
-			return nil, fmt.Errorf("config %s: [context] %s: want 0 or more tokens", path, key)
-		}
-	}
+	c.Box, c.Hub, c.Serve, c.Runner, c.Notify, c.Spec, c.Models, c.Console, c.Context =
+		f.Box, f.Hub, f.Serve, f.Runner, f.Notify, f.Spec, f.Models, f.Console, f.Context
+	c.Liveness = LivenessConfig{Grace: time.Duration(f.Liveness.Grace), PollEvery: time.Duration(f.Liveness.PollEvery)}
+	c.Routines = RoutinesConfig{Enabled: f.Routines.Enabled, KeepResults: time.Duration(f.Routines.KeepResults)}
+	c.Prune = PruneConfig{After: time.Duration(f.Prune.After)}
 	c.Update = UpdateConfig{Repo: f.Update.Repo, CheckEvery: time.Duration(f.Update.CheckEvery), Upstream: f.Update.Upstream, Track: f.Update.Track}
-	if !slices.Contains(Tracks, c.Update.Track) {
-		return nil, fmt.Errorf("config %s: [update] track %q: want release or latest", path, c.Update.Track)
-	}
-	if k := c.Hosts.KeyStore; k != "" && k != "keychain" && k != "file" {
-		return nil, fmt.Errorf("config %s: [hosts] key_store %q: want keychain or file", path, k)
-	}
-	for _, m := range c.Hosts.PushModes {
-		if !slices.Contains(Modes, m) {
-			return nil, fmt.Errorf("config %s: [hosts] push_modes: %q is not one of %s", path, m, strings.Join(Modes, ", "))
-		}
-	}
-	for key, e := range map[string]string{"lead_effort": c.Models.LeadEffort, "proposer_effort": c.Models.ProposerEffort} {
-		if err := CheckEffort(e); err != nil {
-			return nil, fmt.Errorf("config %s: [models] %s: %w", path, key, err)
-		}
-	}
-	if c.Runner.T3Server == "" {
-		return nil, fmt.Errorf("config %s: [runner] t3_server is empty: want this box's T3 0.1.0 (the default is http://127.0.0.1:3773)", path)
-	}
-	if m := c.Runner.T3Runtime; m != "auto" && m != "full-access" {
-		return nil, fmt.Errorf("config %s: [runner] t3_runtime_mode %q: want auto or full-access (approval-required and auto-accept-edits stall an unattended lead)", path, m)
-	}
+	c.Addons = AddonsConfig{Enable: f.Addons.Enable,
+		T3Done: T3DoneConfig{Ntfy: f.Addons.T3Done.Ntfy, Every: time.Duration(f.Addons.T3Done.Every), MinBusy: time.Duration(f.Addons.T3Done.MinBusy)}}
 	if c.Console.Hosts == nil {
 		c.Console.Hosts = map[string]string{}
 	}
-	push := c.Notify.Push
-	if f.Notify.Push != nil {
-		push = append([]string{}, *f.Notify.Push...) // push = [] stays empty: no pushes
-	}
-	for _, e := range push {
-		if e != "ask" && e != "blocked" && e != "done" {
-			return nil, fmt.Errorf("config %s: [notify] push: unknown event %q", path, e)
-		}
-	}
-	c.Notify = NotifyConfig{Ntfy: f.Notify.Ntfy, Command: f.Notify.Command, DigestEvery: time.Duration(f.Notify.DigestEvery),
-		Push: push, MapURL: f.Notify.MapURL, CatchUp: time.Duration(f.Notify.CatchUp)}
-	if t := c.Quota.RemindTopic; t != "" {
-		switch {
-		case !topicRE.MatchString(t):
-			return nil, fmt.Errorf("config %s: [quota] remind_topic %q: an ntfy topic is 1 to 64 of A-Z, a-z, 0-9, _ and -", path, t)
-		case c.Quota.Command == "":
-			return nil, fmt.Errorf("config %s: [quota] remind_topic needs [quota] command, which the readings come from", path)
-		case c.Notify.Ntfy == "":
-			return nil, fmt.Errorf("config %s: [quota] remind_topic needs [notify] ntfy, whose URL the topic goes into", path)
-		}
-	}
-	c.Liveness = LivenessConfig{Grace: time.Duration(f.Liveness.Grace), PollEvery: time.Duration(f.Liveness.PollEvery),
-		WakeEvery: time.Duration(f.Liveness.WakeEvery)}
-	c.Status = StatusConfig{KeepDone: time.Duration(f.Status.KeepDone), ForgetDone: time.Duration(f.Status.ForgetDone)}
-	c.Routines = RoutinesConfig{KeepResults: time.Duration(f.Routines.KeepResults)}
-	for key, d := range map[string]time.Duration{"[serve] stale_after": c.Serve.StaleAfter, "[status] keep_done": c.Status.KeepDone, "[status] forget_done": c.Status.ForgetDone, "[routines] keep_results": c.Routines.KeepResults,
-		"[update] check_every": c.Update.CheckEvery} {
-		if d < 0 {
-			return nil, fmt.Errorf("config %s: %s: negative duration", path, key)
-		}
-	}
-	c.Addons = AddonsConfig{Enable: f.Addons.Enable,
-		T3Done: T3DoneConfig{Ntfy: f.Addons.T3Done.Ntfy, Every: time.Duration(f.Addons.T3Done.Every), MinBusy: time.Duration(f.Addons.T3Done.MinBusy)}}
-	if err := c.Addons.check(); err != nil {
+	if err := c.check(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
-	}
-	if f.Repos != nil {
-		return nil, fmt.Errorf("config %s: [repos] has moved to %s: one [repos.<name>] table per repo with path, mode, remote, host, ux_host, verify, surfaces, pin and routines (see docs/manual.md, Config)",
-			path, ReposPath(path))
 	}
 	return c, nil
 }
 
+// keyName is a TOML key as config.toml writes it: [section] key.
+func keyName(k toml.Key) string {
+	if len(k) < 2 {
+		return "[" + k.String() + "]"
+	}
+	return "[" + strings.Join(k[:len(k)-1], ".") + "] " + k[len(k)-1]
+}
+
+// check refuses a config bmesh can't run with.
+func (c *Config) check() error {
+	if r := c.Box.Role; !slices.Contains(BoxRoles, r) {
+		return fmt.Errorf("[box] role %q: want admin, worker or secure", r)
+	}
+	if k := c.Box.KeyStore; k != "" && k != "keychain" && k != "file" {
+		return fmt.Errorf("[box] key_store %q: want keychain or file", k)
+	}
+	if (c.Hub.TLSCert == "") != (c.Hub.TLSKey == "") {
+		return errors.New("[hub] tls_cert and tls_key go together")
+	}
+	if u := c.Hub.URL; u != "" {
+		p, err := url.Parse(u)
+		if err != nil || p.Scheme != "http" && p.Scheme != "https" || p.Host == "" {
+			return fmt.Errorf("[hub] url %q: want http://<host>:<port> or https://...", u)
+		}
+	}
+	for key, n := range map[string]int{"nudge_from": c.Context.NudgeFrom, "nudge_every": c.Context.NudgeEvery,
+		"compact_from": c.Context.CompactFrom, "compact_soon": c.Context.CompactSoon} {
+		if n < 0 {
+			return fmt.Errorf("[context] %s: want 0 or more tokens", key)
+		}
+	}
+	if !slices.Contains(Tracks, c.Update.Track) {
+		return fmt.Errorf("[update] track %q: want release or latest", c.Update.Track)
+	}
+	for key, e := range map[string]string{"lead_effort": c.Models.LeadEffort, "proposer_effort": c.Models.ProposerEffort} {
+		if err := CheckEffort(e); err != nil {
+			return fmt.Errorf("[models] %s: %w", key, err)
+		}
+	}
+	if c.Runner.Kind != "t3" && c.Runner.Kind != "claude" {
+		return fmt.Errorf("[runner] kind %q: want t3 or claude", c.Runner.Kind)
+	}
+	if c.Runner.T3Server == "" {
+		return errors.New("[runner] t3_server is empty: want this box's T3 0.1.0 (the default is http://127.0.0.1:3773)")
+	}
+	if m := c.Runner.T3Runtime; m != "auto" && m != "full-access" {
+		return fmt.Errorf("[runner] t3_runtime_mode %q: want auto or full-access (approval-required and auto-accept-edits stall an unattended lead)", m)
+	}
+	for key, d := range map[string]time.Duration{"[routines] keep_results": c.Routines.KeepResults, "[update] check_every": c.Update.CheckEvery,
+		"[prune] after": c.Prune.After, "[liveness] grace": c.Liveness.Grace, "[liveness] poll_every": c.Liveness.PollEvery} {
+		if d < 0 {
+			return fmt.Errorf("%s: negative duration", key)
+		}
+	}
+	return c.Addons.check()
+}
+
 // check refuses an add-on Enable names that bmesh doesn't have or names
-// twice, and an
-// enabled add-on's settings it can't run with.
+// twice, and an enabled add-on's settings it can't run with.
 func (a AddonsConfig) check() error {
 	for i, n := range a.Enable {
 		if !slices.Contains(AddonNames, n) {
@@ -632,8 +478,8 @@ func (a AddonsConfig) check() error {
 	return nil
 }
 
-// Ignored is one line per key the config file sets that bmesh no longer
-// reads, saying to delete it.
+// Ignored is one line per key the config file sets that bmesh doesn't
+// read, saying to delete it.
 func (c *Config) Ignored() []string { return c.ignored }
 
 // Path is the config file's path as loaded.
@@ -649,14 +495,8 @@ func (c *Config) ConfigDir() string {
 }
 
 // T3TokenPath is the T3 sign-in `bmesh t3 login` writes: t3-token.json
-// beside the config file (in Dir when no file was read).
-func (c *Config) T3TokenPath() string {
-	d := c.dir
-	if d == "" {
-		d = Dir()
-	}
-	return filepath.Join(d, "t3-token.json")
-}
+// beside the config file.
+func (c *Config) T3TokenPath() string { return filepath.Join(c.ConfigDir(), "t3-token.json") }
 
 // goos is runtime.GOOS; tests set it.
 var goos = runtime.GOOS
@@ -676,9 +516,9 @@ func StateDir() string {
 	return filepath.Join(home, ".local", "state", "bmesh")
 }
 
-// HostName is [host] name, else the short host name, lowercased.
-func (c *Config) HostName() string {
-	n := c.Host.Name
+// BoxName is [box] name, else the short host name, lowercased.
+func (c *Config) BoxName() string {
+	n := c.Box.Name
 	if n == "" {
 		n, _ = os.Hostname()
 		n, _, _ = strings.Cut(n, ".")
@@ -686,32 +526,43 @@ func (c *Config) HostName() string {
 	return strings.ToLower(n)
 }
 
-// HubURL is the hub the CLI dials: [mesh] nats, else (embedded true) the
-// hub bmesh serve embeds on this box, nats://<[mesh] listen>, with an
-// unspecified host (0.0.0.0, ::, "") dialled as 127.0.0.1.
-func (c *Config) HubURL() (url string, embedded bool) {
-	if c.Mesh.NATS != "" {
-		return c.Mesh.NATS, false
+// KeyStoreKind is [box] key_store, else $BMESH_KEY_STORE (tests set it, so
+// no test reaches the real Keychain), else keychain on macOS and file
+// elsewhere.
+func (c *Config) KeyStoreKind() string {
+	if c.Box.KeyStore != "" {
+		return c.Box.KeyStore
 	}
-	addr := c.Mesh.Listen
+	if k := os.Getenv("BMESH_KEY_STORE"); k == "keychain" || k == "file" {
+		return k
+	}
+	if goos == "darwin" {
+		return "keychain"
+	}
+	return "file"
+}
+
+// Member is whether this box is a member of another box's hub.
+func (c *Config) Member() bool { return c.Hub.URL != "" }
+
+// HubURL is the hub this box's CLI and daemon talk to: [hub] url, else the
+// hub serve runs here on [hub] listen, with an unspecified host (0.0.0.0,
+// ::, "") dialled as 127.0.0.1.
+func (c *Config) HubURL() string {
+	if c.Hub.URL != "" {
+		return strings.TrimSuffix(c.Hub.URL, "/")
+	}
+	addr := c.Hub.Listen
 	if host, port, err := net.SplitHostPort(addr); err == nil {
 		if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
 			addr = net.JoinHostPort("127.0.0.1", port)
 		}
 	}
-	return "nats://" + addr, true
-}
-
-// Token reads [mesh] token_file; "" when none is configured.
-func (c *Config) Token() (string, error) {
-	if c.Mesh.TokenFile == "" {
-		return "", nil
+	scheme := "http"
+	if c.Hub.TLSCert != "" {
+		scheme = "https"
 	}
-	b, err := os.ReadFile(c.Expand(c.Mesh.TokenFile))
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(b)), nil
+	return scheme + "://" + addr
 }
 
 // Expand replaces a leading ~ with the home directory.
@@ -723,50 +574,6 @@ func ExpandHome(p string) string {
 		if home, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(home, p[1:])
 		}
-	}
-	return p
-}
-
-// RepoPath resolves a [repos] key, else an existing directory, to (name, abs path).
-// A relative [repos] path resolves against the directory of the config file
-// (the current directory when no file was read); a relative nameOrPath
-// resolves against the current directory. A directory that is a row's path
-// (symlinks resolved) gets that row's name, else its base name.
-func (c *Config) RepoPath(nameOrPath string) (name, path string, err error) {
-	if _, ok := c.Repos[nameOrPath]; ok {
-		abs, err := c.rowPath(nameOrPath)
-		return nameOrPath, abs, err
-	}
-	p := c.Expand(nameOrPath)
-	if st, serr := os.Stat(p); serr == nil && st.IsDir() {
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			return "", "", err
-		}
-		want := resolved(abs)
-		for _, n := range c.RepoNames() {
-			if rp, err := c.rowPath(n); err == nil && resolved(rp) == want {
-				return n, abs, nil
-			}
-		}
-		return filepath.Base(abs), abs, nil
-	}
-	return "", "", fmt.Errorf("unknown repo %q: not a [repos] name or an existing directory", nameOrPath)
-}
-
-// rowPath is a row's path, expanded and absolute.
-func (c *Config) rowPath(name string) (string, error) {
-	p := c.Expand(c.Repos[name].Path)
-	if !filepath.IsAbs(p) && c.dir != "" {
-		p = filepath.Join(c.dir, p)
-	}
-	return filepath.Abs(p)
-}
-
-// resolved is p with symlinks resolved, or p when that fails.
-func resolved(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
 	}
 	return p
 }

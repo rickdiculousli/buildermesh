@@ -21,7 +21,7 @@ var (
 	executable   = os.Executable
 )
 
-const updateUsage = "usage: bmesh update [--repo R] [--latest] | update --notice"
+const updateUsage = "usage: bmesh update [--repo R] [--latest] | update --notice | update --write-plugin"
 
 // cmdUpdate builds what [update] track follows on the update repo's main
 // (the newest release, or the code head) over this binary, as the daemon's
@@ -49,7 +49,11 @@ func (a *app) cmdUpdate(args []string) error {
 		return nil
 	}
 	if *writeOnly {
-		return a.writePlugin(plugin.Dir(config.StateDir()))
+		lines, err := plugin.EnsureEmbedded(context.Background(), plugin.Dir(config.StateDir()), buildVersion().String())
+		for _, l := range lines {
+			fmt.Fprintln(a.stdout, "plugin: "+l)
+		}
+		return err
 	}
 	if err := a.loadConfig(); err != nil {
 		return err
@@ -70,7 +74,7 @@ func (a *app) cmdUpdate(args []string) error {
 		return err
 	}
 	defer unlock()
-	t, err := selfupdate.Follow(src.dir, src.ref, track, a.codePaths(src.name))
+	t, err := selfupdate.Follow(src.dir, src.ref, track, src.code)
 	if err != nil {
 		return err
 	}
@@ -120,12 +124,10 @@ func (a *app) updateTo(exe, dir, from string, t selfupdate.Target, install func(
 		} else {
 			fmt.Fprintf(a.stdout, "ahead of %s, up to date\n", selfupdate.Label(dir, t.Commit))
 		}
-		a.restartLine(dir, own)
-		a.hubLine()
 		return clearNotice()
 	}
 	gate := func(built string) error {
-		if err := a.runNew(built, io.Discard, "config", "check"); err != nil {
+		if err := a.runNew(built, io.Discard, "serve", "--check"); err != nil {
 			return fail(exitRefused, "keeping this binary")
 		}
 		return nil
@@ -142,7 +144,6 @@ func (a *app) updateTo(exe, dir, from string, t selfupdate.Target, install func(
 		fmt.Fprintf(a.stderr, "bmesh: write the plugin: %v\n", err)
 	}
 	a.restartLine(dir, t.Commit)
-	a.hubLine()
 	return clearNotice()
 }
 
@@ -158,32 +159,9 @@ func (a *app) runNew(bin string, stdout io.Writer, args ...string) error {
 	return cmd.Run()
 }
 
-// hubLine prints the line naming this box's bmesh hub when it runs an
-// older binary than the serve running beside it, as each records itself
-// (selfupdate.HubLine); none while either isn't running.
-func (a *app) hubLine() {
-	if serve, ok := selfupdate.ReadProc(config.StateDir(), "serve"); ok {
-		if line := selfupdate.HubLine(config.StateDir(), serve); line != "" {
-			fmt.Fprintln(a.stdout, line)
-		}
-	}
-}
-
 // clearNotice removes the daemon's notice once this box's binary is
 // current, so the next session opens without it.
 func clearNotice() error { return selfupdate.WriteNotice(config.StateDir(), "") }
-
-// ownRepo is the registry row whose go.mod declares the module this binary
-// was built from, or "" when none does (or the binary does not say).
-func (a *app) ownRepo() string { return a.cfg.ModuleRepo(a.module()) }
-
-// module is the module this binary was built from, "" when unknown.
-func (a *app) module() string {
-	if bi, ok := readBuildInfo(); ok && bi != nil {
-		return bi.Main.Path
-	}
-	return ""
-}
 
 // updateSrc is where update reads main.
 type updateSrc struct {
@@ -191,6 +169,7 @@ type updateSrc struct {
 	dir    string // its main checkout, or the bare upstream repo
 	ref    string // main there
 	module string // set when dir is the module's upstream
+	code   []string
 }
 
 // updateSource is where update reads main: repo's registry row (default
@@ -201,12 +180,14 @@ func (a *app) updateSource(repo string) (src updateSrc, unlock func(), err error
 	if err := a.loadConfig(); err != nil {
 		return src, nil, err
 	}
+	ctx, cancel := cmdCtx()
+	defer cancel()
 	name := repo
 	if name == "" {
 		name = a.cfg.Update.Repo
 	}
 	if name == "" {
-		name = a.ownRepo()
+		name = a.ownRepo(ctx)
 	}
 	if name == "" {
 		module := buildModule()
@@ -223,13 +204,11 @@ func (a *app) updateSource(repo string) (src updateSrc, unlock func(), err error
 		}
 		return src, unlock, nil
 	}
-	if _, ok := a.cfg.Repos[name]; !ok {
-		return src, nil, fail(exitRefused, "update repo %q is not in the registry (bmesh repos)", name)
-	}
-	_, repoPath, err := a.cfg.RepoPath(name)
+	row, err := a.repo(ctx, name)
 	if err != nil {
 		return src, nil, err
 	}
+	repoPath := repoDir(row)
 	clones := ""
 	if cache, err := userCacheDir(); err == nil {
 		clones = filepath.Join(cache, "bmesh", "update")
@@ -240,5 +219,5 @@ func (a *app) updateSource(repo string) (src updateSrc, unlock func(), err error
 	if err != nil {
 		return src, nil, err
 	}
-	return updateSrc{name: name, dir: dir, ref: "HEAD"}, unlock, nil
+	return updateSrc{name: name, dir: dir, ref: "HEAD", code: codePaths(row, a.cfg.Spec.Glob)}, unlock, nil
 }

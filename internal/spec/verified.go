@@ -12,7 +12,7 @@ import (
 
 	"github.com/rickdiculousli/buildermesh/internal/checkout"
 	"github.com/rickdiculousli/buildermesh/internal/kind"
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
+	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
 // Entry is one `<kind> <ok|fail> t:<tree first 8>[ m:<model>][ c:<tree
@@ -134,18 +134,24 @@ func Tree(repoPath, rev string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// ComposeVerified makes an entry per (kind, model) from the results recorded
-// for the tree of rev (HEAD, or a commit) in the repo, whatever their args;
-// the newest wins. A (kind, model) with none there takes the newest model
-// result recorded with rev's patch-id (the diff from its merge-base with
-// main to rev) at another tree, as an entry carried from that tree. Entries
-// are sorted by kind, then model.
-func ComposeVerified(ctx context.Context, c *mesh.Client, repoPath, rev string) ([]Entry, error) {
+// Results is where recorded routine results are looked up (the hub).
+type Results interface {
+	FindResult(ctx context.Context, kind, treeHash, argsHash string) (store.Result, bool, error)
+	FindResultByPatch(ctx context.Context, kind, repo, patchID, model string) (store.Result, bool, error)
+}
+
+// Want is one (kind, model) a verified line needs; Model is "" for a
+// command kind.
+type Want struct{ Kind, Model string }
+
+// ComposeVerified makes an entry per want from the results recorded for
+// the tree of rev (HEAD, or a commit) in repoPath (registry repo), recorded
+// with no args. A model kind with none there takes the newest result of
+// that model recorded with rev's patch-id (the diff from its merge-base
+// with main to rev) at another tree, as an entry carried from that tree. A
+// want with neither is left out. Entries are sorted by kind, then model.
+func ComposeVerified(ctx context.Context, rs Results, repoPath, repo, rev string, wants []Want) ([]Entry, error) {
 	tree, err := Tree(repoPath, rev)
-	if err != nil {
-		return nil, err
-	}
-	all, err := mesh.ListAllResults(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -153,29 +159,29 @@ func ComposeVerified(ctx context.Context, c *mesh.Client, repoPath, rev string) 
 	if err != nil {
 		return nil, err
 	}
-	type group struct{ kind, model string }
-	newest := map[group]mesh.Result{}
-	carried := map[group]mesh.Result{}
-	for _, r := range all {
-		g := group{r.Kind, r.Model}
-		switch {
-		case r.Tree == tree:
-			if old, ok := newest[g]; !ok || Newer(r.At, old.At) {
-				newest[g] = r
-			}
-		case patch != "" && r.Model != "" && r.PatchID == patch && len(r.Tree) >= 8:
-			if old, ok := carried[g]; !ok || Newer(r.At, old.At) {
-				carried[g] = r
-			}
+	var out []Entry
+	for _, w := range wants {
+		r, ok, err := rs.FindResult(ctx, w.Kind, tree, "")
+		if err != nil {
+			return nil, err
 		}
-	}
-	out := make([]Entry, 0, len(newest)+len(carried))
-	for g, r := range newest {
-		out = append(out, Entry{Kind: g.kind, OK: r.OK, Tree8: tree[:8], Model: g.model})
-	}
-	for g, r := range carried {
-		if _, ok := newest[g]; !ok {
-			out = append(out, Entry{Kind: g.kind, OK: r.OK, Tree8: tree[:8], Model: g.model, Carried: r.Tree[:8]})
+		if ok && r.Model == w.Model {
+			out = append(out, Entry{Kind: w.Kind, OK: r.OK, Tree8: tree[:8], Model: w.Model})
+			continue
+		}
+		if w.Model == "" || patch == "" {
+			continue
+		}
+		r, ok, err = rs.FindResultByPatch(ctx, w.Kind, repo, patch, w.Model)
+		if err != nil {
+			return nil, err
+		}
+		if ok && len(r.TreeHash) >= 8 {
+			e := Entry{Kind: w.Kind, OK: r.OK, Tree8: tree[:8], Model: w.Model}
+			if r.TreeHash != tree {
+				e.Carried = r.TreeHash[:8]
+			}
+			out = append(out, e)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

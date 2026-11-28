@@ -1,49 +1,56 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/rickdiculousli/buildermesh/addons"
+	"github.com/rickdiculousli/buildermesh/internal/auth"
+	"github.com/rickdiculousli/buildermesh/internal/boxd"
 	"github.com/rickdiculousli/buildermesh/internal/config"
-	"github.com/rickdiculousli/buildermesh/internal/daemon"
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
+	"github.com/rickdiculousli/buildermesh/internal/hosts"
+	"github.com/rickdiculousli/buildermesh/internal/hub"
+	"github.com/rickdiculousli/buildermesh/internal/hubclient"
+	"github.com/rickdiculousli/buildermesh/internal/migrate"
 	"github.com/rickdiculousli/buildermesh/internal/runner"
-	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
 	"github.com/rickdiculousli/buildermesh/internal/session"
-	"github.com/rickdiculousli/buildermesh/internal/web"
+	"github.com/rickdiculousli/buildermesh/internal/store"
+	"github.com/rickdiculousli/buildermesh/internal/usage"
+	"github.com/rickdiculousli/buildermesh/internal/webv2"
 )
 
-const (
-	serveHistory  = 24 * time.Hour // how far back the page's event list starts
-	shutdownGrace = 5 * time.Second
-)
+const serveUsage = "usage: bmesh serve [--hub] [--listen ADDR] [--console-listen ADDR] [--check] [--restart [--detach]]"
 
-// errReexec is serve's return once an update has drained the daemon and
-// everything has stopped: the caller re-execs the binary.
-var errReexec = errors.New("serve: re-exec for an update")
+// errReexec is serve's return once the daemon drained for a newer binary:
+// the caller re-execs it.
+var errReexec = errors.New("serve: re-exec onto the new binary")
 
-// cmdServe runs the daemon and the map until SIGTERM or SIGINT, or until an
-// update replaced the binary, which it then re-execs.
-// serveHostsEvery is the daemon's hosts tick (0 = its default, a minute);
-// tests shorten it.
-var serveHostsEvery time.Duration
+// httpClient is every hub client's; tests may swap it.
+var httpClient = &http.Client{}
 
 func (a *app) cmdServe(args []string) error {
 	fs := a.flags("serve")
-	listen := fs.String("listen", "", "HTTP address (default [serve] listen)")
+	hubFlag := fs.Bool("hub", false, "run the mesh's hub here, on [hub] listen, for every box")
+	listen := fs.String("listen", "", "the hub's address (default [hub] listen)")
+	consoleListen := fs.String("console-listen", "", "the console's loopback address (default [serve] console_listen)")
+	check := fs.Bool("check", false, "validate the config and exit: 0 ok, 78 refused")
 	restart := fs.Bool("restart", false, "run serve as a child and start it again whenever it exits")
 	detachF := fs.Bool("detach", false, "with --restart, on Windows: start the supervisor with no console window and return")
 	pos, err := parse(fs, args)
@@ -51,12 +58,15 @@ func (a *app) cmdServe(args []string) error {
 		return err
 	}
 	if len(pos) != 0 || *detachF && !*restart {
-		return fail(exitUsage, "usage: bmesh serve [--listen ADDR] [--restart [--detach]]")
+		return fail(exitUsage, serveUsage)
 	}
-	if err := a.loadServiceConfig(); err != nil {
-		return err
+	if *check {
+		if err := a.loadServiceConfig(); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.stdout, "config ok: %s\n", a.configFile())
+		return nil
 	}
-	// The path is read before an update moves the running file aside.
 	exe, err := executable()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)
@@ -68,17 +78,12 @@ func (a *app) cmdServe(args []string) error {
 		return a.superviseServe(exe, args, *detachF)
 	}
 	if err != nil {
-		fmt.Fprintf(a.stderr, "bmesh serve: no binary path, so no [update]: %v\n", err)
+		fmt.Fprintf(a.stderr, "bmesh serve: no binary path, so no self-update: %v\n", err)
 		exe = ""
-	}
-	if remove, err := selfupdate.WriteProc(config.StateDir(), "serve", buildVersion()); err != nil {
-		fmt.Fprintf(a.stderr, "bmesh serve: no serve.json: %v\n", err)
-	} else {
-		defer remove()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	err = serve(ctx, a.cfg, *listen, a.stderr, nil, exe)
+	err = a.serve(ctx, serveOpts{hub: *hubFlag, listen: *listen, console: *consoleListen, exe: exe})
 	if errors.Is(err, errReexec) {
 		stop()
 		fmt.Fprintf(a.stderr, "bmesh serve: restarting as %s\n", exe)
@@ -87,21 +92,13 @@ func (a *app) cmdServe(args []string) error {
 	return err
 }
 
-// loadServiceConfig is loadConfig for serve and hub, which a service
-// starts: the config as config check takes it, and a refusal exits
-// exitConfig, which the units init --service writes don't restart on.
+// loadServiceConfig is loadConfig for serve, which a service starts: a
+// refusal exits exitConfig, which the units init --service writes don't
+// restart on.
 func (a *app) loadServiceConfig() error {
-	if a.cfg != nil {
-		return nil
-	}
-	cfg, err := checkConfig(a.configPath)
-	if err != nil {
+	if err := a.loadConfig(); err != nil {
 		return fail(exitConfig, "config check failed: %v", err)
 	}
-	for _, l := range cfg.Ignored() {
-		fmt.Fprintln(a.stderr, l)
-	}
-	a.cfg = cfg
 	return nil
 }
 
@@ -110,7 +107,7 @@ func (a *app) loadServiceConfig() error {
 // with no console window and returns. On Windows the supervisor and the
 // child write to serve.log in the state dir, there being no journal there.
 func (a *app) superviseServe(exe string, args []string, detachIt bool) error {
-	logPath := filepath.Join(config.StateDir(), "serve.log")
+	logPath := filepath.Join(stateDir(), "serve.log")
 	if detachIt {
 		pid, err := detach(exe, append([]string{"serve", "--restart"}, childArgs(a.configPath, args)[1:]...))
 		if err != nil {
@@ -137,115 +134,449 @@ func (a *app) superviseServe(exe string, args []string, detachIt bool) error {
 	return newSupervisor(exe, childArgs(a.configPath, args), out).run(ctx)
 }
 
-// serve runs the embedded server (when [mesh] nats is empty), the daemon and
-// the HTTP server until ctx ends, then stops them in order: HTTP, daemon,
-// client, embedded server. listen overrides [serve] listen; ready, when not
-// nil, receives the bound HTTP address. exe is the binary [update] replaces
-// ("" = none); when an update asks for a restart, serve stops as it would
-// on ctx and returns errReexec.
-func serve(ctx context.Context, cfg *config.Config, listen string, stderr io.Writer, ready chan<- string, exe string) error {
-	ctx, restart := context.WithCancel(ctx)
-	defer restart()
-	var restarting atomic.Bool
-	host := cfg.HostName()
-	url, token, domain, mode := cfg.Mesh.NATS, "", cfg.Mesh.Domain, "hub"
-	if url == "" && cfg.Hub.Role != "" {
-		return fail(exitRefused, "serve: [hub] role is %s, so bmesh hub runs this box's server: set [mesh] nats to it (nats://<[hub] listen>) rather than embed a second", cfg.Hub.Role)
-	}
-	if url == "" {
-		emb, err := mesh.StartEmbedded(cfg.Expand(cfg.Mesh.Store), cfg.Mesh.Listen)
-		if err != nil {
-			return fmt.Errorf("embedded nats-server: %w", err)
-		}
-		defer emb.Shutdown()
-		url, domain, mode = emb.URL(), "hub", "embedded" // the embedded server's domain is always hub
-	} else {
-		t, err := cfg.Token()
-		if err != nil {
-			return fmt.Errorf("token: %w", err)
-		}
-		token = t
-	}
-	c, err := mesh.Connect(ctx, url, token, domain, "bmesh/serve/"+host, true)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	if err := mesh.Provision(ctx, c, cfg.Routines.KeepResults); err != nil {
-		return err
-	}
-	r, err := runner.New(cfg)
-	if err != nil {
-		return err
-	}
+// serveOpts are serve's flags; ready, when set, gets the hub's and the
+// console's bound addresses (tests listen on port 0).
+type serveOpts struct {
+	hub                  bool
+	listen, console, exe string
+	ready                chan<- [2]string
+}
 
-	if listen == "" {
-		listen = cfg.Serve.Listen
+// serve runs this box until ctx ends: the v1 import on a first start, the
+// hub and the console when this box is the hub (a single box, or --hub),
+// the daemon, the usage pass and the add-ons.
+func (a *app) serve(ctx context.Context, o serveOpts) error {
+	if err := a.importV1(ctx); err != nil {
+		return err
+	}
+	if err := a.loadServiceConfig(); err != nil {
+		return err
+	}
+	cfg := a.cfg
+	box := cfg.BoxName()
+	if !auth.ValidBoxName(box) {
+		return fail(exitConfig, "config check failed: box name %q: set [box] name", box)
+	}
+	log := slog.New(slog.NewTextHandler(a.stderr, nil))
+	key, created, err := hosts.EnsureHostKey(a.boxKeyPath())
+	if err != nil {
+		return err
+	}
+	if created {
+		log.Info("serve: made this box's key", "path", a.boxKeyPath())
+	}
+	approvalPub := a.approvalPub()
+	listen := cmpOr(o.listen, cfg.Hub.Listen)
+	hubHere := !cfg.Member()
+	multi := o.hub || hubHere && !loopbackAddr(listen)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Every goroutine serve starts is done before it returns.
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	spawn := func(f func()) { wg.Add(1); go func() { defer wg.Done(); f() }() }
+	errc := make(chan error, 4)
+	hubURL := cfg.HubURL()
+	var st *store.Store
+	if hubHere {
+		if st, err = store.Open(filepath.Join(stateDir(), "hub.db")); err != nil {
+			return err
+		}
+		defer st.Close()
+		if err := a.registerSelf(ctx, st, key, approvalPub); err != nil {
+			return err
+		}
+		localToken := ""
+		if multi {
+			os.Remove(localTokenPath())
+		} else if localToken, err = ensureLocalToken(); err != nil {
+			return err
+		}
+		retention := store.DefaultRetention
+		if cfg.Routines.KeepResults > 0 {
+			retention.Results = cfg.Routines.KeepResults
+		}
+		srv, err := hub.New(hub.Config{Store: st, HubKey: key.Public().(ed25519.PublicKey), LocalToken: localToken, LocalBox: box,
+			MultiBox: multi, Listen: listen, TLSCert: cfg.Expand(cfg.Hub.TLSCert), TLSKey: cfg.Expand(cfg.Hub.TLSKey),
+			AllowedHosts: cfg.Hub.AllowedHosts, Retention: &retention, Logf: func(f string, v ...any) { log.Info(fmt.Sprintf(f, v...)) }})
+		if err != nil {
+			return err
+		}
+		consoleAddr := cmpOr(o.console, cfg.Serve.ConsoleListen)
+		if !loopbackAddr(consoleAddr) {
+			return fail(exitConfig, "config check failed: the console listens on loopback only, not %s", consoleAddr)
+		}
+		console := webv2.Handler(st, webv2.Options{AllowedHosts: cfg.Hub.AllowedHosts, ThreadURL: a.threadURL})
+		hubAddr, conAddr, err := a.listenHub(ctx, srv, listen, consoleAddr, console, errc, spawn)
+		if err != nil {
+			return err
+		}
+		hubURL = hubScheme(cfg) + "://" + dialAddr(hubAddr)
+		mode := "single box"
+		if multi {
+			mode = "hub for the mesh"
+		}
+		log.Info("serve: hub", "mode", mode, "listen", hubAddr, "console", "http://"+conAddr, "box", box)
+		if o.ready != nil {
+			o.ready <- [2]string{hubAddr, conAddr}
+		}
+	} else {
+		log.Info("serve: member", "hub", hubURL, "box", box)
+	}
+	c := hubclient.New(hubURL, hubclient.BoxAuth(box, key))
+	c.HTTP = httpClient
+	d, err := a.daemon(c, key, approvalPub, o.exe, log)
+	if err != nil {
+		return err
+	}
+	spawn(func() { a.usageLoop(ctx, c, log) })
+	spawn(func() { a.hereLoop(ctx, c) })
+	for _, name := range cfg.Addons.Enable {
+		if run, ok := addons.Registry[name]; ok {
+			dir := filepath.Join(stateDir(), "addons", name)
+			spawn(func() { run(ctx, addons.Env{Cfg: cfg, Host: box, StateDir: dir, Log: log.With("addon", name)}) })
+		}
+	}
+	spawn(func() {
+		if err := d.Run(ctx); err != nil || ctx.Err() == nil {
+			errc <- err
+		} else {
+			errc <- nil
+		}
+	})
+	err = <-errc
+	cancel()
+	if errors.Is(err, boxd.ErrRestart) {
+		return errReexec
+	}
+	return err
+}
+
+// importV1 runs the one-shot v1 import before the config is read: a hub
+// box's import goes into its store.
+func (a *app) importV1(ctx context.Context) error {
+	if _, err := os.Stat(migrate.Marker(stateDir())); err == nil {
+		return nil
+	}
+	var st *store.Store
+	if !migrate.Member(a.configFile()) {
+		var err error
+		if st, err = store.Open(filepath.Join(stateDir(), "hub.db")); err != nil {
+			return err
+		}
+		defer st.Close()
+	}
+	cache, _ := config.CacheDir()
+	_, err := migrate.AutoImport(ctx, migrate.Options{ConfigPath: a.configFile(), StateDir: stateDir(), CacheDir: cache, Store: st,
+		Logf: func(f string, v ...any) { fmt.Fprintf(a.stderr, "bmesh serve: "+f+"\n", v...) }})
+	return err
+}
+
+// approvalPub is this box's approval key's public half (approval.pub,
+// written at init or by the import); nil when it has none.
+func (a *app) approvalPub() ed25519.PublicKey {
+	b, err := os.ReadFile(filepath.Join(a.cfg.ConfigDir(), "approval.pub"))
+	if err != nil {
+		return nil
+	}
+	k, err := hosts.ParseKey(strings.TrimSpace(string(b)))
+	if err != nil {
+		return nil
+	}
+	return k
+}
+
+// registerSelf puts this box on its own hub with its key, keeping what the
+// hub knows of it.
+func (a *app) registerSelf(ctx context.Context, st *store.Store, key ed25519.PrivateKey, approvalPub ed25519.PublicKey) error {
+	name := a.cfg.BoxName()
+	b, err := st.GetBox(ctx, name)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	pub := key.Public().(ed25519.PublicKey)
+	if err == nil && bytes.Equal(b.Pubkey, pub) && b.Role == a.cfg.Box.Role && bytes.Equal(b.ApprovalPubkey, approvalPub) {
+		return nil
+	}
+	b.Name, b.Pubkey, b.Role, b.ApprovalPubkey = name, pub, a.cfg.Box.Role, approvalPub
+	if b.OS == "" {
+		b.OS = runtime.GOOS
+	}
+	if b.ReposJSON == "" {
+		b.ReposJSON = "{}"
+	}
+	return st.UpsertBox(ctx, b)
+}
+
+// ensureLocalToken is the single-box loopback secret, made once (0600).
+func ensureLocalToken() (string, error) {
+	if b, err := os.ReadFile(localTokenPath()); err == nil && len(bytes.TrimSpace(b)) > 0 {
+		return string(bytes.TrimSpace(b)), nil
+	}
+	tok, err := auth.NewLocalToken()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
+		return "", err
+	}
+	return tok, os.WriteFile(localTokenPath(), []byte(tok+"\n"), 0o600)
+}
+
+// listenHub serves the hub on listen and the console on consoleAddr, one
+// listener when they are the same address (the hub's API at /v1 and
+// /metrics beside the console's page); it returns the bound addresses.
+func (a *app) listenHub(ctx context.Context, srv *hub.Server, listen, consoleAddr string, console http.Handler, errc chan<- error, spawn func(func())) (string, string, error) {
+	tls := a.cfg.Hub.TLSCert != ""
+	if err := auth.ValidateBindAddr(listen, tls); err != nil {
+		return "", "", fail(exitConfig, "config check failed: [hub] listen: %v", err)
 	}
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	addr := ln.Addr().String()
-	fmt.Fprintf(stderr, "bmesh serve: nats %s (%s), http %s, host %s\n", url, mode, addr, host)
-	webDir := os.Getenv("BMESH_WEB_DIR")
-	if webDir != "" {
-		fmt.Fprintf(stderr, "bmesh serve: map page from %s\n", webDir)
+	spawn(func() { srv.Run(ctx) })
+	h := srv.Handler()
+	same := consoleAddr == listen
+	if same {
+		mux := http.NewServeMux()
+		mux.Handle("/v1/", h)
+		mux.Handle("/metrics", h)
+		mux.Handle("/", console)
+		h = mux
 	}
-
-	claude := os.Getenv("BMESH_CLAUDE_COMMAND")
-	if strings.TrimSpace(claude) == "" {
-		claude = cfg.Runner.Claude
-	}
-	dctx, stopDaemon := context.WithCancel(ctx)
-	defer stopDaemon()
-	daemonDone := make(chan error, 1)
-	log := slog.New(slog.NewTextHandler(stderr, nil))
-	claudeDir, _ := session.ClaudeDir(os.Getenv)
-	go func() {
-		t3Token := ""
-		if cfg.Runner.Kind == "t3" {
-			t3Token = cfg.T3TokenPath()
+	serveOn(ctx, ln, h, tls, a.cfg, errc, spawn)
+	conAddr := ln.Addr().String()
+	if !same {
+		cl, err := net.Listen("tcp", consoleAddr)
+		if err != nil {
+			ln.Close()
+			return "", "", fmt.Errorf("console: %w", err)
 		}
-		daemonDone <- daemon.Run(dctx, daemon.Deps{
-			Client: c, Cfg: cfg, Runner: r, Host: host,
-			T3Token: t3Token, StateDir: config.StateDir(), ConfigDir: cfg.ConfigDir(), HostsEvery: serveHostsEvery,
-			Log:       log,
-			Checkouts: cfg.Expand(cfg.Runner.Checkouts), ClaudeBin: claude, ClaudeDir: claudeDir,
-			Revision: buildVersion().Revision, Release: buildVersion().Release, Tag: buildTag(), RevTime: buildVersion().Time, Label: buildVersion().String(), Module: buildModule(), Exe: exe,
-			Restart:    func() { restarting.Store(true); restart() },
-			Supervised: os.Getenv("BMESH_SUPERVISED") == "1",
-		})
-	}()
+		serveOn(ctx, cl, console, false, a.cfg, errc, spawn)
+		conAddr = cl.Addr().String()
+	}
+	return ln.Addr().String(), conAddr, nil
+}
 
-	srv := &http.Server{
-		Handler: web.Handler(c, serveHistory, web.Options{Cfg: cfg, Host: host, Log: log, Dir: webDir}), ReadHeaderTimeout: 10 * time.Second,
-		// Requests end with ctx, so open event streams don't hold Shutdown.
-		BaseContext: func(net.Listener) context.Context { return ctx },
-	}
-	httpDone := make(chan error, 1)
-	go func() { httpDone <- srv.Serve(ln) }()
-	if ready != nil {
-		ready <- addr
-	}
+func serveOn(ctx context.Context, ln net.Listener, h http.Handler, tls bool, cfg *config.Config, errc chan<- error, spawn func(func())) {
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
+	spawn(func() {
+		<-ctx.Done()
+		sctx, c := context.WithTimeout(context.Background(), 5*time.Second)
+		defer c()
+		if srv.Shutdown(sctx) != nil {
+			srv.Close()
+		}
+	})
+	spawn(func() {
+		var err error
+		if tls {
+			err = srv.ServeTLS(ln, cfg.Expand(cfg.Hub.TLSCert), cfg.Expand(cfg.Hub.TLSKey))
+		} else {
+			err = srv.Serve(ln)
+		}
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			select {
+			case errc <- fmt.Errorf("http %s: %w", ln.Addr(), err):
+			default:
+			}
+		}
+	})
+}
 
-	var httpErr error
-	select {
-	case <-ctx.Done():
-	case httpErr = <-httpDone:
+func hubScheme(cfg *config.Config) string {
+	if cfg.Hub.TLSCert != "" {
+		return "https"
 	}
-	sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	return "http"
+}
+
+// dialAddr is a bound address as a client dials it.
+func dialAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// loopbackAddr is whether addr's host is loopback.
+func loopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
+// threadURL is a node's T3 console link from [console].
+func (a *app) threadURL(n store.Node) string {
+	tmpl := a.cfg.Console.ThreadURL
+	if n.Host != a.cfg.BoxName() {
+		tmpl = a.cfg.Console.Hosts[n.Host]
+	}
+	if tmpl == "" || n.RunnerThread == "" {
+		return ""
+	}
+	return config.ThreadLink(tmpl, n.RunnerThread)
+}
+
+// daemon is this box's boxd, wired to the runner, the lander, the box RPC
+// and the self-update the config names.
+func (a *app) daemon(c *hubclient.Client, key ed25519.PrivateKey, approvalPub ed25519.PublicKey, exe string, log *slog.Logger) (*boxd.Daemon, error) {
+	cfg := a.cfg
+	r, err := runner.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	t3Token := ""
+	if cfg.Runner.Kind == "t3" {
+		t3Token = cfg.T3TokenPath()
+	}
+	v := buildVersion()
+	dc := boxd.Config{
+		Hub: c, BoxName: cfg.BoxName(), BoxRole: cfg.Box.Role, ApprovalPubKey: approvalPub,
+		StateDir: stateDir(), WorktreesRoot: cfg.Expand(cfg.Runner.Worktrees), CheckoutsRoot: cfg.Expand(cfg.Runner.Checkouts),
+		ExePath: exe, VersionLabel: v.String(), Revision: v.Revision, T3TokenPath: t3Token,
+		Runner: r, RoutinesEnabled: cfg.RoutinesOn(), AutoCloneBox: cfg.Box.AutoClone,
+		Grace: cfg.Liveness.Grace, PollEvery: cfg.Liveness.PollEvery, PruneAfter: cfg.Prune.After,
+		UpdateEvery: cfg.Update.CheckEvery, Logger: log, ClaudeBin: claudeCommand(cfg),
+		Land: a.landFunc, RPC: boxd.RPCFunc(a.execRPC),
+	}
+	if cfg.Update.Repo != "" && exe != "" {
+		if u, err := a.repoUpdater(c, exe); err == nil {
+			dc.Updater, dc.AutoUpdate = u, true
+		} else {
+			log.Warn("serve: no self-update", "err", err)
+		}
+	}
+	return boxd.New(dc)
+}
+
+// repoUpdater follows [update] repo's checkout on this box.
+func (a *app) repoUpdater(c *hubclient.Client, exe string) (boxd.Updater, error) {
+	ctx, cancel := cmdCtx()
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil {
-		srv.Close() // event streams outlive the grace period; cut them
+	r, err := c.GetRepo(ctx, a.cfg.Update.Repo)
+	if err != nil {
+		return nil, fmt.Errorf("[update] repo %s: %w", a.cfg.Update.Repo, err)
 	}
-	stopDaemon()
-	derr := <-daemonDone
-	if httpErr != nil && !errors.Is(httpErr, http.ErrServerClosed) {
-		return fmt.Errorf("http: %w", httpErr)
+	clones := ""
+	if cache, err := userCacheDir(); err == nil {
+		clones = filepath.Join(cache, "bmesh", "update")
 	}
-	if derr == nil && restarting.Load() {
-		return errReexec // after the deferred stops: client, embedded server
+	return boxd.RepoUpdater{RepoPath: repoDir(r), Checkouts: a.cfg.Expand(a.cfg.Runner.Checkouts), Clones: clones, Exe: exe,
+		Own: buildVersion().Own(), Track: a.cfg.Update.Track, Code: codePaths(r, a.cfg.Spec.Glob)}, nil
+}
+
+func claudeCommand(cfg *config.Config) string {
+	if c := strings.TrimSpace(os.Getenv("BMESH_CLAUDE_COMMAND")); c != "" {
+		return c
 	}
-	return derr
+	return cfg.Runner.Claude
+}
+
+// usageLoop adds this box's sessions' token use to the hub every minute.
+func (a *app) usageLoop(ctx context.Context, c *hubclient.Client, log *slog.Logger) {
+	claudeDir, ok := session.ClaudeDir(os.Getenv)
+	if !ok {
+		return
+	}
+	nodes := func(context.Context) ([]usage.Node, error) {
+		ls, err := localNodes().List()
+		var out []usage.Node
+		for _, l := range ls {
+			out = append(out, usage.Node{Path: l.Path, Role: l.Role, Repo: l.Repo, Worktree: l.Worktree, StartedAt: l.CreatedAt})
+		}
+		return out, err
+	}
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		repos := map[string]string{}
+		if rs, err := c.ListRepos(ctx); err == nil {
+			for _, r := range rs {
+				repos[r.Name] = repoDir(r)
+			}
+		}
+		if err := usage.Pass(ctx, usage.Env{Hub: c, Nodes: nodes, Host: a.cfg.BoxName(), Claude: claudeDir, StateDir: stateDir(),
+			Checkouts: a.cfg.Expand(a.cfg.Runner.Checkouts), Repos: repos}); err != nil && ctx.Err() == nil {
+			log.Warn("usage: pass", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// hereLoop writes this-box.txt, the session hook's line, every minute.
+func (a *app) hereLoop(ctx context.Context, c *hubclient.Client) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		if line, err := a.hereLine(ctx, c); err == nil {
+			hosts.WriteHere(stateDir(), line)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (a *app) hereLine(ctx context.Context, c *hubclient.Client) (string, error) {
+	boxes, err := c.ListBoxes(ctx)
+	if err != nil {
+		return "", err
+	}
+	pending, err := c.ListApprovals(ctx, a.cfg.BoxName(), store.ApprovalPending)
+	if err != nil {
+		return "", err
+	}
+	return hosts.HereLine(a.cfg.BoxName(), boxes, pending, time.Now()), nil
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// nodeRoles are the roles a box RPC may start.
+var rpcOps = []string{"build", "ideate", "fix"}
+
+// execRPC runs a box command the hub sent this box (or the daemon's own
+// fixer start) as this binary's own command, in-process, with the args
+// the request carries as flags: no shell, no SSH.
+func (a *app) execRPC(ctx context.Context, req boxd.RPCRequest) (string, error) {
+	if !slices.Contains(rpcOps, req.Op) {
+		return "", fmt.Errorf("box command %q: want one of %s", req.Op, strings.Join(rpcOps, ", "))
+	}
+	args, err := rpcArgs(req)
+	if err != nil {
+		return "", err
+	}
+	if a.configPath != "" {
+		args = append([]string{"--config", a.configPath}, args...)
+	}
+	var out, errb bytes.Buffer
+	code := run(args, strings.NewReader(""), &out, &errb)
+	text := strings.TrimSpace(out.String() + "\n" + errb.String())
+	if code != exitOK {
+		return text, fmt.Errorf("bmesh %s exited %d", req.Op, code)
+	}
+	return text, nil
 }

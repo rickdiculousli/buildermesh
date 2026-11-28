@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/runner/t3mcp"
 	"github.com/rickdiculousli/buildermesh/internal/runner/t3mcp/t3fake"
 )
@@ -48,16 +47,16 @@ func (w *urlWatcher) String() string {
 }
 
 // t3Setup is setup with [runner] t3_server on a fake T3 0.1.0.
-func t3Setup(t *testing.T) (*mesh.Client, *t3fake.Server) {
+func t3Setup(t *testing.T) (*env, *t3fake.Server) {
 	t.Helper()
-	c, _ := setup(t)
+	c := setup(t)
 	fake := t3fake.New()
 	t.Cleanup(fake.Close)
 	f, err := os.OpenFile(os.Getenv("BMESH_CONFIG"), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.WriteString("[runner]\nkind = \"t3\"\nt3_server = \"" + fake.URL + "\"\n")
+	f.WriteString("t3_server = \"" + fake.URL + "\"\n")
 	f.Close()
 	return c, fake
 }
@@ -147,58 +146,19 @@ func TestT3LoginStatusWithoutASignIn(t *testing.T) {
 	}
 }
 
-func TestLeadStartRefusesAnExpiredSignIn(t *testing.T) {
-	c, fake := t3Setup(t)
-	writeRepos(t, "[repos.demo]\npath = \""+t.TempDir()+"\"\n")
-	if err := t3mcp.WriteToken(tokenPath(), t3mcp.Token{Server: fake.URL, Token: fake.MintToken("auto", time.Now().Add(-time.Hour)),
-		ExpiresAt: time.Now().Add(-time.Hour), Access: "auto"}); err != nil {
-		t.Fatal(err)
-	}
-	_, errs, code := runCLI(t, nil, "lead", "start", "--repo", "demo", "--spec", "012", "--brief", "/dev/null")
-	if code != 3 || errs != "bmesh: T3 sign-in missing or expired; run bmesh t3 login\n" {
-		t.Fatalf("code %d err %q", code, errs)
-	}
-	if _, ok, _ := mesh.GetNode(t.Context(), c, "demo-012"); ok || len(fake.ToolCalls()) != 0 {
-		t.Fatalf("registered %v, calls %v", ok, fake.ToolCalls())
-	}
-}
-
-func TestLeadStartOnAV2Server(t *testing.T) {
-	c, fake := t3Setup(t)
-	repo := t.TempDir()
-	writeRepos(t, "[repos.demo]\npath = \""+repo+"\"\n")
-	fake.Do(func(s *t3fake.Server) {
-		s.Projects = append(s.Projects, t3fake.Project{ID: "mcp:p1", WorkspaceRoot: repo})
-	})
-	exp := time.Now().Add(20 * 24 * time.Hour)
-	if err := t3mcp.WriteToken(tokenPath(), t3mcp.Token{Server: fake.URL, Token: fake.MintToken("auto", exp), ExpiresAt: exp, Access: "auto"}); err != nil {
-		t.Fatal(err)
-	}
-	out, errs, code := runCLI(t, nil, "lead", "start", "--repo", "demo", "--spec", "012", "--brief", "/dev/null")
-	if code != 0 {
-		t.Fatalf("code %d out %q err %q", code, out, errs)
-	}
-	n, ok, err := mesh.GetNode(t.Context(), c, "demo-012")
-	if err != nil || !ok || !strings.HasPrefix(n.Runner.Thread, "mcp:") || !uuidRE.MatchString(n.Runner.Ref) || n.Branch != "bmesh/"+n.Runner.Ref ||
-		n.Worktree != filepath.Join("/fake-t3/worktrees", filepath.Base(repo), n.Branch) {
-		t.Fatalf("node %+v %v %v", n, ok, err)
-	}
-}
-
-// A config that still sets the keys of the t3 runner before T3 0.1.0 runs,
-// saying once per key to delete it.
-func TestOldT3KeysAreIgnoredOnce(t *testing.T) {
+// A config that still sets a v1 key runs, saying once to delete it.
+func TestV1KeysAreIgnoredOnce(t *testing.T) {
 	setup(t)
 	cfg := os.Getenv("BMESH_CONFIG")
 	f, err := os.OpenFile(cfg, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.WriteString("[runner]\nt3_dispatch = \"~/repos/command-center/tools/t3_dispatch.py\"\n")
+	f.WriteString("[hosts]\nenabled = true\n")
 	f.Close()
-	out, errs, code := runCLI(t, nil, "mesh-status")
-	line := "bmesh: [runner] t3_dispatch is ignored (T3 0.1.0 needs no script); delete it from " + cfg + "\n"
-	if code != 0 || strings.Count(errs, line) != 1 || strings.Contains(errs, "t3_project") {
+	out, errs, code := runCLI(t, nil, "status")
+	line := "bmesh: [hosts] enabled is ignored by this bmesh; delete it from " + cfg + "\n"
+	if code != 0 || strings.Count(errs, line) != 1 {
 		t.Fatalf("code %d out %q err %q", code, out, errs)
 	}
 }

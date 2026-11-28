@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/rickdiculousli/buildermesh/internal/brief"
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 func TestBaseFromText(t *testing.T) {
@@ -33,13 +33,13 @@ func TestPatchIDFollowsTheDiffNotTheBase(t *testing.T) {
 	if err := os.Mkdir(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Git(t, repo, "init", "-q", "-b", "main")
-	base1 := meshtest.CommitFiles(t, repo, map[string]string{"a.txt": "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"})
-	work1 := meshtest.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n"})
-	meshtest.Git(t, repo, "checkout", "-q", base1)
-	base2 := meshtest.CommitFiles(t, repo, map[string]string{"c.txt": "c\n"})
-	work2 := meshtest.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n"})
-	work3 := meshtest.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n"})
+	testutil.Git(t, repo, "init", "-q", "-b", "main")
+	base1 := testutil.CommitFiles(t, repo, map[string]string{"a.txt": "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"})
+	work1 := testutil.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n"})
+	testutil.Git(t, repo, "checkout", "-q", base1)
+	base2 := testutil.CommitFiles(t, repo, map[string]string{"c.txt": "c\n"})
+	work2 := testutil.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n"})
+	work3 := testutil.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n"})
 
 	p1, err := PatchID(ctx, repo, base1, work1)
 	if err != nil || p1 == "" {
@@ -52,7 +52,7 @@ func TestPatchIDFollowsTheDiffNotTheBase(t *testing.T) {
 		t.Fatalf("changed hunk: %q %v", p3, err)
 	}
 	// Whitespace is part of the diff: a re-indented line is another one.
-	work4 := meshtest.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\n  SEVEN\n"})
+	work4 := testutil.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\n  SEVEN\n"})
 	p3, _ := PatchID(ctx, repo, base2, work3)
 	if p4, err := PatchID(ctx, repo, base2, work4); err != nil || p4 == p3 {
 		t.Fatalf("re-indented hunk: %q %v", p4, err)

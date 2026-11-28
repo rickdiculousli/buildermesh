@@ -50,12 +50,9 @@ func fakeSecurity(t *testing.T) string {
 	return log
 }
 
-// rosterRequest is a request to sign roster v2, the bytes it shows.
+// rosterRequest is a request to sign one document, the bytes it shows.
 func rosterRequest() Request {
-	r := Roster{Version: 2, AdminKey: KeyHex(keyFor("admin").Public().(ed25519.PublicKey)), IssuedAt: "2026-11-02T10:00:00Z",
-		Hosts: []Host{{Name: "k16", Key: KeyHex(keyFor("k16").Public().(ed25519.PublicKey)), Accept: []string{"stop-thread", "nix", "ping"}}}}
-	r.Prepare()
-	return Request{Title: "Sign roster v2", Details: []string{"k16: accept nix,ping -> nix,ping,stop-thread"}, Signs: [][]byte{r.Bytes()}}
+	return Request{Title: "Sign roster v2", Details: []string{"k16: accept nix,ping -> nix,ping,stop-thread"}, Signs: [][]byte{[]byte("roster v2: k16")}}
 }
 
 func readLog(t *testing.T, path string) []string {
@@ -206,12 +203,9 @@ func TestRequestSumIsTheSignedBytes(t *testing.T) {
 		t.Fatalf("Sum %s", req.Sum())
 	}
 	// The signature is over exactly the bytes shown.
-	r := Roster{Version: 2, AdminKey: KeyHex(keyFor("admin").Public().(ed25519.PublicKey)), IssuedAt: "2026-11-02T10:00:00Z",
-		Hosts: []Host{{Name: "k16", Key: KeyHex(keyFor("k16").Public().(ed25519.PublicKey)), Accept: []string{"nix", "ping", "stop-thread"}}}}
-	r.Prepare()
-	r.Sig = req.Sign(keyFor("admin"))[0]
-	if err := r.Verify(r.AdminKey); err != nil {
-		t.Fatal(err)
+	sig, _ := hex.DecodeString(req.Sign(keyFor("admin"))[0])
+	if !ed25519.Verify(keyFor("admin").Public().(ed25519.PublicKey), sum[:], sig) {
+		t.Fatal("signature does not verify")
 	}
 	// Several items: one sum over them in order, one signature each.
 	two := Request{Signs: [][]byte{[]byte("a"), []byte("b")}}
@@ -369,4 +363,10 @@ func TestFileStoreParams(t *testing.T) {
 			t.Errorf("n=%d r=%d p=%d: %v", bad.N, bad.R, bad.P, err)
 		}
 	}
+}
+
+// keyFor is a fixed test key per name.
+func keyFor(name string) ed25519.PrivateKey {
+	seed := sha256.Sum256([]byte("test key " + name))
+	return ed25519.NewKeyFromSeed(seed[:])
 }

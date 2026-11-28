@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 func newRepo(t *testing.T) (repo string, c1, c2 string) {
@@ -17,9 +17,9 @@ func newRepo(t *testing.T) (repo string, c1, c2 string) {
 	if err := os.Mkdir(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Git(t, repo, "init", "-q", "-b", "main")
-	c1 = meshtest.CommitFiles(t, repo, map[string]string{"a.txt": "one\n"})
-	c2 = meshtest.CommitFiles(t, repo, map[string]string{"b.txt": "two\n"})
+	testutil.Git(t, repo, "init", "-q", "-b", "main")
+	c1 = testutil.CommitFiles(t, repo, map[string]string{"a.txt": "one\n"})
+	c2 = testutil.CommitFiles(t, repo, map[string]string{"b.txt": "two\n"})
 	return
 }
 
@@ -73,7 +73,7 @@ func TestMoveToSameCommitLeavesIndexAlone(t *testing.T) {
 	if err := MoveTo(dir, c1); err != nil {
 		t.Fatal(err)
 	}
-	index := meshtest.Git(t, dir, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	index := testutil.Git(t, dir, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)
 	if err := os.Chtimes(index, old, old); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestRemoveForgetsWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := func() bool {
-		return strings.Contains(meshtest.Git(t, repo, "worktree", "list", "--porcelain"), "worktree "+real+"\n")
+		return strings.Contains(testutil.Git(t, repo, "worktree", "list", "--porcelain"), "worktree "+real+"\n")
 	}
 	if !listed() {
 		t.Fatal("worktree not listed before Remove")
@@ -189,8 +189,8 @@ func TestEnsureReplacesStaleWorktree(t *testing.T) {
 	if err := os.Mkdir(repo, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Git(t, repo, "init", "-q", "-b", "main")
-	meshtest.CommitFiles(t, repo, map[string]string{"z.txt": "z\n"})
+	testutil.Git(t, repo, "init", "-q", "-b", "main")
+	testutil.CommitFiles(t, repo, map[string]string{"z.txt": "z\n"})
 	dir, err = Ensure(repo, root, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -237,7 +237,7 @@ func TestFetchUpdatesOriginRef(t *testing.T) {
 	if out, err := exec.Command("git", "clone", "-q", origin, clone).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	c3 := meshtest.CommitFiles(t, origin, map[string]string{"c.txt": "three\n"})
+	c3 := testutil.CommitFiles(t, origin, map[string]string{"c.txt": "three\n"})
 	if err := Fetch(clone); err != nil {
 		t.Fatal(err)
 	}
@@ -245,11 +245,11 @@ func TestFetchUpdatesOriginRef(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	branch := meshtest.Git(t, origin, "rev-parse", "--abbrev-ref", "HEAD")
+	branch := testutil.Git(t, origin, "rev-parse", "--abbrev-ref", "HEAD")
 	if err := MoveTo(dir, "origin/"+branch); err != nil {
 		t.Fatal(err)
 	}
-	if got := meshtest.Git(t, dir, "rev-parse", "HEAD"); got != c3 {
+	if got := testutil.Git(t, dir, "rev-parse", "HEAD"); got != c3 {
 		t.Errorf("HEAD = %s, want %s", got, c3)
 	}
 }

@@ -45,7 +45,7 @@ func (a *app) cmdT3Login(args []string) error {
 	if err := a.loadConfig(); err != nil {
 		return err
 	}
-	host, path := a.cfg.HostName(), a.cfg.T3TokenPath()
+	host, path := a.cfg.BoxName(), a.cfg.T3TokenPath()
 	if *status {
 		tok, err := t3mcp.ReadToken(path)
 		if errors.Is(err, t3mcp.ErrNoToken) {

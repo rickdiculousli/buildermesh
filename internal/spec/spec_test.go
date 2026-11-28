@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 func specText(status, merged string) string {
@@ -24,8 +24,8 @@ func commitSpec(t *testing.T, repo, status, merged string) {
 	if err := os.WriteFile(filepath.Join(p, "012-thing.md"), []byte(specText(status, merged)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Git(t, repo, "add", "-A")
-	meshtest.Git(t, repo, "commit", "-m", "spec "+status)
+	testutil.Git(t, repo, "add", "-A")
+	testutil.Git(t, repo, "commit", "-m", "spec "+status)
 }
 
 func revParse(t *testing.T, repo, rev string) string {
@@ -42,9 +42,9 @@ func newRepo(t *testing.T) string {
 	root := t.TempDir()
 	origin := filepath.Join(root, "origin.git")
 	repo := filepath.Join(root, "repo")
-	meshtest.Git(t, root, "init", "--bare", origin)
-	meshtest.Git(t, root, "init", "-b", "main", repo)
-	meshtest.Git(t, repo, "remote", "add", "origin", origin)
+	testutil.Git(t, root, "init", "--bare", origin)
+	testutil.Git(t, root, "init", "-b", "main", repo)
+	testutil.Git(t, repo, "remote", "add", "origin", origin)
 	return repo
 }
 
@@ -73,7 +73,7 @@ func TestFrontmatterParsesLikeProposalsPy(t *testing.T) {
 
 func TestFindOnMainWithoutRemote(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "r")
-	meshtest.Git(t, filepath.Dir(repo), "init", "-b", "main", repo)
+	testutil.Git(t, filepath.Dir(repo), "init", "-b", "main", repo)
 	commitSpec(t, repo, "done", "abc")
 	p, text, err := FindOnMain(repo, glob, "012")
 	if err != nil || p != "docs/proposals/012-thing.md" || !strings.Contains(text, "done") {
@@ -87,12 +87,12 @@ func TestFindOnMainWithoutRemote(t *testing.T) {
 func TestFindOnMainLocalDoesNotFetch(t *testing.T) {
 	repo := newRepo(t)
 	commitSpec(t, repo, "building", "")
-	meshtest.Git(t, repo, "push", "-q", "origin", "main")
+	testutil.Git(t, repo, "push", "-q", "origin", "main")
 	// Another clone moves origin's main on; repo's origin/main stays behind.
 	other := filepath.Join(filepath.Dir(repo), "other")
-	meshtest.Git(t, filepath.Dir(repo), "clone", "-q", "-b", "main", filepath.Join(filepath.Dir(repo), "origin.git"), other)
+	testutil.Git(t, filepath.Dir(repo), "clone", "-q", "-b", "main", filepath.Join(filepath.Dir(repo), "origin.git"), other)
 	commitSpec(t, other, "done", "abc")
-	meshtest.Git(t, other, "push", "-q", "origin", "main")
+	testutil.Git(t, other, "push", "-q", "origin", "main")
 	ctx := context.Background()
 	if _, text, err := FindOnMainLocal(ctx, repo, glob, "012"); err != nil || !strings.Contains(text, "status: building") {
 		t.Fatalf("before a fetch: %q %v", text, err)
@@ -111,7 +111,7 @@ func TestFindOnMainLocalDoesNotFetch(t *testing.T) {
 		t.Fatalf("no repo: %q %v", text, err)
 	}
 	solo := filepath.Join(t.TempDir(), "solo")
-	meshtest.Git(t, filepath.Dir(solo), "init", "-q", "-b", "main", solo)
+	testutil.Git(t, filepath.Dir(solo), "init", "-q", "-b", "main", solo)
 	commitSpec(t, solo, "done", "abc")
 	if err := FetchMain(ctx, solo); err != nil {
 		t.Fatalf("fetch without origin: %v", err)

@@ -7,11 +7,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/rickdiculousli/buildermesh/internal/checkout"
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/store"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 func TestParseFormatVerifiedRoundTrip(t *testing.T) {
@@ -95,38 +94,50 @@ func headTree(t *testing.T, repo string) string {
 	return tree
 }
 
+// fakeResults is a results table keyed as the hub keys it.
+type fakeResults struct{ rs []store.Result }
+
+func (f *fakeResults) put(r store.Result) { f.rs = append(f.rs, r) }
+
+func (f *fakeResults) FindResult(_ context.Context, kind, tree, args string) (store.Result, bool, error) {
+	for i := len(f.rs) - 1; i >= 0; i-- {
+		if r := f.rs[i]; r.Kind == kind && r.TreeHash == tree && r.Key == store.ResultKey(kind, tree, args) {
+			return r, true, nil
+		}
+	}
+	return store.Result{}, false, nil
+}
+
+func (f *fakeResults) FindResultByPatch(_ context.Context, kind, repo, patch, model string) (store.Result, bool, error) {
+	for i := len(f.rs) - 1; i >= 0; i-- {
+		if r := f.rs[i]; r.Kind == kind && r.Repo == repo && r.PatchID == patch && r.Model == model {
+			return r, true, nil
+		}
+	}
+	return store.Result{}, false, nil
+}
+
+func result(kind, tree, model, patch string, ok bool) store.Result {
+	return store.Result{Key: store.ResultKey(kind, tree, ""), Kind: kind, Repo: "r", TreeHash: tree, Model: model, PatchID: patch, OK: ok}
+}
+
+var wants = []Want{{Kind: "review", Model: "claude-opus-5-5"}, {Kind: "verify"}}
+
 func TestComposeFromResultsAtHead(t *testing.T) {
-	url := meshtest.Start(t)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	c, err := mesh.Connect(ctx, url, "", "hub", "test", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(c.Close)
-	if err := mesh.Provision(ctx, c, 0); err != nil {
-		t.Fatal(err)
-	}
+	ctx := context.Background()
+	rs := &fakeResults{}
 	repo := filepath.Join(t.TempDir(), "r")
-	meshtest.Git(t, filepath.Dir(repo), "init", "-b", "main", repo)
+	testutil.Git(t, filepath.Dir(repo), "init", "-b", "main", repo)
 	commitSpec(t, repo, "building", "")
 	tree := headTree(t, repo)
 
-	if got, err := ComposeVerified(ctx, c, repo, "HEAD"); err != nil || len(got) != 0 {
+	if got, err := ComposeVerified(ctx, rs, repo, "r", "HEAD", wants); err != nil || len(got) != 0 {
 		t.Fatalf("no results: %+v %v", got, err)
 	}
-	for _, r := range []mesh.Result{
-		{Kind: "verify", Tree: tree, OK: true, At: "2026-10-01T10:00:00Z"},
-		{Kind: "review", Tree: tree, OK: true, Model: "claude-opus-5-5", At: "2026-10-02T10:00:00Z"},
-		{Kind: "review", Tree: tree, OK: false, Model: "claude-opus-5-5", Args: []string{"x"}, At: "2026-10-01T10:00:00Z"},
-		{Kind: "verify", Tree: strings.Repeat("0", 40), OK: false, At: "2026-10-03T10:00:00Z"},
-	} {
-		r.By = "h"
-		if err := mesh.PutResult(ctx, c, r); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got, err := ComposeVerified(ctx, c, repo, "HEAD")
+	rs.put(result("verify", tree, "", "", true))
+	rs.put(result("review", tree, "claude-opus-5-5", "", true))
+	rs.put(result("verify", strings.Repeat("0", 40), "", "", false))
+	got, err := ComposeVerified(ctx, rs, repo, "r", "HEAD", wants)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,10 +149,8 @@ func TestComposeFromResultsAtHead(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 	// A newer failure for the same kind and model wins over the older pass.
-	if err := mesh.PutResult(ctx, c, mesh.Result{Kind: "review", Tree: tree, Model: "claude-opus-5-5", Args: []string{"y"}, At: "2026-10-04T10:00:00Z", By: "h"}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := ComposeVerified(ctx, c, repo, "HEAD"); len(got) != 2 || got[0].OK {
+	rs.put(result("review", tree, "claude-opus-5-5", "", false))
+	if got, _ := ComposeVerified(ctx, rs, repo, "r", "HEAD", wants); len(got) != 2 || got[0].OK {
 		t.Fatalf("newest wins: %+v", got)
 	}
 }
@@ -149,49 +158,33 @@ func TestComposeFromResultsAtHead(t *testing.T) {
 // A model's result recorded with the patch-id of the diff it read carries
 // to a tree a rebase made from the same diff, and to no other.
 func TestComposeCarriesAReviewOfTheSameDiff(t *testing.T) {
-	url := meshtest.Start(t)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	t.Cleanup(cancel)
-	c, err := mesh.Connect(ctx, url, "", "hub", "test", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(c.Close)
-	if err := mesh.Provision(ctx, c, 0); err != nil {
-		t.Fatal(err)
-	}
+	ctx := context.Background()
+	rs := &fakeResults{}
 	repo := filepath.Join(t.TempDir(), "r")
-	meshtest.Git(t, filepath.Dir(repo), "init", "-b", "main", repo)
-	meshtest.CommitFiles(t, repo, map[string]string{"a.txt": "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"})
-	meshtest.Git(t, repo, "checkout", "-q", "-b", "lead")
-	reviewed := meshtest.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n"})
+	testutil.Git(t, filepath.Dir(repo), "init", "-b", "main", repo)
+	testutil.CommitFiles(t, repo, map[string]string{"a.txt": "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"})
+	testutil.Git(t, repo, "checkout", "-q", "-b", "lead")
+	reviewed := testutil.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n"})
 	reviewedTree := headTree(t, repo)
 	patch, err := checkout.PatchID(ctx, repo, "main", reviewed)
 	if err != nil || patch == "" {
 		t.Fatalf("patch %q %v", patch, err)
 	}
-	put := func(r mesh.Result) {
-		t.Helper()
-		r.By = "h"
-		if err := mesh.PutResult(ctx, c, r); err != nil {
-			t.Fatal(err)
-		}
-	}
-	put(mesh.Result{Kind: "review", Tree: reviewedTree, Commit: reviewed, OK: true, Model: "claude-opus-5-5", PatchID: patch, At: "2026-10-01T10:00:00Z"})
+	rs.put(result("review", reviewedTree, "claude-opus-5-5", patch, true))
 	// A command kind's result is about its tree: it never carries.
-	put(mesh.Result{Kind: "verify", Tree: reviewedTree, Commit: reviewed, OK: true, PatchID: patch, At: "2026-10-01T10:00:00Z"})
+	rs.put(result("verify", reviewedTree, "", patch, true))
 
 	// Main moves in another file; the lead rebases: a new tree, the same diff.
-	meshtest.Git(t, repo, "checkout", "-q", "main")
-	meshtest.CommitFiles(t, repo, map[string]string{"c.txt": "c\n"})
-	meshtest.Git(t, repo, "checkout", "-q", "lead")
-	meshtest.Git(t, repo, "rebase", "-q", "main")
+	testutil.Git(t, repo, "checkout", "-q", "main")
+	testutil.CommitFiles(t, repo, map[string]string{"c.txt": "c\n"})
+	testutil.Git(t, repo, "checkout", "-q", "lead")
+	testutil.Git(t, repo, "rebase", "-q", "main")
 	tree := headTree(t, repo)
 	if tree == reviewedTree {
 		t.Fatal("the rebase left the tree")
 	}
-	put(mesh.Result{Kind: "verify", Tree: tree, OK: true, At: "2026-10-02T10:00:00Z"})
-	got, err := ComposeVerified(ctx, c, repo, "HEAD")
+	rs.put(result("verify", tree, "", "", true))
+	got, err := ComposeVerified(ctx, rs, repo, "r", "HEAD", wants)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,19 +197,19 @@ func TestComposeCarriesAReviewOfTheSameDiff(t *testing.T) {
 	}
 
 	// A result at HEAD's own tree wins over a carried one.
-	put(mesh.Result{Kind: "review", Tree: tree, OK: true, Model: "claude-opus-5-5", At: "2026-09-01T10:00:00Z"})
-	if got, _ := ComposeVerified(ctx, c, repo, "HEAD"); len(got) != 2 || got[0].Carried != "" || got[0].Tree8 != tree[:8] {
+	rs.put(result("review", tree, "claude-opus-5-5", "", true))
+	if got, _ := ComposeVerified(ctx, rs, repo, "r", "HEAD", wants); len(got) != 2 || got[0].Carried != "" || got[0].Tree8 != tree[:8] {
 		t.Fatalf("own tree wins: %+v", got)
 	}
 
 	// A changed hunk is another diff: nothing carries.
-	meshtest.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n"})
-	if got, _ := ComposeVerified(ctx, c, repo, "HEAD"); len(got) != 0 {
+	testutil.CommitFiles(t, repo, map[string]string{"a.txt": "ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n"})
+	if got, _ := ComposeVerified(ctx, rs, repo, "r", "HEAD", wants); len(got) != 0 {
 		t.Fatalf("changed hunk: %+v", got)
 	}
 	// On main there is no diff to carry a review to.
-	meshtest.Git(t, repo, "checkout", "-q", "main")
-	if got, _ := ComposeVerified(ctx, c, repo, "HEAD"); len(got) != 0 {
+	testutil.Git(t, repo, "checkout", "-q", "main")
+	if got, _ := ComposeVerified(ctx, rs, repo, "r", "HEAD", wants); len(got) != 0 {
 		t.Fatalf("on main: %+v", got)
 	}
 }

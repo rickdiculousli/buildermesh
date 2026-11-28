@@ -2,12 +2,13 @@ package main
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/rickdiculousli/buildermesh"
 	"github.com/rickdiculousli/buildermesh/internal/scaffold"
 )
 
-const scaffoldUsage = "usage: bmesh scaffold <repo> [--check]"
+const scaffoldUsage = "usage: bmesh repo scaffold <repo> [--check]"
 
 // cmdScaffold gives a ship repo its AGENTS.md sections, its proposals
 // directory and the routine kinds its row names: bmesh scaffold <repo>
@@ -15,8 +16,8 @@ const scaffoldUsage = "usage: bmesh scaffold <repo> [--check]"
 // is written in place). --check prints the unified diff of what would change and
 // exits 1 when there is any; a row that is not ship, or a repo without a
 // row, exits 2.
-func (a *app) cmdScaffold(args []string) error {
-	fs := a.flags("scaffold")
+func (a *app) repoScaffold(args []string) error {
+	fs := a.flags("repo scaffold")
 	check := fs.Bool("check", false, "print the diff and exit 1 when the repo would change; write nothing")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -28,21 +29,21 @@ func (a *app) cmdScaffold(args []string) error {
 	if err := a.loadConfig(); err != nil {
 		return err
 	}
-	name, repoPath, err := a.cfg.RepoPath(pos[0])
+	ctx, cancel := cmdCtx()
+	defer cancel()
+	// A row's name, else a checkout or worktree of one (written in place).
+	r, err := a.repo(ctx, pos[0])
+	repoPath := repoDir(r)
 	if err != nil {
-		return fail(exitUsage, "%v", err)
-	}
-	row, ok := a.cfg.Repos[name]
-	if !ok {
-		// A lead's worktree of the row's checkout is scaffolded in place.
-		if n := a.repoNameAt(repoPath); n != name {
-			name = n
-			row, ok = a.cfg.Repos[name]
+		if st, serr := os.Stat(pos[0]); serr != nil || !st.IsDir() {
+			return err
 		}
+		if r, err = a.repoAt(ctx, pos[0]); err != nil {
+			return err
+		}
+		repoPath = pos[0]
 	}
-	if !ok {
-		return fail(exitUsage, "%s is not in repos.toml; scaffold needs its row (verify, remote, routines)", name)
-	}
+	row, name := configRepo(r), r.Name
 	if row.Mode != "ship" {
 		return fail(exitUsage, "%s is %s; only ship repos are scaffolded", name, row.Mode)
 	}

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 // A thread id that would name a dir outside Dir is no such thread, even
@@ -193,7 +193,7 @@ func TestClaudeConcurrentSendsAndStatuses(t *testing.T) {
 	if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, BriefPath: brief, ThreadID: "th-1"}); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "the fake to start", func() bool { return readLog(t, log) != "" })
+	testutil.Until(t, "the fake to start", func() bool { return readLog(t, log) != "" })
 	const n = 8
 	var wg sync.WaitGroup
 	for i := 0; i < n; i++ {
@@ -216,13 +216,13 @@ func TestClaudeConcurrentSendsAndStatuses(t *testing.T) {
 		t.Fatalf("queued %d of %d sends", len(q), n)
 	}
 	t.Setenv("FAKE_SLEEP", "")
-	meshtest.Until(t, "every queued send to run", func() bool {
+	testutil.Until(t, "every queued send to run", func() bool {
 		if _, err := r.Status(context.Background(), "th-1"); err != nil {
 			t.Fatal(err)
 		}
 		return len(lines(t, log)) == n+1
 	})
-	meshtest.Until(t, "the last turn to end", idle(t, r, "th-1"))
+	testutil.Until(t, "the last turn to end", idle(t, r, "th-1"))
 	in := readLog(t, log+".stdin")
 	for i := 0; i < n; i++ {
 		if c := strings.Count(in, fmt.Sprintf("<m%d>", i)); c != 1 {

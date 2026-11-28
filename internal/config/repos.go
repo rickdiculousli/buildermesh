@@ -271,20 +271,6 @@ func (r *Repo) check() error {
 	return nil
 }
 
-// ModuleRepo is the row whose checkout's go.mod declares module (bmesh's own
-// row, for the module this binary was built from), "" for none.
-func (c *Config) ModuleRepo(module string) string {
-	if module == "" {
-		return ""
-	}
-	for _, n := range c.RepoNames() {
-		if _, p, err := c.RepoPath(n); err == nil && ModulePath(filepath.Join(p, "go.mod")) == module {
-			return n
-		}
-	}
-	return ""
-}
-
 // ModulePath is the module a go.mod declares, "" when unreadable.
 func ModulePath(goMod string) string {
 	f, err := os.Open(goMod)
@@ -299,16 +285,6 @@ func ModulePath(goMod string) string {
 		}
 	}
 	return ""
-}
-
-// RepoNames is the registry's names, sorted.
-func (c *Config) RepoNames() []string {
-	names := make([]string, 0, len(c.Repos))
-	for n := range c.Repos {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	return names
 }
 
 // WriteRepo adds or replaces one row in repos.toml, keeping the other rows;
@@ -332,12 +308,12 @@ func WriteRepos(path string, repos map[string]Repo) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(renderRepos(repos)), 0o644)
+	return os.WriteFile(path, []byte(RenderRepos(repos)), 0o644)
 }
 
-// renderRepos is a registry's text, sorted by name, each row's defaults
+// RenderRepos is a registry's text, sorted by name, each row's defaults
 // left out.
-func renderRepos(repos map[string]Repo) string {
+func RenderRepos(repos map[string]Repo) string {
 	names := make([]string, 0, len(repos))
 	for n := range repos {
 		names = append(names, n)
@@ -483,7 +459,7 @@ func RemoveRepoText(text, name string) (string, error) {
 			return out, nil
 		}
 	}
-	return renderRepos(rows), nil
+	return RenderRepos(rows), nil
 }
 
 // tableHeader is a line's [table] name, spaces trimmed, when it is one.

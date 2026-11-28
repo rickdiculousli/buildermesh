@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 // A commit's trailers name its landing (an old `NNN: done at` record
@@ -16,7 +16,7 @@ func TestLandings(t *testing.T) {
 	ctx := context.Background()
 	commit := func(msg string) string {
 		t.Helper()
-		meshtest.Git(t, repo, "commit", "--allow-empty", "-qm", msg)
+		testutil.Git(t, repo, "commit", "--allow-empty", "-qm", msg)
 		return revParse(t, repo, "HEAD")
 	}
 	base := commit("base")
@@ -38,8 +38,8 @@ func TestLandings(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v %v", got, err)
 	}
-	meshtest.Git(t, repo, "push", "-q", "origin", "main")
-	meshtest.Git(t, repo, "fetch", "-q", "origin")
+	testutil.Git(t, repo, "push", "-q", "origin", "main")
+	testutil.Git(t, repo, "fetch", "-q", "origin")
 	if l, ok, err := LandingOf(ctx, repo, "12"); err != nil || !ok || l.Commit != revParse(t, repo, "HEAD") || l.Verified != "verify ok t:00000000" {
 		t.Fatalf("landing of: %+v %v %v", l, ok, err)
 	}

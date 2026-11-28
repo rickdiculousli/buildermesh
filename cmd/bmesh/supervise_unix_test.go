@@ -11,13 +11,11 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
 )
 
 // fakeServe is a supervisor of testdata/fake-serve.sh with short waits, and
 // the file its runs append to.
-func fakeServe(t *testing.T, exit string) (*supervisor, *meshtest.SyncBuffer, string) {
+func fakeServe(t *testing.T, exit string) (*supervisor, *syncBuffer, string) {
 	t.Helper()
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -31,7 +29,7 @@ func fakeServe(t *testing.T, exit string) (*supervisor, *meshtest.SyncBuffer, st
 	t.Setenv("FAKE_SERVE_LOG", log)
 	t.Setenv("FAKE_SERVE_EXIT", exit)
 	t.Setenv("FAKE_SERVE_HOLD", "")
-	out := &meshtest.SyncBuffer{}
+	out := &syncBuffer{}
 	s := newSupervisor(sh, []string{fake, "serve", "--config", "/c d/config.toml", "--listen", "127.0.0.1:0"}, out)
 	s.wait, s.backoff, s.quick, s.grace = 20*time.Millisecond, time.Hour, time.Hour, 5*time.Second
 	return s, out, log

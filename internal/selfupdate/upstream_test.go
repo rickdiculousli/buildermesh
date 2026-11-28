@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 func TestVersionFromPseudoVersion(t *testing.T) {
@@ -82,9 +82,9 @@ func history(t *testing.T) (string, map[string]string) {
 			if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			meshtest.Git(t, dir, "add", file)
+			testutil.Git(t, dir, "add", file)
 		}
-		meshtest.Git(t, dir, "commit", "-q", "--allow-empty", "-m", msg)
+		testutil.Git(t, dir, "commit", "-q", "--allow-empty", "-m", msg)
 		at[name] = head(t, dir)
 	}
 	commit("c030", "A quieter map\n\nSpec: 030\nVerified: verify ok t:00000000", map[string]string{"q": "q",
@@ -135,8 +135,8 @@ func TestNoticeCountsAndNamesTheSpecs(t *testing.T) {
 	}
 
 	// Releases name the tag and what the binary runs.
-	meshtest.Git(t, dir, "tag", "-a", "-m", "v0.1.0", "v0.1.0", at["c030"])
-	meshtest.Git(t, dir, "tag", "-a", "-m", "v0.2.0", "v0.2.0", at["c031"])
+	testutil.Git(t, dir, "tag", "-a", "-m", "v0.1.0", "v0.1.0", at["c030"])
+	testutil.Git(t, dir, "tag", "-a", "-m", "v0.2.0", "v0.2.0", at["c031"])
 	rel, err := Follow(dir, "main", TrackRelease, specs)
 	if err != nil || rel.Commit != at["c031"] || rel.Tag != "v0.2.0" || rel.NoTag {
 		t.Fatalf("release %+v %v", rel, err)
@@ -189,7 +189,7 @@ func TestFetchUpstreamAndInstallModule(t *testing.T) {
 	if !Contains(dir, shas[0], got) {
 		t.Fatal("the fetch has no history")
 	}
-	meshtest.Git(t, src, "commit", "-q", "--allow-empty", "-m", "three")
+	testutil.Git(t, src, "commit", "-q", "--allow-empty", "-m", "three")
 	got, unlock, err = FetchUpstream(dir, "example.com/bm") // follows main
 	if err != nil || got != head(t, src) {
 		t.Fatalf("second fetch %q %v", got, err)

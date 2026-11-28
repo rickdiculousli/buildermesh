@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 // repo is a git repo on main with one commit per name in commits.
@@ -22,15 +22,15 @@ func repo(t *testing.T, commits ...string) (string, []string) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Git(t, dir, "init", "-q", "-b", "main")
+	testutil.Git(t, dir, "init", "-q", "-b", "main")
 	var shas []string
 	for _, c := range commits {
 		if err := os.WriteFile(filepath.Join(dir, "f"), []byte(c), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		meshtest.Git(t, dir, "add", "f")
-		meshtest.Git(t, dir, "commit", "-q", "-m", c)
-		shas = append(shas, meshtest.Git(t, dir, "rev-parse", "HEAD"))
+		testutil.Git(t, dir, "add", "f")
+		testutil.Git(t, dir, "commit", "-q", "-m", c)
+		shas = append(shas, testutil.Git(t, dir, "rev-parse", "HEAD"))
 	}
 	return dir, shas
 }
@@ -106,8 +106,8 @@ func TestDescribeAndStamp(t *testing.T) {
 	if f, err := stampFlags(dir, shas[2]); err != nil || strings.Contains(f, "stampRelease") {
 		t.Fatalf("untagged flags %q %v", f, err)
 	}
-	meshtest.Git(t, dir, "tag", "v1-rc", shas[0]) // not a release
-	meshtest.Git(t, dir, "tag", "-a", "-m", "bm v0.1.0", "v0.1.0", shas[1])
+	testutil.Git(t, dir, "tag", "v1-rc", shas[0]) // not a release
+	testutil.Git(t, dir, "tag", "-a", "-m", "bm v0.1.0", "v0.1.0", shas[1])
 	if got := Describe(dir, shas[1]); got != "v0.1.0" {
 		t.Fatalf("at the tag: %q", got)
 	}
@@ -117,7 +117,7 @@ func TestDescribeAndStamp(t *testing.T) {
 	if got := Describe(dir, shas[0]); got != "" {
 		t.Fatalf("before the tag: %q", got)
 	}
-	meshtest.Git(t, dir, "tag", "v0.2.0-rc1", shas[2]) // nearer, and not a release
+	testutil.Git(t, dir, "tag", "v0.2.0-rc1", shas[2]) // nearer, and not a release
 	if got := Describe(dir, shas[2]); got != "v0.1.0+1" {
 		t.Fatalf("past a pre-release: %q", got)
 	}
@@ -167,7 +167,7 @@ func TestInstallSwapsAndKeepsPrev(t *testing.T) {
 func TestInstallReadsReleaseVersion(t *testing.T) {
 	fakeGo(t)
 	dir, shas := repo(t, "one")
-	meshtest.Git(t, dir, "tag", "-a", "-m", "bm v0.1.0", "v0.1.0")
+	testutil.Git(t, dir, "tag", "-a", "-m", "bm v0.1.0", "v0.1.0")
 	exe := filepath.Join(t.TempDir(), "bmesh")
 	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestInstallRealBuildInWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := filepath.Join(t.TempDir(), "bm")
-	files := strings.Split(strings.TrimRight(meshtest.Git(t, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"), "\x00"), "\x00")
+	files := strings.Split(strings.TrimRight(testutil.Git(t, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"), "\x00"), "\x00")
 	for _, f := range files {
 		if fi, err := os.Lstat(filepath.Join(root, f)); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 			continue // a link (the vendored skills' .claude/skills): not part of the build
@@ -301,14 +301,14 @@ func TestInstallRealBuildInWorktree(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	meshtest.Git(t, src, "init", "-q", "-b", "main")
-	meshtest.Git(t, src, "add", "-A")
-	meshtest.Git(t, src, "commit", "-q", "-m", "copy")
-	meshtest.Git(t, src, "tag", "-a", "-m", "bm v0.1.0", "v0.1.0")
-	meshtest.Git(t, src, "commit", "-q", "--allow-empty", "-m", "past the release")
-	want := meshtest.Git(t, src, "rev-parse", "HEAD")
+	testutil.Git(t, src, "init", "-q", "-b", "main")
+	testutil.Git(t, src, "add", "-A")
+	testutil.Git(t, src, "commit", "-q", "-m", "copy")
+	testutil.Git(t, src, "tag", "-a", "-m", "bm v0.1.0", "v0.1.0")
+	testutil.Git(t, src, "commit", "-q", "--allow-empty", "-m", "past the release")
+	want := testutil.Git(t, src, "rev-parse", "HEAD")
 	wt := filepath.Join(t.TempDir(), "main")
-	meshtest.Git(t, src, "worktree", "add", "-q", "--detach", wt, "main")
+	testutil.Git(t, src, "worktree", "add", "-q", "--detach", wt, "main")
 
 	exe := filepath.Join(t.TempDir(), "bmesh")
 	if err := os.WriteFile(exe, []byte("old"), 0o755); err != nil {
@@ -317,7 +317,7 @@ func TestInstallRealBuildInWorktree(t *testing.T) {
 	if err := Install(context.Background(), wt, exe, want, nil); err != nil {
 		t.Fatal(err)
 	}
-	at := meshtest.Git(t, src, "show", "-s", "--format=%ct", "HEAD")
+	at := testutil.Git(t, src, "show", "-s", "--format=%ct", "HEAD")
 	sec, _ := strconv.ParseInt(at, 10, 64)
 	out, err := exec.Command(exe, "version").Output()
 	if w := "bmesh v0.1.0+1 (" + want[:8] + " " + time.Unix(sec, 0).UTC().Format(time.RFC3339) + ")\n"; err != nil || string(out) != w {
@@ -348,8 +348,8 @@ func TestMainCheckoutClonesAndFollows(t *testing.T) {
 	if h, _ := Head(dir); h != shas[0] {
 		t.Fatalf("head %s, want %s", h, shas[0])
 	}
-	meshtest.Git(t, origin, "commit", "-q", "--allow-empty", "-m", "two")
-	two := meshtest.Git(t, origin, "rev-parse", "HEAD")
+	testutil.Git(t, origin, "commit", "-q", "--allow-empty", "-m", "two")
+	two := testutil.Git(t, origin, "rev-parse", "HEAD")
 	unlock()
 	if dir, unlock, err = MainCheckout(origin, "", clones, "bm"); err != nil {
 		t.Fatal(err)
@@ -358,7 +358,7 @@ func TestMainCheckoutClonesAndFollows(t *testing.T) {
 	if h, _ := Head(dir); h != two {
 		t.Fatalf("head %s, want %s", h, two)
 	}
-	if b := meshtest.Git(t, origin, "status", "--porcelain"); b != "" {
+	if b := testutil.Git(t, origin, "status", "--porcelain"); b != "" {
 		t.Fatalf("operator's checkout touched: %q", b)
 	}
 }

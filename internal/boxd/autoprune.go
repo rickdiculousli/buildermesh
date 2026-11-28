@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/rickdiculousli/buildermesh/internal/hubclient"
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/prune"
 	"github.com/rickdiculousli/buildermesh/internal/runner"
 	"github.com/rickdiculousli/buildermesh/internal/store"
@@ -104,11 +103,10 @@ func (d *Daemon) removeWorktree(ctx context.Context, n LocalNode, all []LocalNod
 		return nil, &prune.Refusal{Text: "refused: no worktrees root to confine removal to"}
 	}
 	self := d.cfg.BoxName
-	// shortcut: prune still takes v1's mesh.Node; Wave 4A moves it onto LocalNode when internal/mesh goes.
-	mn := func(l LocalNode) mesh.Node {
-		return mesh.Node{Path: l.Path, Role: l.Role, Parent: l.Parent, Repo: l.Repo, RepoPath: l.RepoPath, Branch: l.Branch, Worktree: l.Worktree, Host: self}
+	mn := func(l LocalNode) prune.Node {
+		return prune.Node{Path: l.Path, Role: l.Role, Parent: l.Parent, Repo: l.Repo, RepoPath: l.RepoPath, Branch: l.Branch, Worktree: l.Worktree, Host: self}
 	}
-	nodes := make([]mesh.Node, 0, len(all))
+	nodes := make([]prune.Node, 0, len(all))
 	for _, l := range all {
 		nodes = append(nodes, mn(l))
 	}

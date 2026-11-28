@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 // claudeRepo makes a repo with one commit on main and a Claude runner whose
@@ -17,13 +17,13 @@ func claudeRepo(t *testing.T) (Claude, string, string) {
 	t.Helper()
 	root := t.TempDir()
 	repo := filepath.Join(root, "demo")
-	meshtest.Git(t, root, "init", "-b", "main", repo)
+	testutil.Git(t, root, "init", "-b", "main", repo)
 	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Git(t, repo, "add", "-A")
-	meshtest.Git(t, repo, "commit", "-m", "one")
-	meshtest.Git(t, repo, "checkout", "-b", "other")
+	testutil.Git(t, repo, "add", "-A")
+	testutil.Git(t, repo, "commit", "-m", "one")
+	testutil.Git(t, repo, "checkout", "-b", "other")
 	brief := filepath.Join(root, "brief.md")
 	if err := os.WriteFile(brief, []byte("do the thing"), 0o644); err != nil {
 		t.Fatal(err)
@@ -58,13 +58,13 @@ func TestClaudeStartRunsFirstTurn(t *testing.T) {
 	if got != (Started{Thread: "th-1", Branch: "th-1", Worktree: wt}) {
 		t.Fatalf("started %+v", got)
 	}
-	if b := meshtest.Git(t, wt, "rev-parse", "--abbrev-ref", "HEAD"); b != "th-1" {
+	if b := testutil.Git(t, wt, "rev-parse", "--abbrev-ref", "HEAD"); b != "th-1" {
 		t.Fatalf("worktree branch %q", b)
 	}
-	if meshtest.Git(t, wt, "rev-parse", "HEAD") != meshtest.Git(t, repo, "rev-parse", "main") {
+	if testutil.Git(t, wt, "rev-parse", "HEAD") != testutil.Git(t, repo, "rev-parse", "main") {
 		t.Fatal("worktree not branched from main")
 	}
-	meshtest.Until(t, "turn 1 to end", idle(t, r, "th-1"))
+	testutil.Until(t, "turn 1 to end", idle(t, r, "th-1"))
 	if l := readLog(t, log); l != "-p --output-format json --session-id th-1 --model m --dangerously-skip-permissions\n" {
 		t.Fatalf("log %q", l)
 	}
@@ -87,7 +87,7 @@ func TestClaudeStartOmitsEmptyModelAndRefusesBadBase(t *testing.T) {
 	if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, BriefPath: brief, ThreadID: "th-1", Branch: "other"}); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "turn 1 to end", idle(t, r, "th-1"))
+	testutil.Until(t, "turn 1 to end", idle(t, r, "th-1"))
 	if l := readLog(t, log); l != "-p --output-format json --session-id th-1 --dangerously-skip-permissions\n" {
 		t.Fatalf("log %q", l)
 	}
@@ -100,7 +100,7 @@ func TestClaudeSendQueuesWhileRunning(t *testing.T) {
 	if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, BriefPath: brief, ThreadID: "th-1"}); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "the fake to start", func() bool { return readLog(t, log) != "" })
+	testutil.Until(t, "the fake to start", func() bool { return readLog(t, log) != "" })
 	if st, err := r.Status(context.Background(), "th-1"); err != nil || !st.Running {
 		t.Fatalf("status %+v %v", st, err)
 	}
@@ -111,7 +111,7 @@ func TestClaudeSendQueuesWhileRunning(t *testing.T) {
 		t.Fatalf("send ran claude mid-turn: %q", readLog(t, log))
 	}
 	t.Setenv("FAKE_SLEEP", "")
-	meshtest.Until(t, "Status to start the queued send", func() bool {
+	testutil.Until(t, "Status to start the queued send", func() bool {
 		if _, err := r.Status(context.Background(), "th-1"); err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +120,7 @@ func TestClaudeSendQueuesWhileRunning(t *testing.T) {
 	if l := lines(t, log)[1]; l != "-p --output-format json --resume th-1 --dangerously-skip-permissions" {
 		t.Fatalf("resume argv %q", l)
 	}
-	meshtest.Until(t, "turn 2 to end", idle(t, r, "th-1"))
+	testutil.Until(t, "turn 2 to end", idle(t, r, "th-1"))
 	if in := readLog(t, log+".stdin"); in != "do the thingnext please" {
 		t.Fatalf("stdin %q", in)
 	}
@@ -135,12 +135,12 @@ func TestClaudeSendWhenIdleResumes(t *testing.T) {
 	if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, BriefPath: brief, ThreadID: "th-1", Model: "m", Effort: "xhigh"}); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "turn 1 to end", idle(t, r, "th-1"))
+	testutil.Until(t, "turn 1 to end", idle(t, r, "th-1"))
 	t.Setenv("FAKE_RESULT", "second")
 	if err := r.Send(context.Background(), "th-1", "wake up"); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "turn 2 to end", func() bool {
+	testutil.Until(t, "turn 2 to end", func() bool {
 		st, err := r.Status(context.Background(), "th-1")
 		return err == nil && !st.Running && st.LastReply == "second"
 	})
@@ -159,7 +159,7 @@ func TestClaudeErrorResultShowsInStatus(t *testing.T) {
 	if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, BriefPath: brief, ThreadID: "th-1"}); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "turn 1 to end", idle(t, r, "th-1"))
+	testutil.Until(t, "turn 1 to end", idle(t, r, "th-1"))
 	st, err := r.Status(context.Background(), "th-1")
 	if err != nil || st.Running || !strings.HasPrefix(st.LastReply, "[error") || !strings.Contains(st.LastReply, "session gone") {
 		t.Fatalf("%+v %v", st, err)
@@ -183,7 +183,7 @@ func TestClaudeInterruptKillsTurn(t *testing.T) {
 	if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, BriefPath: brief, ThreadID: "th-1"}); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "the fake to start", func() bool { return readLog(t, log) != "" })
+	testutil.Until(t, "the fake to start", func() bool { return readLog(t, log) != "" })
 	if st, _ := r.Status(context.Background(), "th-1"); !st.Running {
 		t.Fatalf("status %+v", st)
 	}
@@ -195,7 +195,7 @@ func TestClaudeInterruptKillsTurn(t *testing.T) {
 	if err := r.Interrupt(context.Background(), "th-1"); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "the turn to die", idle(t, r, "th-1"))
+	testutil.Until(t, "the turn to die", idle(t, r, "th-1"))
 	if strings.Count(readLog(t, log), "--resume") != 0 {
 		t.Fatalf("a queued send ran after the stop: %q", readLog(t, log))
 	}
@@ -213,12 +213,12 @@ func TestClaudeSendKeepsOrderBehindQueue(t *testing.T) {
 	if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, BriefPath: brief, ThreadID: "th-1"}); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "the fake to start", func() bool { return readLog(t, log) != "" })
+	testutil.Until(t, "the fake to start", func() bool { return readLog(t, log) != "" })
 	if err := r.Send(context.Background(), "th-1", "A"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("FAKE_SLEEP", "")
-	meshtest.Until(t, "turn 1 to end", func() bool {
+	testutil.Until(t, "turn 1 to end", func() bool {
 		d, _ := r.dir("th-1")
 		return !running(d, 1)
 	})
@@ -233,13 +233,13 @@ func TestClaudeSendKeepsOrderBehindQueue(t *testing.T) {
 	// lets the next poll's Status start the send after it. The stdin check
 	// below holds the order.
 	for i := 0; i < 2; i++ {
-		meshtest.Until(t, "Status to start the next queued send", func() bool {
+		testutil.Until(t, "Status to start the next queued send", func() bool {
 			if _, err := r.Status(context.Background(), "th-1"); err != nil {
 				t.Fatal(err)
 			}
 			return len(lines(t, log)) >= i+2
 		})
-		meshtest.Until(t, "the turn to end", idle(t, r, "th-1"))
+		testutil.Until(t, "the turn to end", idle(t, r, "th-1"))
 	}
 	if in := readLog(t, log+".stdin"); in != "do the thingAB" {
 		t.Fatalf("stdin %q", in)
@@ -255,13 +255,13 @@ func TestClaudeFailedTurnShowsInStatus(t *testing.T) {
 	if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, BriefPath: brief, ThreadID: "th-1"}); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "turn 1 to end", idle(t, r, "th-1"))
+	testutil.Until(t, "turn 1 to end", idle(t, r, "th-1"))
 	t.Setenv("FAKE_NOJSON", "1")
 	t.Setenv("FAKE_EXIT", "1")
 	if err := r.Send(context.Background(), "th-1", "again"); err != nil {
 		t.Fatal(err)
 	}
-	meshtest.Until(t, "turn 2 to end", idle(t, r, "th-1"))
+	testutil.Until(t, "turn 2 to end", idle(t, r, "th-1"))
 	st, err := r.Status(context.Background(), "th-1")
 	if err != nil || st.Running || !strings.HasPrefix(st.LastReply, "[turn 2 failed]") {
 		t.Fatalf("%+v %v", st, err)

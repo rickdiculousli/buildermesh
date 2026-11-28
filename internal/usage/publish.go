@@ -13,26 +13,35 @@ import (
 	"sort"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
-
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
+	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
 // passBytes bounds what one pass reads; a var for the tests.
 var passBytes int64 = 64 << 20
 
 const (
-	// Keep is how far back calls are kept: the stream's age and the first
-	// pass's reach.
+	// Keep is the first pass's reach.
 	Keep = 30 * 24 * time.Hour
 	// quiet is how long a file goes unwritten before its newest call is
 	// read without a later line to show it finished.
 	quiet = time.Minute
 )
 
+// Sink is where a pass adds its rows: the hub, as this box.
+type Sink interface {
+	AddUsage(ctx context.Context, u store.Usage) (store.Usage, error)
+}
+
+// Node is a session this box started, as a pass matches a transcript to it.
+type Node struct {
+	Path, Role, Repo, Worktree, Session string
+	StartedAt                           time.Time
+}
+
 // Env is what a pass needs.
 type Env struct {
-	Client    *mesh.Client
+	Hub       Sink
+	Nodes     func(ctx context.Context) ([]Node, error) // this box's sessions
 	Host      string
 	Claude    string            // the Claude Code config dir: CLAUDE_CONFIG_DIR, else ~/.claude
 	StateDir  string            // the cursor is <StateDir>/usage/cursor.json
@@ -66,7 +75,7 @@ type entry struct {
 type pass struct {
 	env   Env
 	cur   *cursor
-	nodes []mesh.Node // this box's, read once a pass before any file is decided
+	nodes []Node // this box's, read once a pass before any file is decided
 }
 
 func (p *pass) cursorPath() string { return filepath.Join(p.env.StateDir, "usage", "cursor.json") }
@@ -82,32 +91,28 @@ func (p *pass) rel(path string) string {
 }
 
 // here is the nodes on this box.
-func (p *pass) here() []mesh.Node { return p.nodes }
+func (p *pass) here() []Node { return p.nodes }
 
 // readNodes reads the nodes on this box; an error leaves every file
 // undecided for the next pass, never decided without them.
 func (p *pass) readNodes(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	nodes, err := mesh.ListNodes(ctx, p.env.Client)
+	nodes, err := p.env.Nodes(ctx)
 	if err != nil {
 		return fmt.Errorf("usage: read nodes: %w", err)
 	}
-	for _, n := range nodes {
-		if n.Host == p.env.Host {
-			p.nodes = append(p.nodes, n)
-		}
-	}
+	p.nodes = nodes
 	return nil
 }
 
-// Pass reads what grew in this box's transcripts and publishes it: each
-// file from its offset to its last newline, the files modified in the last
-// Keep on the first pass (oldest first), at most passBytes a pass. The
-// cursor moves only after the stream acks a message.
+// Pass reads what grew in this box's transcripts and adds it to the hub:
+// each file from its offset to its last newline, the files modified in the
+// last Keep on the first pass (oldest first), at most passBytes a pass. The
+// cursor moves only after the hub took a segment's rows.
 func Pass(ctx context.Context, env Env) error {
-	if env.Client == nil {
-		return nil // no hub: nothing to publish to
+	if env.Hub == nil || env.Nodes == nil {
+		return nil // no hub: nothing to add to
 	}
 	if env.Now == nil {
 		env.Now = time.Now
@@ -206,8 +211,8 @@ func Pass(ctx context.Context, env Env) error {
 }
 
 // file reads one file from its offset, at most budget bytes (more only to
-// end a line that began within them), and publishes it in messages of at
-// most maxCalls calls; it returns the bytes read.
+// end a line that began within them), and adds it in segments of at most
+// maxCalls calls; it returns the bytes read.
 func (p *pass) file(ctx context.Context, path, rel string, e *entry, size int64, quiet bool, budget int64) (int64, error) {
 	fh, err := os.Open(path)
 	if err != nil {
@@ -245,12 +250,8 @@ func (p *pass) file(ctx context.Context, path, rel string, e *entry, size int64,
 			p.env.Log.Warn(fmt.Sprintf("usage: %s: skipped %d lines it does not read", rel, r.skipped))
 			e.Logged = true
 		}
-		if len(r.calls) > 0 || len(r.marks) > 0 {
-			m := Message{Agent: e.Agent, Role: e.Role, Host: p.env.Host, Repo: e.Repo, Session: e.Session,
-				File: rel, Sub: e.Sub, Desc: e.Desc, Calls: r.calls, Marks: r.marks}
-			if err := p.publish(ctx, m, fmt.Sprintf("%s/%s/%d", p.env.Host, rel, r.end)); err != nil {
-				return read, err
-			}
+		if err := p.add(ctx, e, r.calls); err != nil {
+			return read, err
 		}
 		e.Off, e.State = r.end, st
 		if err := p.save(); err != nil {
@@ -261,19 +262,32 @@ func (p *pass) file(ctx context.Context, path, rel string, e *entry, size int64,
 	return read, nil
 }
 
-func (p *pass) publish(ctx context.Context, m Message, id string) error {
-	subj := subject(m.Agent)
-	if subj == "" {
-		return nil
-	}
-	data, err := json.Marshal(m)
-	if err != nil {
-		return err
+// add records calls as one row per model, at the newest call's time.
+// shortcut: a crash between the hub taking the rows and the cursor's write
+// adds them again on the next pass; key rows by file offset if that matters.
+func (p *pass) add(ctx context.Context, e *entry, calls []Call) error {
+	rows := map[string]*store.Usage{}
+	var models []string
+	for _, c := range calls {
+		u := rows[c.Model]
+		if u == nil {
+			u = &store.Usage{Repo: e.Repo, NodePath: e.Agent, Role: e.Role, Model: c.Model}
+			rows[c.Model] = u
+			models = append(models, c.Model)
+		}
+		u.InputTokens += c.In + c.CW
+		u.CacheReadTokens += c.CR
+		u.OutputTokens += c.Out
+		if at, err := time.Parse(time.RFC3339Nano, c.At); err == nil && at.After(u.At) {
+			u.At = at
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := p.env.Client.JS.Publish(ctx, subj, data, jetstream.WithMsgID(id), jetstream.WithExpectStream(mesh.StreamUsage)); err != nil {
-		return fmt.Errorf("usage: publish %s: %w", subj, err)
+	for _, m := range models {
+		if _, err := p.env.Hub.AddUsage(ctx, *rows[m]); err != nil {
+			return fmt.Errorf("usage: add %s: %w", e.Agent, err)
+		}
 	}
 	return nil
 }

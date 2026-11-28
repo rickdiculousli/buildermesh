@@ -8,9 +8,12 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/rickdiculousli/buildermesh/internal/auth"
+	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
-// NotesMax is how much of notes.md travels in presence; the rest is cut.
+// NotesMax is how much of notes.md travels to the hub; the rest is cut.
 const NotesMax = 16 << 10
 
 // NotesPath is the box's notes, <config dir>/notes.md.
@@ -37,67 +40,58 @@ func ReadNotes(configDir string) (notes string, cut bool, err error) {
 	return strings.TrimSpace(s), cut, nil
 }
 
-// HerePath is the session line the daemon writes each minute and
-// `bmesh hosts --here` prints: <state dir>/this-box.txt.
+// HerePath is the session line serve writes each minute and `bmesh box
+// here` prints: <state dir>/this-box.txt.
 func HerePath(stateDir string) string { return filepath.Join(stateDir, "this-box.txt") }
 
 // HereLine says which box this is and who else is on the mesh, for a
 // session's first line: "this box is k16; secure: no; on the mesh:
-// ricks-macbook (asleep 2h, secure, admin, 2 held)". seen is the roster
-// joined with presence (this box among them); this box's own holds follow
-// as "; held for your approval: buildermesh +62 commits (bmesh hosts
-// held)", and a box with verified notes adds a pointer to `bmesh hosts
-// --notes`.
-func HereLine(self string, r Roster, seen []Seen, now time.Time) string {
-	admin, _ := r.Admin()
-	row, _ := r.Host(self)
+// ricks-macbook (asleep 2h, secure, admin)". boxes is the hub's box rows
+// (this box among them); pending is the approvals waiting on this box,
+// named after the boxes, and a box with notes adds a pointer to `bmesh box
+// notes`.
+func HereLine(self string, boxes []store.Box, pending []store.Approval, now time.Time) string {
 	head := "this box is " + self
-	if admin.Name == self {
-		head += " (admin)"
-	}
-	secure := "no"
-	if row.Secure {
-		secure = "yes"
-	}
-	var others, mine []string
-	notes := false
-	for _, s := range seen {
-		if s.State != Unverified && s.Presence.Notes != "" {
-			notes = true
-		}
-		if s.Host.Name == self {
-			for _, x := range s.Presence.Held {
-				mine = append(mine, x.What())
+	secure, notes := "no", false
+	var others []string
+	for _, b := range boxes {
+		notes = notes || strings.TrimSpace(b.Notes) != ""
+		if b.Name == self {
+			if b.Role == auth.BoxAdmin {
+				head += " (admin)"
+			}
+			if b.Role == auth.BoxSecure {
+				secure = "yes"
 			}
 			continue
 		}
-		words := []string{s.State}
-		if s.State == Asleep {
-			if at, err := time.Parse(time.RFC3339, s.At); err == nil {
-				words[0] += " " + ago(now.Sub(at))
+		state := "awake"
+		if !b.Online {
+			state = "asleep"
+			if !b.LastSeen.IsZero() {
+				state += " " + ago(now.Sub(b.LastSeen))
 			}
 		}
-		if s.Host.Secure {
-			words = append(words, "secure")
+		if b.Role == auth.BoxSecure || b.Role == auth.BoxAdmin {
+			state += ", " + b.Role
 		}
-		if s.Host.Name == admin.Name {
-			words = append(words, "admin")
-		}
-		if n := len(s.Presence.Held); n > 0 {
-			words = append(words, fmt.Sprintf("%d held", n))
-		}
-		others = append(others, fmt.Sprintf("%s (%s)", s.Host.Name, strings.Join(words, ", ")))
+		others = append(others, b.Name+" ("+state+")")
 	}
-	mesh := "no other box"
-	if len(others) > 0 {
-		mesh = strings.Join(others, ", ")
+	line := head + "; secure: " + secure + "; on the mesh: "
+	if len(others) == 0 {
+		line += "no other box"
+	} else {
+		line += strings.Join(others, ", ")
 	}
-	line := fmt.Sprintf("%s; secure: %s; on the mesh: %s", head, secure, mesh)
-	if len(mine) > 0 {
-		line += "; held for your approval: " + strings.Join(mine, ", ") + " (bmesh hosts held)"
+	if len(pending) > 0 {
+		var what []string
+		for _, a := range pending {
+			what = append(what, a.Summary)
+		}
+		line += "; waiting for your approval: " + strings.Join(what, ", ") + " (bmesh box approve)"
 	}
 	if notes {
-		line += "; notes: `bmesh hosts --notes`"
+		line += "; notes: `bmesh box notes`"
 	}
 	return line
 }
@@ -106,7 +100,7 @@ func HereLine(self string, r Roster, seen []Seen, now time.Time) string {
 // daemon rewrites it each minute while it runs and reaches the hub.
 const HereStaleAfter = 3 * time.Minute
 
-// HereText is the file's line as --here prints it: as written while fresh,
+// HereText is the file's line as box here prints it: as written while fresh,
 // else with "; as of <age> ago, not updated since" (a daemon stopped or cut
 // off from the hub leaves the states and ages it last saw).
 func HereText(line string, written, now time.Time) string {

@@ -16,10 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/gitfetch"
 	"github.com/rickdiculousli/buildermesh/internal/level"
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
 )
 
 // Refused is a step that refused with nothing touched: a branch or path
@@ -136,15 +134,11 @@ func (l Lock) take() (func(), error) {
 	return l()
 }
 
-// RepoLock is the lock for the registered repo at repoPath, <stateDir>/
-// locks/<repo>.lock (020), when cfg has [hosts] enabled; otherwise, or for
-// a path the registry doesn't name, nil.
-func RepoLock(cfg *config.Config, stateDir, repoPath string) Lock {
-	if cfg == nil || !cfg.Hosts.Enabled {
-		return nil
-	}
-	name, _, err := cfg.RepoPath(repoPath)
-	if _, ok := cfg.Repos[name]; err != nil || !ok {
+// RepoLock is the lock for registry repo name (level.Lock under
+// stateDir), so a level of the same checkout never runs at once; "" takes
+// none.
+func RepoLock(stateDir, name string) Lock {
+	if name == "" {
 		return nil
 	}
 	return func() (func(), error) { return level.Lock(stateDir, name) }
@@ -232,7 +226,7 @@ func EditOnMain(ctx context.Context, e Edit, edit func(wt string) (msg string, p
 	if err != nil {
 		return "", err
 	}
-	branch := mesh.RepoToken(e.Repo) + "-" + e.What + "-" + tag
+	branch := RepoToken(e.Repo) + "-" + e.What + "-" + tag
 	wt := filepath.Join(e.Worktrees, e.Repo, branch)
 	if err := AddWorktree(ctx, e.RepoPath, wt, branch, "main"); err != nil {
 		return "", err
@@ -314,4 +308,14 @@ func CacheDir(root, rel string) string {
 		}
 	}
 	return ""
+}
+
+// RepoToken is a repo name as one node-path or branch segment: lowercase,
+// "." and "_" as "-", no runs of "-" or "-" at either end.
+func RepoToken(name string) string {
+	s := strings.NewReplacer(".", "-", "_", "-").Replace(strings.ToLower(name))
+	for strings.Contains(s, "--") {
+		s = strings.ReplaceAll(s, "--", "-")
+	}
+	return strings.Trim(s, "-")
 }

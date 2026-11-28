@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
+	"github.com/rickdiculousli/buildermesh/internal/gitwork"
 )
 
 // worktreeWait is how long a main file whose cwd is a linked git worktree
@@ -73,29 +73,29 @@ func (p *pass) assignMain(path string, e *entry) bool {
 	if at, err := time.Parse(time.RFC3339Nano, h.at); err == nil && p.env.Now().Sub(at) < worktreeWait && linked(h.cwd) {
 		return false // a lead's started may name it yet
 	}
-	e.Agent, e.Role, e.Repo = SessionAgent(mesh.RepoToken(p.env.Host), id), Coordinator, p.repoOf(h.cwd)
+	e.Agent, e.Role, e.Repo = SessionAgent(gitwork.RepoToken(p.env.Host), id), Coordinator, p.repoOf(h.cwd)
 	return true
 }
 
 // nodeFor is the node on this box whose session is id (101), else the
 // newest whose worktree is the file's first cwd, started at or before its
 // first line.
-func (p *pass) nodeFor(id string, h first) (mesh.Node, bool) {
+func (p *pass) nodeFor(id string, h first) (Node, bool) {
 	nodes := p.here()
 	for _, n := range nodes {
-		if n.Session == id {
+		if n.Session != "" && n.Session == id {
 			return n, true
 		}
 	}
 	at, err := time.Parse(time.RFC3339Nano, h.at)
 	if h.cwd == "" || err != nil {
-		return mesh.Node{}, false
+		return Node{}, false
 	}
-	var best mesh.Node
+	var best Node
 	var bestAt time.Time
 	for _, n := range nodes {
-		started, err := time.Parse(time.RFC3339, n.StartedAt)
-		if err != nil || n.Worktree == "" || started.After(at) || !mesh.SameDir(n.Worktree, h.cwd) {
+		started := n.StartedAt
+		if n.Worktree == "" || started.After(at) || resolve(n.Worktree) != resolve(h.cwd) {
 			continue
 		}
 		if best.Path == "" || started.After(bestAt) {
@@ -115,7 +115,7 @@ func (p *pass) routine(cwd string) (path, repo string, ok bool) {
 // routine.<kind>.<host>-<model-short>-<n>, and a fresh instance's
 // routine.<kind>.f<id8> is its own path; its repo is the node's of that
 // path among nodes, else the checkout's directory.
-func RoutineOf(checkouts, host string, nodes []mesh.Node, dir string) (path, repo string, ok bool) {
+func RoutineOf(checkouts, host string, nodes []Node, dir string) (path, repo string, ok bool) {
 	if checkouts == "" || dir == "" {
 		return "", "", false
 	}
@@ -134,7 +134,7 @@ func RoutineOf(checkouts, host string, nodes []mesh.Node, dir string) (path, rep
 	}
 	path = parts[1]
 	if strings.Contains(rest, "-") {
-		path = "routine." + kind + "." + mesh.RepoToken(host) + "-" + rest
+		path = "routine." + kind + "." + gitwork.RepoToken(host) + "-" + rest
 	}
 	repo = parts[0]
 	for _, n := range nodes {

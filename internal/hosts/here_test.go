@@ -5,39 +5,28 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
 func TestHereLine(t *testing.T) {
 	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
-	r := Roster{AdminKey: "ak", Hosts: []Host{
-		{Name: "ricks-macbook", Key: "m", Secure: true, ApproveKey: "ak"},
-		{Name: "k16", Key: "k"},
-		{Name: "pi", Key: "p"},
-	}}
-	seen := []Seen{
-		{Host: r.Hosts[0], State: Asleep, At: Stamp(now.Add(-2*time.Hour - 5*time.Minute))},
-		{Host: r.Hosts[1], State: Awake, At: Stamp(now)},
-		{Host: r.Hosts[2], State: Unverified, Presence: Presence{Notes: "forged"}},
+	boxes := []store.Box{
+		{Name: "ricks-macbook", Role: "secure", LastSeen: now.Add(-2*time.Hour - 5*time.Minute)},
+		{Name: "k16", Role: "admin", Online: true},
+		{Name: "pi", Role: "worker", Online: true},
 	}
-	if got, want := HereLine("k16", r, seen, now), "this box is k16; secure: no; on the mesh: ricks-macbook (asleep 2h, secure, admin), pi (unverified)"; got != want {
+	if got, want := HereLine("k16", boxes, nil, now), "this box is k16 (admin); secure: no; on the mesh: ricks-macbook (asleep 2h, secure), pi (awake)"; got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
-	seen[1].Presence.Notes = "mine"
-	if got, want := HereLine("ricks-macbook", r, seen, now), "this box is ricks-macbook (admin); secure: yes; on the mesh: k16 (awake), pi (unverified); notes: `bmesh hosts --notes`"; got != want {
+	boxes[2].Notes = "mine"
+	pending := []store.Approval{{Summary: "buildermesh +62 commits"}}
+	if got, want := HereLine("ricks-macbook", boxes, pending, now), "this box is ricks-macbook; secure: yes; on the mesh: k16 (awake, admin), pi (awake)"+
+		"; waiting for your approval: buildermesh +62 commits (bmesh box approve); notes: `bmesh box notes`"; got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
-	if got := HereLine("k16", Roster{Hosts: []Host{{Name: "k16"}}}, nil, now); !strings.HasSuffix(got, "on the mesh: no other box") {
+	if got := HereLine("k16", boxes[1:2], nil, now); !strings.HasSuffix(got, "on the mesh: no other box") {
 		t.Fatal(got)
-	}
-	// The holding box names its holds; another counts them in its entry.
-	seen[0].Presence.Held = []PresenceHold{{Repo: "buildermesh", Commits: 62, ID: "a"}, {Repo: "tools", Commits: 1, ID: "b"}}
-	seen[1].Presence.Notes = ""
-	if got, want := HereLine("k16", r, seen, now), "this box is k16; secure: no; on the mesh: ricks-macbook (asleep 2h, secure, admin, 2 held), pi (unverified)"; got != want {
-		t.Fatalf("got  %q\nwant %q", got, want)
-	}
-	if got, want := HereLine("ricks-macbook", r, seen, now), "this box is ricks-macbook (admin); secure: yes; on the mesh: k16 (awake), pi (unverified)"+
-		"; held for your approval: buildermesh +62 commits, tools +1 commit (bmesh hosts held)"; got != want {
-		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 }
 

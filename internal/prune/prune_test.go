@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 // fixture is a repo, app, with main checked out, bmesh's worktree root
@@ -31,8 +30,8 @@ func newFixture(t *testing.T) fixture {
 	}
 	f := fixture{root: root, repo: filepath.Join(root, "app"), bmesh: filepath.Join(root, "bmesh"),
 		t3: filepath.Join(root, "t3"), checkouts: filepath.Join(root, "checkouts")}
-	meshtest.Git(t, root, "init", "-q", "-b", "main", f.repo)
-	meshtest.CommitFiles(t, f.repo, map[string]string{"a.txt": "a\n"})
+	testutil.Git(t, root, "init", "-q", "-b", "main", f.repo)
+	testutil.CommitFiles(t, f.repo, map[string]string{"a.txt": "a\n"})
 	return f
 }
 
@@ -44,15 +43,15 @@ func (f fixture) worktree(t *testing.T, dir, branch, base string, commit bool) {
 	if base != "" {
 		args = append(args, base)
 	}
-	meshtest.Git(t, f.repo, args...)
+	testutil.Git(t, f.repo, args...)
 	if commit {
-		meshtest.CommitFiles(t, dir, map[string]string{filepath.Base(dir) + ".txt": branch + "\n"})
+		testutil.CommitFiles(t, dir, map[string]string{filepath.Base(dir) + ".txt": branch + "\n"})
 	}
 }
 
 func branches(t *testing.T, repo string) string {
 	t.Helper()
-	return meshtest.Git(t, repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+	return testutil.Git(t, repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
 }
 
 func byWhat(rows []Row) map[string]Row {
@@ -68,7 +67,7 @@ func TestRepoKeepsAndRemoves(t *testing.T) {
 	wt := func(name string) string { return filepath.Join(f.bmesh, "app", name) }
 	// merged: done, clean, landed in main.
 	f.worktree(t, wt("app-1.merged"), "bmesh/merged", "", true)
-	meshtest.Git(t, f.repo, "merge", "-q", "--ff-only", "bmesh/merged")
+	testutil.Git(t, f.repo, "merge", "-q", "--ff-only", "bmesh/merged")
 	// dirty: done, merged, but with a change.
 	f.worktree(t, wt("app-1.dirty"), "bmesh/dirty", "", false)
 	os.WriteFile(filepath.Join(wt("app-1.dirty"), "x.txt"), []byte("x\n"), 0o644)
@@ -79,7 +78,7 @@ func TestRepoKeepsAndRemoves(t *testing.T) {
 	lead := filepath.Join(f.t3, "app-1")
 	f.worktree(t, lead, "bmesh/lead", "", true)
 	f.worktree(t, wt("app-1.x"), "bmesh/lead-x", "bmesh/lead", true)
-	meshtest.Git(t, lead, "merge", "-q", "--ff-only", "bmesh/lead-x")
+	testutil.Git(t, lead, "merge", "-q", "--ff-only", "bmesh/lead-x")
 	// unmerged: done, clean, its commit nowhere else.
 	f.worktree(t, wt("app-1.unmerged"), "bmesh/unmerged", "", true)
 	// another box's node: no node here.
@@ -88,24 +87,22 @@ func TestRepoKeepsAndRemoves(t *testing.T) {
 	f.worktree(t, filepath.Join(f.checkouts, "app", "verify"), "routine", "", false)
 	// The sweep: a merged bmesh/* branch, an unmerged one, and a branch
 	// that isn't bmesh's.
-	meshtest.Git(t, f.repo, "branch", "bmesh/old")
+	testutil.Git(t, f.repo, "branch", "bmesh/old")
 	f.worktree(t, filepath.Join(f.root, "tmp"), "bmesh/wip", "", true)
-	meshtest.Git(t, f.repo, "worktree", "remove", filepath.Join(f.root, "tmp"))
-	meshtest.Git(t, f.repo, "branch", "other")
+	testutil.Git(t, f.repo, "worktree", "remove", filepath.Join(f.root, "tmp"))
+	testutil.Git(t, f.repo, "branch", "other")
 
-	node := func(path, wt string) mesh.Node {
-		return mesh.Node{Path: path, Role: "executor", Parent: "app-1", Host: "k16", Worktree: wt}
+	node := func(path, wt, state string) Node {
+		return Node{Path: path, Role: "executor", Parent: "app-1", Host: "k16", Worktree: wt, State: state}
 	}
 	c := Checkout{Repo: "app", Path: f.repo, Self: "k16", Worktrees: f.bmesh, Checkouts: f.checkouts, StateDir: t.TempDir(),
-		Nodes: []mesh.Node{
-			{Path: "app-1", Role: "lead", Host: "k16", Worktree: lead, Branch: "bmesh/lead"},
-			node("app-1.merged", wt("app-1.merged")), node("app-1.dirty", wt("app-1.dirty")),
-			node("app-1.working", wt("app-1.working")), node("app-1.x", wt("app-1.x")),
-			node("app-1.unmerged", wt("app-1.unmerged")),
+		Nodes: []Node{
+			{Path: "app-1", Role: "lead", Host: "k16", Worktree: lead, Branch: "bmesh/lead", State: "working"},
+			node("app-1.merged", wt("app-1.merged"), "done"), node("app-1.dirty", wt("app-1.dirty"), "done"),
+			node("app-1.working", wt("app-1.working"), "working"), node("app-1.x", wt("app-1.x"), "done"),
+			node("app-1.unmerged", wt("app-1.unmerged"), "done"),
 			{Path: "app-2.mac", Host: "mac", Worktree: wt("app-2.mac")},
 		},
-		States: map[string]mesh.State{"app-1": {State: "working"}, "app-1.merged": {State: "done"}, "app-1.dirty": {State: "done"},
-			"app-1.working": {State: "working"}, "app-1.x": {State: "done"}, "app-1.unmerged": {State: "done"}},
 	}
 	want := map[string][2]string{
 		wt("app-1.merged"):   {Remove, "node done, merged"},
@@ -136,7 +133,7 @@ func TestRepoKeepsAndRemoves(t *testing.T) {
 	}
 
 	// A dry run judges and touches nothing.
-	beforeWT, beforeBr := meshtest.Git(t, f.repo, "worktree", "list"), branches(t, f.repo)
+	beforeWT, beforeBr := testutil.Git(t, f.repo, "worktree", "list"), branches(t, f.repo)
 	rows, err := Repo(t.Context(), c)
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +142,7 @@ func TestRepoKeepsAndRemoves(t *testing.T) {
 	if s := Summary(rows, false); s != "7 worktrees, 2 branches, 3 to remove, 6 kept" {
 		t.Fatalf("summary %q", s)
 	}
-	if meshtest.Git(t, f.repo, "worktree", "list") != beforeWT || branches(t, f.repo) != beforeBr {
+	if testutil.Git(t, f.repo, "worktree", "list") != beforeWT || branches(t, f.repo) != beforeBr {
 		t.Fatal("a dry run touched the repo")
 	}
 
@@ -198,7 +195,7 @@ func TestRemoveNodeWorktree(t *testing.T) {
 	f := newFixture(t)
 	wt := filepath.Join(f.bmesh, "app-1")
 	f.worktree(t, wt, "bmesh/x", "", true)
-	n := mesh.Node{Path: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
+	n := Node{Path: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
 
 	_, err := RemoveNodeWorktree(t.Context(), n, nil, "mac")
 	var ref *Refusal
@@ -209,12 +206,12 @@ func TestRemoveNodeWorktree(t *testing.T) {
 	if !errors.As(err, &ref) || ref.Text != "refused: branch bmesh/x is not merged into main" {
 		t.Fatalf("unmerged: %v", err)
 	}
-	meshtest.Git(t, f.repo, "merge", "-q", "--ff-only", "bmesh/x")
+	testutil.Git(t, f.repo, "merge", "-q", "--ff-only", "bmesh/x")
 	lines, err := RemoveNodeWorktree(t.Context(), n, nil, "k16")
 	if err != nil || strings.Join(lines, "; ") != "removed worktree "+wt+"; deleted branch bmesh/x" {
 		t.Fatalf("%v %v", lines, err)
 	}
-	if lines, err := RemoveNodeWorktree(t.Context(), mesh.Node{Path: "app-2"}, nil, "k16"); err != nil || lines[0] != "app-2 has no worktree" {
+	if lines, err := RemoveNodeWorktree(t.Context(), Node{Path: "app-2"}, nil, "k16"); err != nil || lines[0] != "app-2 has no worktree" {
 		t.Fatalf("%v %v", lines, err)
 	}
 }
@@ -226,14 +223,14 @@ func TestRemoveNodeWorktreeRefusesAFakeParent(t *testing.T) {
 	f := newFixture(t)
 	wt := filepath.Join(f.bmesh, "app-1.x")
 	f.worktree(t, wt, "bmesh/x", "", true)
-	n := mesh.Node{Path: "app-1.x", Role: "executor", Parent: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
+	n := Node{Path: "app-1.x", Role: "executor", Parent: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
 	var ref *Refusal
-	for _, p := range []mesh.Node{
+	for _, p := range []Node{
 		{Path: "app-1", Role: "lead", Host: "k16", Branch: "bmesh/x"},
 		{Path: "app-1", Role: "executor", Host: "k16", Branch: "bmesh/x"},
 		{Path: "app-1", Role: "lead", Host: "mac", Branch: "bmesh/x"},
 	} {
-		if _, err := RemoveNodeWorktree(t.Context(), n, []mesh.Node{p}, "k16"); !errors.As(err, &ref) ||
+		if _, err := RemoveNodeWorktree(t.Context(), n, []Node{p}, "k16"); !errors.As(err, &ref) ||
 			ref.Text != "refused: branch bmesh/x is not merged into main" {
 			t.Fatalf("parent %+v: %v", p, err)
 		}
@@ -242,9 +239,9 @@ func TestRemoveNodeWorktreeRefusesAFakeParent(t *testing.T) {
 		t.Fatal("a refusal touched the worktree")
 	}
 	// A real lead whose branch has the work lets it go.
-	meshtest.Git(t, f.repo, "branch", "bmesh/lead", "bmesh/x")
-	lead := mesh.Node{Path: "app-1", Role: "lead", Host: "k16", Branch: "bmesh/lead"}
-	if lines, err := RemoveNodeWorktree(t.Context(), n, []mesh.Node{lead}, "k16"); err != nil || len(lines) != 2 {
+	testutil.Git(t, f.repo, "branch", "bmesh/lead", "bmesh/x")
+	lead := Node{Path: "app-1", Role: "lead", Host: "k16", Branch: "bmesh/lead"}
+	if lines, err := RemoveNodeWorktree(t.Context(), n, []Node{lead}, "k16"); err != nil || len(lines) != 2 {
 		t.Fatalf("%v %v", lines, err)
 	}
 }
@@ -256,9 +253,8 @@ func TestRepoRefusesAFakeParent(t *testing.T) {
 	wt := filepath.Join(f.bmesh, "app", "app-1.x")
 	f.worktree(t, wt, "bmesh/x", "", true)
 	c := Checkout{Repo: "app", Path: f.repo, Self: "k16", Worktrees: f.bmesh, Checkouts: f.checkouts, StateDir: t.TempDir(), Apply: true,
-		Nodes: []mesh.Node{{Path: "app-1", Role: "lead", Host: "k16", Branch: "bmesh/x"},
-			{Path: "app-1.x", Role: "executor", Parent: "app-1", Host: "k16", Worktree: wt}},
-		States: map[string]mesh.State{"app-1.x": {State: "done"}}}
+		Nodes: []Node{{Path: "app-1", Role: "lead", Host: "k16", Branch: "bmesh/x"},
+			{Path: "app-1.x", Role: "executor", Parent: "app-1", Host: "k16", Worktree: wt, State: "done"}}}
 	rows, err := Repo(t.Context(), c)
 	if err != nil {
 		t.Fatal(err)
@@ -274,7 +270,7 @@ func TestRemoveNodeWorktreeIn(t *testing.T) {
 	f := newFixture(t)
 	wt := filepath.Join(f.bmesh, "app-1")
 	f.worktree(t, wt, "bmesh/x", "", true)
-	meshtest.Git(t, f.repo, "merge", "-q", "--ff-only", "bmesh/x")
+	testutil.Git(t, f.repo, "merge", "-q", "--ff-only", "bmesh/x")
 	outside := filepath.Join(f.root, "elsewhere")
 	f.worktree(t, outside, "bmesh/y", "", false)
 	escape := filepath.Join(f.bmesh, "escape")
@@ -282,21 +278,21 @@ func TestRemoveNodeWorktreeIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := filepath.Join(f.root, "other")
-	meshtest.Git(t, f.root, "init", "-q", "-b", "main", other)
-	n := mesh.Node{Path: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
+	testutil.Git(t, f.root, "init", "-q", "-b", "main", other)
+	n := Node{Path: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
 	var ref *Refusal
 	for _, tc := range []struct {
-		n     mesh.Node
+		n     Node
 		repos []string
 		want  string
 	}{
-		{mesh.Node{Path: "app-2", Host: "k16", RepoPath: f.repo, Worktree: outside, Branch: "bmesh/y"}, []string{f.repo},
+		{Node{Path: "app-2", Host: "k16", RepoPath: f.repo, Worktree: outside, Branch: "bmesh/y"}, []string{f.repo},
 			"refused: worktree " + outside + " is not inside " + f.bmesh},
-		{mesh.Node{Path: "app-2", Host: "k16", RepoPath: f.repo, Worktree: escape, Branch: "bmesh/y"}, []string{f.repo},
+		{Node{Path: "app-2", Host: "k16", RepoPath: f.repo, Worktree: escape, Branch: "bmesh/y"}, []string{f.repo},
 			"refused: worktree " + escape + " is not inside " + f.bmesh},
 		{n, []string{other}, "refused: repo " + f.repo + " is not a registered checkout here"},
 		{n, nil, "refused: repo " + f.repo + " is not a registered checkout here"},
-		{mesh.Node{Path: "app-1", Host: "k16", RepoPath: other, Worktree: wt}, []string{other},
+		{Node{Path: "app-1", Host: "k16", RepoPath: other, Worktree: wt}, []string{other},
 			"refused: worktree " + wt + " is not a worktree of " + other},
 	} {
 		if _, err := RemoveNodeWorktreeIn(t.Context(), tc.n, nil, "k16", f.bmesh, tc.repos); !errors.As(err, &ref) || ref.Text != tc.want {
@@ -323,17 +319,17 @@ func TestRemoveNodeWorktreeDetachedHead(t *testing.T) {
 	f := newFixture(t)
 	wt := filepath.Join(f.bmesh, "app-1")
 	f.worktree(t, wt, "bmesh/x", "", true)
-	meshtest.Git(t, f.repo, "merge", "-q", "--ff-only", "bmesh/x")
-	meshtest.Git(t, wt, "checkout", "-q", "--detach")
-	meshtest.CommitFiles(t, wt, map[string]string{"detached.txt": "d\n"})
-	n := mesh.Node{Path: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
+	testutil.Git(t, f.repo, "merge", "-q", "--ff-only", "bmesh/x")
+	testutil.Git(t, wt, "checkout", "-q", "--detach")
+	testutil.CommitFiles(t, wt, map[string]string{"detached.txt": "d\n"})
+	n := Node{Path: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
 	var ref *Refusal
 	if _, err := RemoveNodeWorktree(t.Context(), n, nil, "k16"); !errors.As(err, &ref) ||
 		ref.Text != "refused: HEAD of "+wt+" is not merged into main" {
 		t.Fatalf("unmerged detached HEAD: %v", err)
 	}
-	head := meshtest.Git(t, wt, "rev-parse", "HEAD")
-	meshtest.Git(t, f.repo, "merge", "-q", "--ff-only", strings.TrimSpace(head))
+	head := testutil.Git(t, wt, "rev-parse", "HEAD")
+	testutil.Git(t, f.repo, "merge", "-q", "--ff-only", strings.TrimSpace(head))
 	if lines, err := RemoveNodeWorktree(t.Context(), n, nil, "k16"); err != nil || len(lines) != 2 {
 		t.Fatalf("landed: %v %v", lines, err)
 	}

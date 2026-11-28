@@ -5,9 +5,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/store"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 func TestParseSteps(t *testing.T) {
@@ -95,10 +96,11 @@ func TestOperatorSteps(t *testing.T) {
 	if got, _ := parse("status: done\nmerged: abc\n").OperatorSteps(isBox); got != nil {
 		t.Fatalf("legacy with none: %+v", got)
 	}
-	// The hub's ticks lay on by the step's words, box included; a tick the
-	// file has stays, and one no step names is dropped.
-	ticked := Ticked(want, []mesh.StepTick{{Step: "[optional] two", Done: "2026-10-17T10:00:00Z k16", Note: "by hand"}, {Step: "gone", Done: "x"}})
-	if Open(ticked) != 1 || ticked[1].String() != "2. [optional] two -- done 2026-10-17T10:00:00Z k16: by hand" ||
+	// The hub's ticks lay on by the step's number; a tick the file has
+	// stays, and one past the last step is dropped.
+	at := time.Date(2026, 10, 17, 10, 0, 0, 0, time.UTC)
+	ticked := Ticked(want, []store.Step{{StepNum: 2, DoneAt: at, Note: "by hand"}, {StepNum: 9, DoneAt: at}})
+	if Open(ticked) != 1 || ticked[1].String() != "2. [optional] two -- done 2026-10-17T10:00:00Z: by hand" ||
 		ticked[0].String() != "1. [k16] a <b> & c (check: test -f x)" {
 		t.Fatalf("%d %q %q", Open(ticked), ticked[0], ticked[1])
 	}
@@ -107,22 +109,13 @@ func TestOperatorSteps(t *testing.T) {
 	}
 }
 
-// A tick names its step by its words, so a step put in front of it
-// leaves the tick where it was.
-func TestTickStaysWithItsStep(t *testing.T) {
-	got := Ticked(ParseSteps("- z\n- [k16] a\n- b\n"), []mesh.StepTick{{Step: "[k16] a", Done: "t k16"}})
-	if got[0].Done != "" || got[1].Done != "t k16" || got[2].Done != "" {
-		t.Fatalf("%+v", got)
-	}
-}
-
 func TestCheckStep(t *testing.T) {
 	repo := t.TempDir()
-	meshtest.Git(t, repo, "init", "-b", "main")
+	testutil.Git(t, repo, "init", "-b", "main")
 	steps := `[{"n":1,"box":"box-a","text":"a","check":"test -f a.txt","done":""},` +
 		`{"n":2,"box":"box-a","text":"b","check":"echo nope; exit 3","done":""},` +
 		`{"n":3,"box":"box-a","text":"c","done":""},{"n":4,"box":"box-b","text":"d","check":"true","done":""}]`
-	meshtest.CommitFiles(t, repo, map[string]string{
+	testutil.CommitFiles(t, repo, map[string]string{
 		"a.txt":                   "a\n",
 		"docs/proposals/007-x.md": "---\nid: 7\nstatus: done\noperator_steps: " + steps + "\n---\nbody\n",
 	})

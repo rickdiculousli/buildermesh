@@ -13,9 +13,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/plugin"
 )
+
+// Node is a session as prune judges it: where it ran, as the box that
+// started it recorded it, and its state on the hub ("" reads idle).
+type Node struct {
+	Path, Role, Parent, Repo, RepoPath, Branch, Worktree, Host, State string
+}
 
 // Refusal is a removal refused with nothing touched; its text starts
 // "refused: ".
@@ -82,7 +87,7 @@ func landedIn(ctx context.Context, repo, rev string, into []string) (bool, error
 // NodeWorktreeLeft reports whether n's worktree is still on disk here and
 // its branch (the one checked out there, else the node's) still in its
 // repo, as RemoveNodeWorktree finds them.
-func NodeWorktreeLeft(ctx context.Context, n mesh.Node) (worktree, branch bool) {
+func NodeWorktreeLeft(ctx context.Context, n Node) (worktree, branch bool) {
 	if n.Worktree == "" {
 		return false, false
 	}
@@ -106,7 +111,7 @@ func NodeWorktreeLeft(ctx context.Context, n mesh.Node) (worktree, branch bool) 
 // node's, or its HEAD or branch has not landed in main (an executor's: or
 // in its lead's branch, a lead on this box with another branch). A
 // worktree already gone from disk is pruned.
-func RemoveNodeWorktree(ctx context.Context, n mesh.Node, nodes []mesh.Node, self string) ([]string, error) {
+func RemoveNodeWorktree(ctx context.Context, n Node, nodes []Node, self string) ([]string, error) {
 	return removeNodeWorktree(ctx, n, nodes, self, nil)
 }
 
@@ -114,7 +119,7 @@ func RemoveNodeWorktree(ctx context.Context, n mesh.Node, nodes []mesh.Node, sel
 // owns: it is also refused when n's worktree isn't inside worktreesRoot or
 // its repo isn't one of allowedRepos, symlinks resolved, so a node record
 // can't point it at any other dir or checkout.
-func RemoveNodeWorktreeIn(ctx context.Context, n mesh.Node, nodes []mesh.Node, self, worktreesRoot string, allowedRepos []string) ([]string, error) {
+func RemoveNodeWorktreeIn(ctx context.Context, n Node, nodes []Node, self, worktreesRoot string, allowedRepos []string) ([]string, error) {
 	return removeNodeWorktree(ctx, n, nodes, self, &scope{worktreesRoot, allowedRepos})
 }
 
@@ -137,7 +142,7 @@ func (s *scope) check(worktree, repo string) error {
 	return nil
 }
 
-func removeNodeWorktree(ctx context.Context, n mesh.Node, nodes []mesh.Node, self string, sc *scope) ([]string, error) {
+func removeNodeWorktree(ctx context.Context, n Node, nodes []Node, self string, sc *scope) ([]string, error) {
 	if n.Worktree == "" {
 		return []string{n.Path + " has no worktree"}, nil
 	}

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/rickdiculousli/buildermesh/internal/level"
-	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/plugin"
 )
 
@@ -74,15 +73,14 @@ func Summary(rows []Row, applied bool) string {
 
 // Checkout is one repo's checkout on this box and what prune judges it by.
 type Checkout struct {
-	Repo      string                // the registry name
-	Path      string                // the main checkout
-	Self      string                // this box's host name: only its nodes count
-	Nodes     []mesh.Node           // every node
-	States    map[string]mesh.State // by node path; none is idle
-	Worktrees string                // [runner] worktrees, expanded: bmesh's worktrees live under it
-	Checkouts string                // [runner] checkouts, expanded: routine checkouts, never listed
-	StateDir  string                // where the per-repo lock lives
-	Apply     bool                  // remove the remove rows; else a dry run
+	Repo      string // the registry name
+	Path      string // the main checkout
+	Self      string // this box's host name: only its nodes count
+	Nodes     []Node // every node
+	Worktrees string // [runner] worktrees, expanded: bmesh's worktrees live under it
+	Checkouts string // [runner] checkouts, expanded: routine checkouts, never listed
+	StateDir  string // where the per-repo lock lives
+	Apply     bool   // remove the remove rows; else a dry run
 }
 
 type worktree struct {
@@ -189,7 +187,7 @@ func (c Checkout) judge(ctx context.Context, w worktree) plan {
 		p.row.Reason = "not bmesh's (T3 cleans its own)"
 		return p
 	}
-	var node, parent *mesh.Node
+	var node, parent *Node
 	for i, n := range c.Nodes {
 		if n.Host == c.Self && n.Worktree != "" && resolved(n.Worktree) == resolved(w.path) {
 			node = &c.Nodes[i]
@@ -205,8 +203,8 @@ func (c Checkout) judge(ctx context.Context, w worktree) plan {
 		}
 	}
 	state := "idle"
-	if s, ok := c.States[node.Path]; ok && s.State != "" {
-		state = s.State
+	if node.State != "" {
+		state = node.State
 	}
 	if state != "done" {
 		p.row.Reason = "node " + state

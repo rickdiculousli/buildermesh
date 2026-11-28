@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/meshtest"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 // boxes is an origin and two clones of it on main: box is the checkout
@@ -22,21 +22,21 @@ func newBoxes(t *testing.T) boxes {
 	setup(t) // the plugin fakes: a level that moves refreshes plugins
 	root := t.TempDir()
 	b := boxes{origin: filepath.Join(root, "origin.git"), box: filepath.Join(root, "box"), peer: filepath.Join(root, "peer")}
-	meshtest.Git(t, root, "init", "-q", "--bare", "-b", "main", b.origin)
+	testutil.Git(t, root, "init", "-q", "--bare", "-b", "main", b.origin)
 	seed := filepath.Join(root, "seed")
-	meshtest.Git(t, root, "init", "-q", "-b", "main", seed)
-	meshtest.CommitFiles(t, seed, map[string]string{"a.txt": "one\n"})
-	meshtest.Git(t, seed, "push", "-q", b.origin, "main")
-	meshtest.Git(t, root, "clone", "-q", b.origin, b.box)
-	meshtest.Git(t, root, "clone", "-q", b.origin, b.peer)
+	testutil.Git(t, root, "init", "-q", "-b", "main", seed)
+	testutil.CommitFiles(t, seed, map[string]string{"a.txt": "one\n"})
+	testutil.Git(t, seed, "push", "-q", b.origin, "main")
+	testutil.Git(t, root, "clone", "-q", b.origin, b.box)
+	testutil.Git(t, root, "clone", "-q", b.origin, b.peer)
 	return b
 }
 
 // land commits on peer and pushes it: origin moves ahead of box.
 func (b boxes) land(t *testing.T, files map[string]string) string {
 	t.Helper()
-	sha := meshtest.CommitFiles(t, b.peer, files)
-	meshtest.Git(t, b.peer, "push", "-q", "origin", "HEAD:main")
+	sha := testutil.CommitFiles(t, b.peer, files)
+	testutil.Git(t, b.peer, "push", "-q", "origin", "HEAD:main")
 	return sha
 }
 
@@ -44,7 +44,7 @@ func (b boxes) req(t *testing.T) Request {
 	return Request{Repo: "repo", Path: b.box, StateDir: t.TempDir(), Push: true}
 }
 
-func head(t *testing.T, dir string) string { return meshtest.Git(t, dir, "rev-parse", "HEAD") }
+func head(t *testing.T, dir string) string { return testutil.Git(t, dir, "rev-parse", "HEAD") }
 
 func want(t *testing.T, o Outcome, r Result, text string) {
 	t.Helper()
@@ -80,13 +80,13 @@ func TestLevelRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(b.box, "new.txt"), []byte("x\n"), 0o644)
 		}, "dirty"},
 		{"other branch", func(t *testing.T, b boxes) {
-			meshtest.Git(t, b.box, "checkout", "-q", "-b", "feature")
+			testutil.Git(t, b.box, "checkout", "-q", "-b", "feature")
 		}, "other branch"},
 		{"detached", func(t *testing.T, b boxes) {
-			meshtest.Git(t, b.box, "checkout", "-q", "--detach")
+			testutil.Git(t, b.box, "checkout", "-q", "--detach")
 		}, "other branch"},
 		{"diverged", func(t *testing.T, b boxes) {
-			meshtest.CommitFiles(t, b.box, map[string]string{"mine.txt": "x\n"})
+			testutil.CommitFiles(t, b.box, map[string]string{"mine.txt": "x\n"})
 		}, "diverged"},
 		{"merge in progress", func(t *testing.T, b boxes) {
 			os.WriteFile(filepath.Join(b.box, ".git", "MERGE_HEAD"), []byte(head(t, b.box)+"\n"), 0o644)
@@ -107,7 +107,7 @@ func TestLevelRefusals(t *testing.T) {
 			r.Branch = "main"
 			o := Level(ctx, r)
 			want(t, o, Refused, "refused: "+tc.why)
-			if top := meshtest.Git(t, b.origin, "rev-parse", "main"); o.Target != top || o.Branch != "main" {
+			if top := testutil.Git(t, b.origin, "rev-parse", "main"); o.Target != top || o.Branch != "main" {
 				t.Fatalf("a refusal lost origin's head: target %q branch %q, want %s main", o.Target, o.Branch, top)
 			}
 			if tc.name != "diverged" && head(t, b.box) != before {
@@ -122,9 +122,9 @@ func TestLevelShaMustBeOnOrigin(t *testing.T) {
 	ctx := context.Background()
 	top := b.land(t, map[string]string{"b.txt": "two\n"})
 	// A side branch on origin: its commit is named, it isn't on main.
-	meshtest.Git(t, b.peer, "checkout", "-q", "-b", "side")
-	side := meshtest.CommitFiles(t, b.peer, map[string]string{"side.txt": "x\n"})
-	meshtest.Git(t, b.peer, "push", "-q", "origin", "side")
+	testutil.Git(t, b.peer, "checkout", "-q", "-b", "side")
+	side := testutil.CommitFiles(t, b.peer, map[string]string{"side.txt": "x\n"})
+	testutil.Git(t, b.peer, "push", "-q", "origin", "side")
 	r := b.req(t)
 	r.Sha, r.Branch = side, "main"
 	want(t, Level(ctx, r), Refused, "refused: "+side[:8]+" not on origin/main")
@@ -139,9 +139,9 @@ func TestLevelPinnedTag(t *testing.T) {
 	b := newBoxes(t)
 	ctx := context.Background()
 	v1 := b.land(t, map[string]string{"b.txt": "two\n"})
-	meshtest.Git(t, b.peer, "tag", "v1")
+	testutil.Git(t, b.peer, "tag", "v1")
 	b.land(t, map[string]string{"c.txt": "three\n"})
-	meshtest.Git(t, b.peer, "push", "-q", "origin", "v1")
+	testutil.Git(t, b.peer, "push", "-q", "origin", "v1")
 	r := b.req(t)
 	r.Pin = "v1"
 	want(t, Level(ctx, r), Pinned, "moved to v1")
@@ -172,42 +172,42 @@ func TestLevelPushGate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newBoxes(t)
-			meshtest.CommitFiles(t, b.box, map[string]string{"mine.txt": "x\n"})
+			testutil.CommitFiles(t, b.box, map[string]string{"mine.txt": "x\n"})
 			r := b.req(t)
 			r.Now = later
 			tc.edit(&r)
 			want(t, Level(ctx, r), Ahead, tc.text)
-			if meshtest.Git(t, b.origin, "rev-parse", "main") == head(t, b.box) {
+			if testutil.Git(t, b.origin, "rev-parse", "main") == head(t, b.box) {
 				t.Fatal("pushed anyway")
 			}
 		})
 	}
 	t.Run("pushed with its tags", func(t *testing.T) {
 		b := newBoxes(t)
-		meshtest.CommitFiles(t, b.box, map[string]string{"mine.txt": "x\n"})
-		meshtest.Git(t, b.box, "tag", "v2") // lightweight, as pstack's update.sh makes
-		mine := meshtest.CommitFiles(t, b.box, map[string]string{"mine2.txt": "y\n"})
-		meshtest.Git(t, b.box, "tag", "-a", "-m", "v3", "v3")
-		meshtest.Git(t, b.box, "tag", "old", "HEAD~2") // on origin's commit: not pushed
+		testutil.CommitFiles(t, b.box, map[string]string{"mine.txt": "x\n"})
+		testutil.Git(t, b.box, "tag", "v2") // lightweight, as pstack's update.sh makes
+		mine := testutil.CommitFiles(t, b.box, map[string]string{"mine2.txt": "y\n"})
+		testutil.Git(t, b.box, "tag", "-a", "-m", "v3", "v3")
+		testutil.Git(t, b.box, "tag", "old", "HEAD~2") // on origin's commit: not pushed
 		r := b.req(t)
 		r.Now = later
 		r.Mode = "fork"
 		want(t, Level(ctx, r), Pushed, "pushed 2")
-		if got := meshtest.Git(t, b.origin, "rev-parse", "main"); got != mine {
+		if got := testutil.Git(t, b.origin, "rev-parse", "main"); got != mine {
 			t.Fatalf("origin main %s, want %s", got, mine)
 		}
-		if tags := meshtest.Git(t, b.origin, "tag"); tags != "v2\nv3" {
+		if tags := testutil.Git(t, b.origin, "tag"); tags != "v2\nv3" {
 			t.Fatalf("origin tags %q, want v2 and v3", tags)
 		}
 	})
 	t.Run("second push diverged", func(t *testing.T) {
 		b := newBoxes(t)
-		meshtest.CommitFiles(t, b.box, map[string]string{"mine.txt": "x\n"})
+		testutil.CommitFiles(t, b.box, map[string]string{"mine.txt": "x\n"})
 		r := b.req(t)
 		r.Now = later
 		// The peer pushes between box's fetch and its push: a pre-push
 		// hook lands the peer's commit first.
-		meshtest.CommitFiles(t, b.peer, map[string]string{"theirs.txt": "y\n"})
+		testutil.CommitFiles(t, b.peer, map[string]string{"theirs.txt": "y\n"})
 		hook := "#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ngit -C " + b.peer + " push -q origin HEAD:main\n"
 		if err := os.WriteFile(filepath.Join(b.box, ".git", "hooks", "pre-push"), []byte(hook), 0o755); err != nil {
 			t.Fatal(err)

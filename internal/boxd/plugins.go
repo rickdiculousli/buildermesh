@@ -2,8 +2,6 @@ package boxd
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
 	"github.com/rickdiculousli/buildermesh/internal/plugin"
@@ -36,40 +34,9 @@ func (d *Daemon) pluginsAtStart(ctx context.Context) {
 	}
 }
 
-// ensureEmbedded writes the plugin this binary carries to <state
-// dir>/plugin (an atomic swap) and points every harness on the box at it:
-// Claude Code, Codex and Antigravity, whichever are present. Each install
-// is a no-op once the harness reads the dir at its version.
+// ensureEmbedded is plugin.EnsureEmbedded on this daemon's state dir.
 func (d *Daemon) ensureEmbedded(ctx context.Context) ([]string, error) {
-	dir := plugin.Dir(d.cfg.StateDir)
-	wrote, err := plugin.Ensure(dir, d.cfg.VersionLabel)
-	if err != nil {
-		return nil, err
-	}
-	var lines []string
-	if wrote {
-		lines = append(lines, fmt.Sprintf("wrote %s (%s)", dir, d.cfg.VersionLabel))
-	}
-	var errs []error
-	add := func(what string, l []string, err error) {
-		lines = append(lines, l...)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", what, err))
-		}
-	}
-	if plugin.ClaudeCommand() != nil {
-		l, err := plugin.Install(ctx, dir)
-		add("claude", l, err)
-	}
-	if plugin.CodexCommand() != nil {
-		l, err := plugin.InstallCodex(ctx, dir)
-		add("codex", l, err)
-	}
-	if plugin.AntigravityAvailable() {
-		l, err := plugin.InstallAntigravity(dir)
-		add("antigravity", l, err)
-	}
-	return lines, errors.Join(errs...)
+	return plugin.EnsureEmbedded(ctx, plugin.Dir(d.cfg.StateDir), d.cfg.VersionLabel)
 }
 
 // syncIfMoved syncs r's declared plugins when its HEAD is not the one
