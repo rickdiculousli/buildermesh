@@ -836,7 +836,7 @@ The landed commit's message ends with two trailers:
 
 ```
 Spec: 012
-Verified: verify ok t:0123abcd; review ok t:0123abcd m:claude-opus-5-5
+Verified: review ok t:0123abcd m:claude-opus-5-5; verify ok t:0123abcd
 ```
 
 Each entry is `<kind> ok|fail t:<tree8>[ m:<model>][ c:<tree8>]`: the kind, its verdict, the first eight characters of the landed tree, the model of a model kind, and `c:` the tree a model kind's result was carried from when the diff is the same. [`bmesh node event done`](#bmesh-node-event) checks it; [`bmesh spec verified`](#bmesh-spec-verified) prints it for a commit.

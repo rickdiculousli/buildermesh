@@ -31,139 +31,139 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helveti
 .ar{fill:none;stroke:var(--mut);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 @supports not (offset-path:path('M0 0')){.mv{display:none}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
-@keyframes k1{0%{opacity:1}16.25%{opacity:1}18.75%{opacity:.75}97.5%{opacity:.75}100%{opacity:1}}.k1{animation-name:k1}
-@keyframes k2{0%{opacity:1}16.25%{opacity:1}18.75%{opacity:0}97.5%{opacity:0}100%{opacity:1}}.k2{animation-name:k2}
-@keyframes k3{0%{opacity:0}2.5%{opacity:0}5%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.k3{animation-name:k3}
-@keyframes k4{0%{opacity:1}2.5%{opacity:1}5%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.k4{animation-name:k4}
-@keyframes k5{0%{opacity:0}4.38%{opacity:0}6.88%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.k5{animation-name:k5}
-@keyframes k6{0%{opacity:1}4.38%{opacity:1}6.88%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.k6{animation-name:k6}
-@keyframes k7{0%{opacity:0}6.25%{opacity:0}8.75%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.k7{animation-name:k7}
-@keyframes k8{0%{opacity:1}6.25%{opacity:1}8.75%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.k8{animation-name:k8}
-@keyframes k9{0%{opacity:0}3.44%{opacity:0}5.94%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.k9{animation-name:k9}
-@keyframes k10{0%{opacity:1}3.44%{opacity:1}5.94%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.k10{animation-name:k10}
-@keyframes k11{0%{opacity:0}5.31%{opacity:0}7.81%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.k11{animation-name:k11}
-@keyframes k12{0%{opacity:1}5.31%{opacity:1}7.81%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.k12{animation-name:k12}
-@keyframes k13{0%{opacity:0}7.19%{opacity:0}9.69%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.k13{animation-name:k13}
-@keyframes k14{0%{opacity:1}7.19%{opacity:1}9.69%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.k14{animation-name:k14}
-@keyframes k15{0%{opacity:0}11.88%{opacity:0}14.37%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.k15{animation-name:k15}
-@keyframes k16{0%{opacity:1}11.88%{opacity:1}14.37%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.k16{animation-name:k16}
-@keyframes k17{0%{opacity:.65}16.25%{opacity:.65}18.75%{opacity:1}32.5%{opacity:1}35%{opacity:.75}94.38%{opacity:.75}98.12%{opacity:.65}100%{opacity:.65}}.k17{animation-name:k17}
-@keyframes k18{0%{opacity:0}16.25%{opacity:0}18.75%{opacity:1}32.5%{opacity:1}35%{opacity:0}100%{opacity:0}}.k18{animation-name:k18}
-@keyframes k19{0%{opacity:0}19.38%{opacity:0}21.88%{opacity:1}94.38%{opacity:1}98.12%{opacity:0}100%{opacity:0}}.k19{animation-name:k19}
-@keyframes k20{0%{opacity:1}19.38%{opacity:1}21.88%{opacity:0}94.38%{opacity:0}98.12%{opacity:1}100%{opacity:1}}.k20{animation-name:k20}
-@keyframes k21{0%{opacity:0}23.12%{opacity:0}25.63%{opacity:1}94.38%{opacity:1}98.12%{opacity:0}100%{opacity:0}}.k21{animation-name:k21}
-@keyframes k22{0%{opacity:1}23.12%{opacity:1}25.63%{opacity:0}94.38%{opacity:0}98.12%{opacity:1}100%{opacity:1}}.k22{animation-name:k22}
-@keyframes k23{0%{opacity:0}24.5%{opacity:0}27%{opacity:1}94.38%{opacity:1}98.12%{opacity:0}100%{opacity:0}}.k23{animation-name:k23}
-@keyframes k24{0%{opacity:1}24.5%{opacity:1}27%{opacity:0}94.38%{opacity:0}98.12%{opacity:1}100%{opacity:1}}.k24{animation-name:k24}
-@keyframes k25{0%{opacity:0}25.88%{opacity:0}28.38%{opacity:1}94.38%{opacity:1}98.12%{opacity:0}100%{opacity:0}}.k25{animation-name:k25}
-@keyframes k26{0%{opacity:1}25.88%{opacity:1}28.38%{opacity:0}94.38%{opacity:0}98.12%{opacity:1}100%{opacity:1}}.k26{animation-name:k26}
-@keyframes k27{0%{opacity:.65}32.5%{opacity:.65}35%{opacity:1}49.38%{opacity:1}51.88%{opacity:.75}95%{opacity:.75}98.75%{opacity:.65}100%{opacity:.65}}.k27{animation-name:k27}
-@keyframes k28{0%{opacity:0}32.5%{opacity:0}35%{opacity:1}49.38%{opacity:1}51.88%{opacity:0}100%{opacity:0}}.k28{animation-name:k28}
-@keyframes k29{0%{opacity:0}35.62%{opacity:0}38.12%{opacity:1}95%{opacity:1}98.75%{opacity:0}100%{opacity:0}}.k29{animation-name:k29}
-@keyframes k30{0%{opacity:1}35.62%{opacity:1}38.12%{opacity:0}95%{opacity:0}98.75%{opacity:1}100%{opacity:1}}.k30{animation-name:k30}
-@keyframes k31{0%{opacity:0}38.75%{opacity:0}41.25%{opacity:1}95%{opacity:1}98.75%{opacity:0}100%{opacity:0}}.k31{animation-name:k31}
-@keyframes k32{0%{opacity:1}38.75%{opacity:1}41.25%{opacity:0}95%{opacity:0}98.75%{opacity:1}100%{opacity:1}}.k32{animation-name:k32}
-@keyframes k33{0%{opacity:0}40%{opacity:0}42.5%{opacity:1}95%{opacity:1}98.75%{opacity:0}100%{opacity:0}}.k33{animation-name:k33}
-@keyframes k34{0%{opacity:1}40%{opacity:1}42.5%{opacity:0}95%{opacity:0}98.75%{opacity:1}100%{opacity:1}}.k34{animation-name:k34}
-@keyframes k35{0%{opacity:0}41.25%{opacity:0}43.75%{opacity:1}95%{opacity:1}98.75%{opacity:0}100%{opacity:0}}.k35{animation-name:k35}
-@keyframes k36{0%{opacity:1}41.25%{opacity:1}43.75%{opacity:0}95%{opacity:0}98.75%{opacity:1}100%{opacity:1}}.k36{animation-name:k36}
-@keyframes k37{0%{offset-distance:100%;opacity:0}43.75%{offset-distance:100%;opacity:0}44.38%{offset-distance:100%;opacity:1}47.5%{offset-distance:0%;opacity:1}48.44%{offset-distance:0%;opacity:0}100%{offset-distance:0%;opacity:0}}.k37{animation-name:k37}
-@keyframes k38{0%{offset-distance:100%;opacity:0}44.5%{offset-distance:100%;opacity:0}45.12%{offset-distance:100%;opacity:1}48.25%{offset-distance:0%;opacity:1}49.19%{offset-distance:0%;opacity:0}100%{offset-distance:0%;opacity:0}}.k38{animation-name:k38}
-@keyframes k39{0%{offset-distance:100%;opacity:0}45.25%{offset-distance:100%;opacity:0}45.88%{offset-distance:100%;opacity:1}49%{offset-distance:0%;opacity:1}49.94%{offset-distance:0%;opacity:0}100%{offset-distance:0%;opacity:0}}.k39{animation-name:k39}
-@keyframes k40{0%{opacity:.65}49.38%{opacity:.65}51.88%{opacity:1}65.62%{opacity:1}68.12%{opacity:.75}95.62%{opacity:.75}99.38%{opacity:.65}100%{opacity:.65}}.k40{animation-name:k40}
-@keyframes k41{0%{opacity:0}49.38%{opacity:0}51.88%{opacity:1}65.62%{opacity:1}68.12%{opacity:0}100%{opacity:0}}.k41{animation-name:k41}
-@keyframes k42{0%{opacity:0}53.75%{opacity:0}56.25%{opacity:1}95.62%{opacity:1}99.38%{opacity:0}100%{opacity:0}}.k42{animation-name:k42}
-@keyframes k43{0%{opacity:1}53.75%{opacity:1}56.25%{opacity:0}95.62%{opacity:0}99.38%{opacity:1}100%{opacity:1}}.k43{animation-name:k43}
-@keyframes k44{0%{opacity:0}59.38%{opacity:0}61.88%{opacity:1}95.62%{opacity:1}99.38%{opacity:0}100%{opacity:0}}.k44{animation-name:k44}
-@keyframes k45{0%{opacity:1}59.38%{opacity:1}61.88%{opacity:0}95.62%{opacity:0}99.38%{opacity:1}100%{opacity:1}}.k45{animation-name:k45}
-@keyframes k46{0%{opacity:.65}65.62%{opacity:.65}68.12%{opacity:1}93.75%{opacity:1}100%{opacity:.65}100%{opacity:.65}}.k46{animation-name:k46}
-@keyframes k47{0%{opacity:0}65.62%{opacity:0}68.12%{opacity:1}93.75%{opacity:1}96.25%{opacity:0}100%{opacity:0}}.k47{animation-name:k47}
-@keyframes k48{0%{opacity:0}70%{opacity:0}72.5%{opacity:1}96.25%{opacity:1}100%{opacity:0}100%{opacity:0}}.k48{animation-name:k48}
-@keyframes k49{0%{opacity:1}70%{opacity:1}72.5%{opacity:0}96.25%{opacity:0}100%{opacity:1}100%{opacity:1}}.k49{animation-name:k49}
-@keyframes k50{0%{opacity:0}71.88%{opacity:0}74.38%{opacity:1}96.25%{opacity:1}100%{opacity:0}100%{opacity:0}}.k50{animation-name:k50}
-@keyframes k51{0%{opacity:1}71.88%{opacity:1}74.38%{opacity:0}96.25%{opacity:0}100%{opacity:1}100%{opacity:1}}.k51{animation-name:k51}
-@keyframes k52{0%{opacity:0}73.75%{opacity:0}76.25%{opacity:1}96.25%{opacity:1}100%{opacity:0}100%{opacity:0}}.k52{animation-name:k52}
-@keyframes k53{0%{opacity:1}73.75%{opacity:1}76.25%{opacity:0}96.25%{opacity:0}100%{opacity:1}100%{opacity:1}}.k53{animation-name:k53}
-@keyframes k54{0%{opacity:0}68.12%{opacity:0}70.62%{opacity:1}75%{opacity:1}77.5%{opacity:0}100%{opacity:0}}.k54{animation-name:k54}
-@keyframes k55{0%{opacity:0;transform:translateY(0)}68.12%{opacity:0;transform:translateY(0)}70.62%{opacity:1;transform:translateY(0)}75%{opacity:1;transform:translateY(0)}77.5%{opacity:1;transform:translateY(20px)}78.75%{opacity:0;transform:translateY(20px)}100%{opacity:0;transform:translateY(20px)}}.k55{animation-name:k55}
-@keyframes k56{0%{opacity:0}76.88%{opacity:0}78.12%{opacity:1}96.25%{opacity:1}100%{opacity:0}100%{opacity:0}}.k56{animation-name:k56}
-@keyframes k57{0%{offset-distance:0%;opacity:0}89.06%{offset-distance:0%;opacity:0}90%{offset-distance:0%;opacity:1}97.5%{offset-distance:100%;opacity:1}98.44%{offset-distance:100%;opacity:0}100%{offset-distance:100%;opacity:0}}.k57{animation-name:k57}
-@keyframes k58{0%{transform:translateX(-768px)}16.25%{transform:translateX(-768px)}20%{transform:translateX(-584px)}32.5%{transform:translateX(-584px)}36.25%{transform:translateX(-400px)}49.38%{transform:translateX(-400px)}53.12%{transform:translateX(-196px)}65.62%{transform:translateX(-196px)}69.38%{transform:translateX(0px)}95%{transform:translateX(0px)}100%{transform:translateX(-768px)}}.k58{animation-name:k58}
-@keyframes k59{0%{opacity:1}25%{opacity:1}25.06%{opacity:0}95%{opacity:0}95.06%{opacity:1}100%{opacity:1}}.k59{animation-name:k59}
-@keyframes k60{0%{opacity:0}23.75%{opacity:0}25%{opacity:1}78.62%{opacity:1}78.69%{opacity:0}100%{opacity:0}}.k60{animation-name:k60}
-@keyframes k61{0%{opacity:0}77.38%{opacity:0}78.62%{opacity:1}95%{opacity:1}95.06%{opacity:0}100%{opacity:0}}.k61{animation-name:k61}</style>
-<g class="an k1">
+@keyframes kf1{0%{opacity:1}16.25%{opacity:1}18.75%{opacity:.75}97.5%{opacity:.75}100%{opacity:1}}.kf1{animation-name:kf1}
+@keyframes kf2{0%{opacity:1}16.25%{opacity:1}18.75%{opacity:0}97.5%{opacity:0}100%{opacity:1}}.kf2{animation-name:kf2}
+@keyframes kf3{0%{opacity:0}2.5%{opacity:0}5%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.kf3{animation-name:kf3}
+@keyframes kf4{0%{opacity:1}2.5%{opacity:1}5%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.kf4{animation-name:kf4}
+@keyframes kf5{0%{opacity:0}4.38%{opacity:0}6.88%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.kf5{animation-name:kf5}
+@keyframes kf6{0%{opacity:1}4.38%{opacity:1}6.88%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.kf6{animation-name:kf6}
+@keyframes kf7{0%{opacity:0}6.25%{opacity:0}8.75%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.kf7{animation-name:kf7}
+@keyframes kf8{0%{opacity:1}6.25%{opacity:1}8.75%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.kf8{animation-name:kf8}
+@keyframes kf9{0%{opacity:0}3.44%{opacity:0}5.94%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.kf9{animation-name:kf9}
+@keyframes kf10{0%{opacity:1}3.44%{opacity:1}5.94%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.kf10{animation-name:kf10}
+@keyframes kf11{0%{opacity:0}5.31%{opacity:0}7.81%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.kf11{animation-name:kf11}
+@keyframes kf12{0%{opacity:1}5.31%{opacity:1}7.81%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.kf12{animation-name:kf12}
+@keyframes kf13{0%{opacity:0}7.19%{opacity:0}9.69%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.kf13{animation-name:kf13}
+@keyframes kf14{0%{opacity:1}7.19%{opacity:1}9.69%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.kf14{animation-name:kf14}
+@keyframes kf15{0%{opacity:0}11.88%{opacity:0}14.37%{opacity:1}93.75%{opacity:1}97.5%{opacity:0}100%{opacity:0}}.kf15{animation-name:kf15}
+@keyframes kf16{0%{opacity:1}11.88%{opacity:1}14.37%{opacity:0}93.75%{opacity:0}97.5%{opacity:1}100%{opacity:1}}.kf16{animation-name:kf16}
+@keyframes kf17{0%{opacity:.65}16.25%{opacity:.65}18.75%{opacity:1}32.5%{opacity:1}35%{opacity:.75}94.38%{opacity:.75}98.12%{opacity:.65}100%{opacity:.65}}.kf17{animation-name:kf17}
+@keyframes kf18{0%{opacity:0}16.25%{opacity:0}18.75%{opacity:1}32.5%{opacity:1}35%{opacity:0}100%{opacity:0}}.kf18{animation-name:kf18}
+@keyframes kf19{0%{opacity:0}19.38%{opacity:0}21.88%{opacity:1}94.38%{opacity:1}98.12%{opacity:0}100%{opacity:0}}.kf19{animation-name:kf19}
+@keyframes kf20{0%{opacity:1}19.38%{opacity:1}21.88%{opacity:0}94.38%{opacity:0}98.12%{opacity:1}100%{opacity:1}}.kf20{animation-name:kf20}
+@keyframes kf21{0%{opacity:0}23.12%{opacity:0}25.63%{opacity:1}94.38%{opacity:1}98.12%{opacity:0}100%{opacity:0}}.kf21{animation-name:kf21}
+@keyframes kf22{0%{opacity:1}23.12%{opacity:1}25.63%{opacity:0}94.38%{opacity:0}98.12%{opacity:1}100%{opacity:1}}.kf22{animation-name:kf22}
+@keyframes kf23{0%{opacity:0}24.5%{opacity:0}27%{opacity:1}94.38%{opacity:1}98.12%{opacity:0}100%{opacity:0}}.kf23{animation-name:kf23}
+@keyframes kf24{0%{opacity:1}24.5%{opacity:1}27%{opacity:0}94.38%{opacity:0}98.12%{opacity:1}100%{opacity:1}}.kf24{animation-name:kf24}
+@keyframes kf25{0%{opacity:0}25.88%{opacity:0}28.38%{opacity:1}94.38%{opacity:1}98.12%{opacity:0}100%{opacity:0}}.kf25{animation-name:kf25}
+@keyframes kf26{0%{opacity:1}25.88%{opacity:1}28.38%{opacity:0}94.38%{opacity:0}98.12%{opacity:1}100%{opacity:1}}.kf26{animation-name:kf26}
+@keyframes kf27{0%{opacity:.65}32.5%{opacity:.65}35%{opacity:1}49.38%{opacity:1}51.88%{opacity:.75}95%{opacity:.75}98.75%{opacity:.65}100%{opacity:.65}}.kf27{animation-name:kf27}
+@keyframes kf28{0%{opacity:0}32.5%{opacity:0}35%{opacity:1}49.38%{opacity:1}51.88%{opacity:0}100%{opacity:0}}.kf28{animation-name:kf28}
+@keyframes kf29{0%{opacity:0}35.62%{opacity:0}38.12%{opacity:1}95%{opacity:1}98.75%{opacity:0}100%{opacity:0}}.kf29{animation-name:kf29}
+@keyframes kf30{0%{opacity:1}35.62%{opacity:1}38.12%{opacity:0}95%{opacity:0}98.75%{opacity:1}100%{opacity:1}}.kf30{animation-name:kf30}
+@keyframes kf31{0%{opacity:0}38.75%{opacity:0}41.25%{opacity:1}95%{opacity:1}98.75%{opacity:0}100%{opacity:0}}.kf31{animation-name:kf31}
+@keyframes kf32{0%{opacity:1}38.75%{opacity:1}41.25%{opacity:0}95%{opacity:0}98.75%{opacity:1}100%{opacity:1}}.kf32{animation-name:kf32}
+@keyframes kf33{0%{opacity:0}40%{opacity:0}42.5%{opacity:1}95%{opacity:1}98.75%{opacity:0}100%{opacity:0}}.kf33{animation-name:kf33}
+@keyframes kf34{0%{opacity:1}40%{opacity:1}42.5%{opacity:0}95%{opacity:0}98.75%{opacity:1}100%{opacity:1}}.kf34{animation-name:kf34}
+@keyframes kf35{0%{opacity:0}41.25%{opacity:0}43.75%{opacity:1}95%{opacity:1}98.75%{opacity:0}100%{opacity:0}}.kf35{animation-name:kf35}
+@keyframes kf36{0%{opacity:1}41.25%{opacity:1}43.75%{opacity:0}95%{opacity:0}98.75%{opacity:1}100%{opacity:1}}.kf36{animation-name:kf36}
+@keyframes kf37{0%{offset-distance:100%;opacity:0}43.75%{offset-distance:100%;opacity:0}44.38%{offset-distance:100%;opacity:1}47.5%{offset-distance:0%;opacity:1}48.44%{offset-distance:0%;opacity:0}100%{offset-distance:0%;opacity:0}}.kf37{animation-name:kf37}
+@keyframes kf38{0%{offset-distance:100%;opacity:0}44.5%{offset-distance:100%;opacity:0}45.12%{offset-distance:100%;opacity:1}48.25%{offset-distance:0%;opacity:1}49.19%{offset-distance:0%;opacity:0}100%{offset-distance:0%;opacity:0}}.kf38{animation-name:kf38}
+@keyframes kf39{0%{offset-distance:100%;opacity:0}45.25%{offset-distance:100%;opacity:0}45.88%{offset-distance:100%;opacity:1}49%{offset-distance:0%;opacity:1}49.94%{offset-distance:0%;opacity:0}100%{offset-distance:0%;opacity:0}}.kf39{animation-name:kf39}
+@keyframes kf40{0%{opacity:.65}49.38%{opacity:.65}51.88%{opacity:1}65.62%{opacity:1}68.12%{opacity:.75}95.62%{opacity:.75}99.38%{opacity:.65}100%{opacity:.65}}.kf40{animation-name:kf40}
+@keyframes kf41{0%{opacity:0}49.38%{opacity:0}51.88%{opacity:1}65.62%{opacity:1}68.12%{opacity:0}100%{opacity:0}}.kf41{animation-name:kf41}
+@keyframes kf42{0%{opacity:0}53.75%{opacity:0}56.25%{opacity:1}95.62%{opacity:1}99.38%{opacity:0}100%{opacity:0}}.kf42{animation-name:kf42}
+@keyframes kf43{0%{opacity:1}53.75%{opacity:1}56.25%{opacity:0}95.62%{opacity:0}99.38%{opacity:1}100%{opacity:1}}.kf43{animation-name:kf43}
+@keyframes kf44{0%{opacity:0}59.38%{opacity:0}61.88%{opacity:1}95.62%{opacity:1}99.38%{opacity:0}100%{opacity:0}}.kf44{animation-name:kf44}
+@keyframes kf45{0%{opacity:1}59.38%{opacity:1}61.88%{opacity:0}95.62%{opacity:0}99.38%{opacity:1}100%{opacity:1}}.kf45{animation-name:kf45}
+@keyframes kf46{0%{opacity:.65}65.62%{opacity:.65}68.12%{opacity:1}93.75%{opacity:1}100%{opacity:.65}100%{opacity:.65}}.kf46{animation-name:kf46}
+@keyframes kf47{0%{opacity:0}65.62%{opacity:0}68.12%{opacity:1}93.75%{opacity:1}96.25%{opacity:0}100%{opacity:0}}.kf47{animation-name:kf47}
+@keyframes kf48{0%{opacity:0}70%{opacity:0}72.5%{opacity:1}96.25%{opacity:1}100%{opacity:0}100%{opacity:0}}.kf48{animation-name:kf48}
+@keyframes kf49{0%{opacity:1}70%{opacity:1}72.5%{opacity:0}96.25%{opacity:0}100%{opacity:1}100%{opacity:1}}.kf49{animation-name:kf49}
+@keyframes kf50{0%{opacity:0}71.88%{opacity:0}74.38%{opacity:1}96.25%{opacity:1}100%{opacity:0}100%{opacity:0}}.kf50{animation-name:kf50}
+@keyframes kf51{0%{opacity:1}71.88%{opacity:1}74.38%{opacity:0}96.25%{opacity:0}100%{opacity:1}100%{opacity:1}}.kf51{animation-name:kf51}
+@keyframes kf52{0%{opacity:0}73.75%{opacity:0}76.25%{opacity:1}96.25%{opacity:1}100%{opacity:0}100%{opacity:0}}.kf52{animation-name:kf52}
+@keyframes kf53{0%{opacity:1}73.75%{opacity:1}76.25%{opacity:0}96.25%{opacity:0}100%{opacity:1}100%{opacity:1}}.kf53{animation-name:kf53}
+@keyframes kf54{0%{opacity:0}68.12%{opacity:0}70.62%{opacity:1}75%{opacity:1}77.5%{opacity:0}100%{opacity:0}}.kf54{animation-name:kf54}
+@keyframes kf55{0%{opacity:0;transform:translateY(0)}68.12%{opacity:0;transform:translateY(0)}70.62%{opacity:1;transform:translateY(0)}75%{opacity:1;transform:translateY(0)}77.5%{opacity:1;transform:translateY(20px)}78.75%{opacity:0;transform:translateY(20px)}100%{opacity:0;transform:translateY(20px)}}.kf55{animation-name:kf55}
+@keyframes kf56{0%{opacity:0}76.88%{opacity:0}78.12%{opacity:1}96.25%{opacity:1}100%{opacity:0}100%{opacity:0}}.kf56{animation-name:kf56}
+@keyframes kf57{0%{offset-distance:0%;opacity:0}89.06%{offset-distance:0%;opacity:0}90%{offset-distance:0%;opacity:1}97.5%{offset-distance:100%;opacity:1}98.44%{offset-distance:100%;opacity:0}100%{offset-distance:100%;opacity:0}}.kf57{animation-name:kf57}
+@keyframes kf58{0%{transform:translateX(-768px)}16.25%{transform:translateX(-768px)}20%{transform:translateX(-584px)}32.5%{transform:translateX(-584px)}36.25%{transform:translateX(-400px)}49.38%{transform:translateX(-400px)}53.12%{transform:translateX(-196px)}65.62%{transform:translateX(-196px)}69.38%{transform:translateX(0px)}95%{transform:translateX(0px)}100%{transform:translateX(-768px)}}.kf58{animation-name:kf58}
+@keyframes kf59{0%{opacity:1}25%{opacity:1}25.06%{opacity:0}95%{opacity:0}95.06%{opacity:1}100%{opacity:1}}.kf59{animation-name:kf59}
+@keyframes kf60{0%{opacity:0}23.75%{opacity:0}25%{opacity:1}78.62%{opacity:1}78.69%{opacity:0}100%{opacity:0}}.kf60{animation-name:kf60}
+@keyframes kf61{0%{opacity:0}77.38%{opacity:0}78.62%{opacity:1}95%{opacity:1}95.06%{opacity:0}100%{opacity:0}}.kf61{animation-name:kf61}</style>
+<g class="an kf1">
 <rect class="pn" x="12" y="8" width="176" height="240" rx="10"/>
-<rect class="an rg k2" x="12" y="8" width="176" height="240" rx="10"/>
+<rect class="an rg kf2" x="12" y="8" width="176" height="240" rx="10"/>
 <text class="tt" x="100" y="40" text-anchor="middle">Propose</text>
 <text class="cm" x="100" y="62" text-anchor="middle"><tspan class="mu">bmesh </tspan>ideate app</text>
 <g transform="translate(4 0)">
 <text class="lb l14" x="28" y="104">one ranked list</text>
-<g class="an hid k4"><rect class="qd" x="28" y="112" width="40" height="24" rx="6"/></g><g class="an k3"><rect class="sc" x="28" y="112" width="40" height="24" rx="6"/><text class="mo" x="48" y="128.5" text-anchor="middle">012</text></g>
-<g class="an hid k6"><rect class="qd" x="76" y="112" width="40" height="24" rx="6"/></g><g class="an k5"><rect class="sc" x="76" y="112" width="40" height="24" rx="6"/><text class="mo" x="96" y="128.5" text-anchor="middle">013</text></g>
-<g class="an hid k8"><rect class="qd" x="124" y="112" width="40" height="24" rx="6"/></g><g class="an k7"><rect class="sc" x="124" y="112" width="40" height="24" rx="6"/><text class="mo" x="144" y="128.5" text-anchor="middle">014</text></g>
-<g class="an hid k10"><rect class="qd" x="28" y="144" width="40" height="24" rx="6"/></g><g class="an k9"><rect class="sc" x="28" y="144" width="40" height="24" rx="6"/><text class="mo" x="48" y="160.5" text-anchor="middle">015</text></g>
-<g class="an hid k12"><rect class="qd" x="76" y="144" width="40" height="24" rx="6"/></g><g class="an k11"><rect class="sc" x="76" y="144" width="40" height="24" rx="6"/><text class="mo" x="96" y="160.5" text-anchor="middle">016</text></g>
-<g class="an hid k14"><rect class="qd" x="124" y="144" width="40" height="24" rx="6"/></g><g class="an k13"><rect class="sc" x="124" y="144" width="40" height="24" rx="6"/><text class="mo" x="144" y="160.5" text-anchor="middle">017</text></g>
+<g class="an hid kf4"><rect class="qd" x="28" y="112" width="40" height="24" rx="6"/></g><g class="an kf3"><rect class="sc" x="28" y="112" width="40" height="24" rx="6"/><text class="mo" x="48" y="128.5" text-anchor="middle">012</text></g>
+<g class="an hid kf6"><rect class="qd" x="76" y="112" width="40" height="24" rx="6"/></g><g class="an kf5"><rect class="sc" x="76" y="112" width="40" height="24" rx="6"/><text class="mo" x="96" y="128.5" text-anchor="middle">013</text></g>
+<g class="an hid kf8"><rect class="qd" x="124" y="112" width="40" height="24" rx="6"/></g><g class="an kf7"><rect class="sc" x="124" y="112" width="40" height="24" rx="6"/><text class="mo" x="144" y="128.5" text-anchor="middle">014</text></g>
+<g class="an hid kf10"><rect class="qd" x="28" y="144" width="40" height="24" rx="6"/></g><g class="an kf9"><rect class="sc" x="28" y="144" width="40" height="24" rx="6"/><text class="mo" x="48" y="160.5" text-anchor="middle">015</text></g>
+<g class="an hid kf12"><rect class="qd" x="76" y="144" width="40" height="24" rx="6"/></g><g class="an kf11"><rect class="sc" x="76" y="144" width="40" height="24" rx="6"/><text class="mo" x="96" y="160.5" text-anchor="middle">016</text></g>
+<g class="an hid kf14"><rect class="qd" x="124" y="144" width="40" height="24" rx="6"/></g><g class="an kf13"><rect class="sc" x="124" y="144" width="40" height="24" rx="6"/><text class="mo" x="144" y="160.5" text-anchor="middle">017</text></g>
 <text class="mo mu" x="96" y="200" text-anchor="middle">docs/proposals/</text>
-<g class="an hid k16"><rect class="qd" x="14" y="212" width="164" height="26" rx="13"/></g><g class="an k15"><rect class="pl" style="--c:var(--teal)" x="14" y="212" width="164" height="26" rx="13"/><text style="fill:var(--teal)" x="96" y="229.5" text-anchor="middle">app round 4 proposed</text></g>
+<g class="an hid kf16"><rect class="qd" x="14" y="212" width="164" height="26" rx="13"/></g><g class="an kf15"><rect class="pl" style="--c:var(--teal)" x="14" y="212" width="164" height="26" rx="13"/><text style="fill:var(--teal)" x="96" y="229.5" text-anchor="middle">app-round-4 pitched</text></g>
 </g></g>
-<g class="an k17">
+<g class="an kf17">
 <rect class="pn" x="200" y="8" width="168" height="240" rx="10"/>
-<rect class="an rg k18" x="200" y="8" width="168" height="240" rx="10"/>
+<rect class="an rg kf18" x="200" y="8" width="168" height="240" rx="10"/>
 <text class="tt" x="284" y="40" text-anchor="middle">Pick</text>
 <text class="cm" x="284" y="62" text-anchor="middle"><tspan class="mu">bmesh </tspan>build app 012</text>
 <g transform="translate(8 0)">
-<g class="an hid k20"><path class="qs" d="M214 76H338A10 10 0 0 1 348 86V112A10 10 0 0 1 338 122H336L340 131L326 122H214A10 10 0 0 1 204 112V86A10 10 0 0 1 214 76Z"/><text class="tx gh" x="216" y="96">1 yes, 2 no,</text><text class="tx gh" x="216" y="114">4 later</text></g><g class="an k19"><path class="bb" d="M214 76H338A10 10 0 0 1 348 86V112A10 10 0 0 1 338 122H336L340 131L326 122H214A10 10 0 0 1 204 112V86A10 10 0 0 1 214 76Z"/><text class="tx" x="216" y="96">1 yes, 2 no,</text><text class="tx" x="216" y="114">4 later</text></g>
+<g class="an hid kf20"><path class="qs" d="M214 76H338A10 10 0 0 1 348 86V112A10 10 0 0 1 338 122H336L340 131L326 122H214A10 10 0 0 1 204 112V86A10 10 0 0 1 214 76Z"/><text class="tx gh" x="216" y="96">1 yes, 2 no,</text><text class="tx gh" x="216" y="114">4 later</text></g><g class="an kf19"><path class="bb" d="M214 76H338A10 10 0 0 1 348 86V112A10 10 0 0 1 338 122H336L340 131L326 122H214A10 10 0 0 1 204 112V86A10 10 0 0 1 214 76Z"/><text class="tx" x="216" y="96">1 yes, 2 no,</text><text class="tx" x="216" y="114">4 later</text></g>
 <text class="mo mu" x="220" y="154.5">012</text>
-<g class="an hid k22"><rect class="qd" x="252" y="140" width="84" height="20" rx="10"/></g><g class="an k21"><rect class="pl" style="--c:var(--blue)" x="252" y="140" width="84" height="20" rx="10"/><text class="pt" style="fill:var(--blue)" x="294" y="154.5" text-anchor="middle">started</text></g>
+<g class="an hid kf22"><rect class="qd" x="252" y="140" width="84" height="20" rx="10"/></g><g class="an kf21"><rect class="pl" style="--c:var(--blue)" x="252" y="140" width="84" height="20" rx="10"/><text class="pt" style="fill:var(--blue)" x="294" y="154.5" text-anchor="middle">started</text></g>
 <text class="mo mu" x="220" y="178.5">013</text>
-<g class="an hid k24"><rect class="qd" x="252" y="164" width="84" height="20" rx="10"/></g><g class="an k23"><rect class="pl" style="--c:var(--red)" x="252" y="164" width="84" height="20" rx="10"/><text class="pt" style="fill:var(--red)" x="294" y="178.5" text-anchor="middle">rejected</text></g>
+<g class="an hid kf24"><rect class="qd" x="252" y="164" width="84" height="20" rx="10"/></g><g class="an kf23"><rect class="pl" style="--c:var(--red)" x="252" y="164" width="84" height="20" rx="10"/><text class="pt" style="fill:var(--red)" x="294" y="178.5" text-anchor="middle">rejected</text></g>
 <text class="mo mu" x="220" y="202.5">017</text>
-<g class="an hid k26"><rect class="qd" x="252" y="188" width="84" height="20" rx="10"/></g><g class="an k25"><rect class="pl" style="--c:var(--slate)" x="252" y="188" width="84" height="20" rx="10"/><text class="pt" style="fill:var(--slate)" x="294" y="202.5" text-anchor="middle">later</text></g>
+<g class="an hid kf26"><rect class="qd" x="252" y="188" width="84" height="20" rx="10"/></g><g class="an kf25"><rect class="pl" style="--c:var(--slate)" x="252" y="188" width="84" height="20" rx="10"/><text class="pt" style="fill:var(--slate)" x="294" y="202.5" text-anchor="middle">later</text></g>
 </g></g>
-<g class="an k27">
+<g class="an kf27">
 <rect class="pn" x="380" y="8" width="176" height="240" rx="10"/>
-<rect class="an rg k28" x="380" y="8" width="176" height="240" rx="10"/>
+<rect class="an rg kf28" x="380" y="8" width="176" height="240" rx="10"/>
 <text class="tt" x="468" y="40" text-anchor="middle">Build</text>
-<text class="cm" x="468" y="62" text-anchor="middle"><tspan class="mu">bmesh </tspan>executor new</text>
-<g class="an hid k30"><rect class="qs" x="398" y="74" width="140" height="44" rx="8"/><circle cx="416" cy="91" r="4" fill="var(--edge)"/><text class="mo mu" x="426" y="95.5">app-012</text></g><g class="an k29"><rect class="nd" x="398" y="74" width="140" height="44" rx="8"/><circle cx="416" cy="91" r="4" fill="var(--blue)"/><text class="mo" x="426" y="95.5">app-012</text></g>
+<text class="cm" x="468" y="62" text-anchor="middle"><tspan class="mu">bmesh </tspan>node executor</text>
+<g class="an hid kf30"><rect class="qs" x="398" y="74" width="140" height="44" rx="8"/><circle cx="416" cy="91" r="4" fill="var(--edge)"/><text class="mo mu" x="426" y="95.5">app-012</text></g><g class="an kf29"><rect class="nd" x="398" y="74" width="140" height="44" rx="8"/><circle cx="416" cy="91" r="4" fill="var(--blue)"/><text class="mo" x="426" y="95.5">app-012</text></g>
 <text class="lb" x="468" y="111" text-anchor="middle">lead, own worktree</text>
-<g class="an hid k32"><path class="ed" d="M468 118C468 136 414 132 414 150"/><rect class="qs" x="390" y="150" width="48" height="26" rx="6"/><text class="mo mu" x="414" y="167.5" text-anchor="middle">.api</text></g><g class="an k31"><path class="br" d="M468 118C468 136 414 132 414 150"/><rect class="nd" x="390" y="150" width="48" height="26" rx="6"/><text class="mo" x="414" y="167.5" text-anchor="middle">.api</text></g>
-<g class="an hid k34"><path class="ed" d="M468 118C468 136 468 132 468 150"/><rect class="qs" x="444" y="150" width="48" height="26" rx="6"/><text class="mo mu" x="468" y="167.5" text-anchor="middle">.ui</text></g><g class="an k33"><path class="br" d="M468 118C468 136 468 132 468 150"/><rect class="nd" x="444" y="150" width="48" height="26" rx="6"/><text class="mo" x="468" y="167.5" text-anchor="middle">.ui</text></g>
-<g class="an hid k36"><path class="ed" d="M468 118C468 136 522 132 522 150"/><rect class="qs" x="498" y="150" width="48" height="26" rx="6"/><text class="mo mu" x="522" y="167.5" text-anchor="middle">.cli</text></g><g class="an k35"><path class="br" d="M468 118C468 136 522 132 522 150"/><rect class="nd" x="498" y="150" width="48" height="26" rx="6"/><text class="mo" x="522" y="167.5" text-anchor="middle">.cli</text></g>
-<g class="an mv k37" style="offset-path:path('M468 118C468 136 414 132 414 150')"><circle r="8" fill="var(--teal)" opacity=".3"/><circle r="4" fill="var(--teal)"/></g>
-<g class="an mv k38" style="offset-path:path('M468 118C468 136 468 132 468 150')"><circle r="8" fill="var(--teal)" opacity=".3"/><circle r="4" fill="var(--teal)"/></g>
-<g class="an mv k39" style="offset-path:path('M468 118C468 136 522 132 522 150')"><circle r="8" fill="var(--teal)" opacity=".3"/><circle r="4" fill="var(--teal)"/></g>
-<text class="lb" x="468" y="200" text-anchor="middle">executors on branches</text><text class="lb" x="468" y="219" text-anchor="middle">report to the lead's inbox</text>
+<g class="an hid kf32"><path class="ed" d="M468 118C468 136 414 132 414 150"/><rect class="qs" x="390" y="150" width="48" height="26" rx="6"/><text class="mo mu" x="414" y="167.5" text-anchor="middle">.api</text></g><g class="an kf31"><path class="br" d="M468 118C468 136 414 132 414 150"/><rect class="nd" x="390" y="150" width="48" height="26" rx="6"/><text class="mo" x="414" y="167.5" text-anchor="middle">.api</text></g>
+<g class="an hid kf34"><path class="ed" d="M468 118C468 136 468 132 468 150"/><rect class="qs" x="444" y="150" width="48" height="26" rx="6"/><text class="mo mu" x="468" y="167.5" text-anchor="middle">.ui</text></g><g class="an kf33"><path class="br" d="M468 118C468 136 468 132 468 150"/><rect class="nd" x="444" y="150" width="48" height="26" rx="6"/><text class="mo" x="468" y="167.5" text-anchor="middle">.ui</text></g>
+<g class="an hid kf36"><path class="ed" d="M468 118C468 136 522 132 522 150"/><rect class="qs" x="498" y="150" width="48" height="26" rx="6"/><text class="mo mu" x="522" y="167.5" text-anchor="middle">.cli</text></g><g class="an kf35"><path class="br" d="M468 118C468 136 522 132 522 150"/><rect class="nd" x="498" y="150" width="48" height="26" rx="6"/><text class="mo" x="522" y="167.5" text-anchor="middle">.cli</text></g>
+<g class="an mv kf37" style="offset-path:path('M468 118C468 136 414 132 414 150')"><circle r="8" fill="var(--teal)" opacity=".3"/><circle r="4" fill="var(--teal)"/></g>
+<g class="an mv kf38" style="offset-path:path('M468 118C468 136 468 132 468 150')"><circle r="8" fill="var(--teal)" opacity=".3"/><circle r="4" fill="var(--teal)"/></g>
+<g class="an mv kf39" style="offset-path:path('M468 118C468 136 522 132 522 150')"><circle r="8" fill="var(--teal)" opacity=".3"/><circle r="4" fill="var(--teal)"/></g>
+<text class="lb" x="468" y="200" text-anchor="middle">executors on branches</text><text class="lb" x="468" y="219" text-anchor="middle">report back to the lead</text>
 </g>
-<g class="an k40">
+<g class="an kf40">
 <rect class="pn" x="568" y="8" width="208" height="240" rx="10"/>
-<rect class="an rg k41" x="568" y="8" width="208" height="240" rx="10"/>
+<rect class="an rg kf41" x="568" y="8" width="208" height="240" rx="10"/>
 <text class="tt" x="672" y="40" text-anchor="middle">Verify</text>
 <text class="cm" x="672" y="62" text-anchor="middle"><tspan class="mu">bmesh </tspan>routine</text>
 <g transform="translate(8 0)">
 <text class="lb" x="574" y="92">repo checks, run inline</text>
-<g class="an hid k43"><rect class="qs" x="572" y="100" width="184" height="26" rx="6"/><text class="mo mu" x="584" y="117.5">verify<tspan class="gh"> ok t:81d0b7a4</tspan></text></g><g class="an k42"><rect class="ch" x="572" y="100" width="184" height="26" rx="6"/><text class="mo" x="584" y="117.5">verify <tspan class="ok">ok</tspan> <tspan class="hs">t:81d0b7a4</tspan></text></g>
+<g class="an hid kf43"><rect class="qs" x="572" y="100" width="184" height="26" rx="6"/><text class="mo mu" x="584" y="117.5">verify<tspan class="gh"> ok t:81d0b7a4</tspan></text></g><g class="an kf42"><rect class="ch" x="572" y="100" width="184" height="26" rx="6"/><text class="mo" x="584" y="117.5">verify <tspan class="ok">ok</tspan> <tspan class="hs">t:81d0b7a4</tspan></text></g>
 <text class="lb" x="574" y="150">queued, on Opus</text>
-<g class="an hid k45"><rect class="qs" x="572" y="158" width="184" height="44" rx="6"/><text class="mo mu" x="584" y="176">review<tspan class="gh"> ok t:81d0b7a4</tspan></text><text class="mo mu gh" x="584" y="194">m:claude-opus-5-5</text></g><g class="an k44"><rect class="ch" x="572" y="158" width="184" height="44" rx="6"/><text class="mo" x="584" y="176">review <tspan class="ok">ok</tspan> <tspan class="hs">t:81d0b7a4</tspan></text><text class="mo" x="584" y="194"><tspan class="md">m:claude-opus-5-5</tspan></text></g>
+<g class="an hid kf45"><rect class="qs" x="572" y="158" width="184" height="44" rx="6"/><text class="mo mu" x="584" y="176">review<tspan class="gh"> ok t:81d0b7a4</tspan></text><text class="mo mu gh" x="584" y="194">m:claude-opus-5-5</text></g><g class="an kf44"><rect class="ch" x="572" y="158" width="184" height="44" rx="6"/><text class="mo" x="584" y="176">review <tspan class="ok">ok</tspan> <tspan class="hs">t:81d0b7a4</tspan></text><text class="mo" x="584" y="194"><tspan class="md">m:claude-opus-5-5</tspan></text></g>
 <text class="lb" x="664" y="226" text-anchor="middle">recorded by tree hash</text>
 </g></g>
-<g class="an k46">
+<g class="an kf46">
 <rect class="pn" x="788" y="8" width="160" height="240" rx="10"/>
-<rect class="an rg k47" x="788" y="8" width="160" height="240" rx="10"/>
+<rect class="an rg kf47" x="788" y="8" width="160" height="240" rx="10"/>
 <text class="tt" x="868" y="40" text-anchor="middle">Land</text>
 <text class="cm" x="868" y="62" text-anchor="middle"><tspan class="mu">bmesh </tspan>land</text>
-<g class="an hid k49"><rect class="qs" x="800" y="74" width="136" height="88" rx="6"/><text class="mo mu" x="812" y="94">verified:</text></g><g class="an k48"><rect class="ch" x="800" y="74" width="136" height="88" rx="6"/><text class="mo" x="812" y="94">verified:</text></g>
-<g class="an hid k51"><rect class="qd" x="812" y="104" width="92" height="20" rx="10"/></g><g class="an k50"><rect class="pl" style="--c:var(--green)" x="812" y="104" width="92" height="20" rx="10"/><text class="pm" style="fill:var(--green)" x="858" y="118.5" text-anchor="middle">review ok</text></g>
-<g class="an hid k53"><rect class="qd" x="812" y="132" width="92" height="20" rx="10"/></g><g class="an k52"><rect class="pl" style="--c:var(--green)" x="812" y="132" width="92" height="20" rx="10"/><text class="pm" style="fill:var(--green)" x="858" y="146.5" text-anchor="middle">verify ok</text></g>
+<g class="an hid kf49"><rect class="qs" x="800" y="74" width="136" height="88" rx="6"/><text class="mo mu" x="812" y="94">verified:</text></g><g class="an kf48"><rect class="ch" x="800" y="74" width="136" height="88" rx="6"/><text class="mo" x="812" y="94">verified:</text></g>
+<g class="an hid kf51"><rect class="qd" x="812" y="104" width="92" height="20" rx="10"/></g><g class="an kf50"><rect class="pl" style="--c:var(--green)" x="812" y="104" width="92" height="20" rx="10"/><text class="pm" style="fill:var(--green)" x="858" y="118.5" text-anchor="middle">review ok</text></g>
+<g class="an hid kf53"><rect class="qd" x="812" y="132" width="92" height="20" rx="10"/></g><g class="an kf52"><rect class="pl" style="--c:var(--green)" x="812" y="132" width="92" height="20" rx="10"/><text class="pm" style="fill:var(--green)" x="858" y="146.5" text-anchor="middle">verify ok</text></g>
 <text class="mo mu" x="800" y="197">main</text><path class="ed" d="M842 192H934"/>
 <circle class="cmt" cx="856" cy="192" r="4.5"/>
 <circle class="cmt" cx="880" cy="192" r="4.5"/>
 <circle class="cmt" cx="904" cy="192" r="4.5"/>
-<path class="an hid br k54" d="M908.5 192C918 192 916 172 928 172"/>
-<circle class="an hid k55" cx="928" cy="172" r="5" fill="var(--blue)"/>
-<g class="an k56"><path class="ok2" d="M908.5 192H922.5"/><circle cx="928" cy="192" r="5.5" fill="var(--green)"/></g>
+<path class="an hid br kf54" d="M908.5 192C918 192 916 172 928 172"/>
+<circle class="an hid kf55" cx="928" cy="172" r="5" fill="var(--blue)"/>
+<g class="an kf56"><path class="ok2" d="M908.5 192H922.5"/><circle cx="928" cy="192" r="5.5" fill="var(--green)"/></g>
 <text class="lb" x="868" y="228" text-anchor="middle">rebase, check, push</text>
 </g>
 <path class="ar" d="M192 124l4 6-4 6"/>
@@ -179,12 +179,12 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helveti
 <path class="ed" d="M468 248V280"/><circle class="st" cx="468" cy="280" r="3.5"/>
 <path class="ed" d="M672 248V280"/><circle class="st" cx="672" cy="280" r="3.5"/>
 <path class="ed" d="M868 248V280"/><circle class="st" cx="868" cy="280" r="3.5"/>
-<text class="lb" x="480" y="338" text-anchor="middle">leads' feedback becomes new specs · <tspan class="mo mu">bmesh</tspan> <tspan class="mo mu">release</tspan> tags the finished batch</text>
-<g class="an mv k57" style="offset-path:path('M868 280 H940 A12 12 0 0 1 952 292 V300 A12 12 0 0 1 940 312 H20 A12 12 0 0 1 8 300 V292 A12 12 0 0 1 20 280 H100')"><circle r="9" fill="var(--teal)" opacity=".3"/><circle r="4.5" fill="var(--teal)"/></g>
-<g transform="translate(868 280)"><g class="an k58">
+<text class="lb" x="480" y="338" text-anchor="middle">leads' feedback goes to the fixer · <tspan class="mo mu">bmesh</tspan> <tspan class="mo mu">repo</tspan> <tspan class="mo mu">release</tspan> tags the finished batch</text>
+<g class="an mv kf57" style="offset-path:path('M868 280 H940 A12 12 0 0 1 952 292 V300 A12 12 0 0 1 940 312 H20 A12 12 0 0 1 8 300 V292 A12 12 0 0 1 20 280 H100')"><circle r="9" fill="var(--teal)" opacity=".3"/><circle r="4.5" fill="var(--teal)"/></g>
+<g transform="translate(868 280)"><g class="an kf58">
 <rect class="tk" x="-62" y="-16" width="124" height="32" rx="8"/><text class="mo b" x="-50" y="4.5">012</text>
-<g class="an hid k59"><rect x="-14" y="-10" width="72" height="20" rx="10" fill="var(--pan)"/><rect class="pl" style="--c:var(--slate)" x="-14" y="-10" width="72" height="20" rx="10"/><text class="pt" style="fill:var(--slate)" x="22" y="4.5" text-anchor="middle">proposed</text></g>
-<g class="an hid k60"><rect x="-14" y="-10" width="72" height="20" rx="10" fill="var(--pan)"/><rect class="pl" style="--c:var(--blue)" x="-14" y="-10" width="72" height="20" rx="10"/><text class="pt" style="fill:var(--blue)" x="22" y="4.5" text-anchor="middle">building</text></g>
-<g class="an k61"><rect x="-14" y="-10" width="72" height="20" rx="10" fill="var(--pan)"/><rect class="pl" style="--c:var(--green)" x="-14" y="-10" width="72" height="20" rx="10"/><text class="pt" style="fill:var(--green)" x="22" y="4.5" text-anchor="middle">done</text></g>
+<g class="an hid kf59"><rect x="-14" y="-10" width="72" height="20" rx="10" fill="var(--pan)"/><rect class="pl" style="--c:var(--slate)" x="-14" y="-10" width="72" height="20" rx="10"/><text class="pt" style="fill:var(--slate)" x="22" y="4.5" text-anchor="middle">proposed</text></g>
+<g class="an hid kf60"><rect x="-14" y="-10" width="72" height="20" rx="10" fill="var(--pan)"/><rect class="pl" style="--c:var(--blue)" x="-14" y="-10" width="72" height="20" rx="10"/><text class="pt" style="fill:var(--blue)" x="22" y="4.5" text-anchor="middle">building</text></g>
+<g class="an kf61"><rect x="-14" y="-10" width="72" height="20" rx="10" fill="var(--pan)"/><rect class="pl" style="--c:var(--green)" x="-14" y="-10" width="72" height="20" rx="10"/><text class="pt" style="fill:var(--green)" x="22" y="4.5" text-anchor="middle">done</text></g>
 </g></g>
 </svg>

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 458" width="960" height="458" role="img" aria-label="A lead runs bmesh land: it rebases its branch onto main, runs verify, carries its review across the rebase because the diff is unchanged, writes the verified line into the commit as trailers, pushes main, then runs bmesh done">
-<title>bmesh land, then bmesh done</title>
-<defs><clipPath id="k"><rect x=".75" y=".75" width="958.5" height="456.5" rx="10"/></clipPath></defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 414" width="960" height="414" role="img" aria-label="A lead runs bmesh land, and its box's daemon lands it under the land.app lease: it rebases the branch onto origin/main, runs verify, carries the Opus review across the rebase because the diff is unchanged, writes the Spec and Verified trailers into the commit, pushes main, marks the lead done and tells it; the trailers are then on origin/main">
+<title>bmesh land, landed by the daemon</title>
+<defs><clipPath id="k"><rect x=".75" y=".75" width="958.5" height="412.5" rx="10"/></clipPath></defs>
 <style>
 text{font:14px ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;fill:#8b949e;white-space:pre}
 .tt{font:13px -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:#8b949e}
@@ -8,60 +8,56 @@ text{font:14px ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation 
 .e{fill:#e6edf3;font-weight:600}.L{fill:#3fb950;font-weight:600}
 .cv{fill:#0d1117}.cur{fill:#e6edf3;opacity:.85;animation:bl 1s infinite steps(1,end)}
 @keyframes bl{0%{opacity:.85}50%{opacity:0}}
-.sc{animation:sc 16s linear infinite}
-@keyframes sc{0%{opacity:0}2%,96.875%{opacity:1}100%{opacity:0}}
-.t0{transform:translateX(84.0px);animation:t0 16s infinite steps(10,end)}@keyframes t0{0%,3.125%{transform:translateX(0)}9.375%,100%{transform:translateX(84.0px)}}
-.v0{opacity:0;animation:v0 16s infinite steps(1,end)}@keyframes v0{0%,0%{opacity:0}0.062%,10.312%{opacity:1}10.375%,100%{opacity:0}}
-.l1{animation:l1 16s linear infinite}@keyframes l1{0%,11.25%{opacity:0}11.75%,100%{opacity:1}}
-.l2{animation:l2 16s linear infinite}@keyframes l2{0%,14.375%{opacity:0}14.875%,100%{opacity:1}}
-.l3{animation:l3 16s linear infinite}@keyframes l3{0%,17.5%{opacity:0}18%,100%{opacity:1}}
-.l4{animation:l4 16s linear infinite}@keyframes l4{0%,20.625%{opacity:0}21.125%,100%{opacity:1}}
-.l5{animation:l5 16s linear infinite}@keyframes l5{0%,23.75%{opacity:0}24.25%,100%{opacity:1}}
-.l6{animation:l6 16s linear infinite}@keyframes l6{0%,34.375%{opacity:0}34.875%,100%{opacity:1}}
-.l7{animation:l7 16s linear infinite}@keyframes l7{0%,38.125%{opacity:0}38.625%,100%{opacity:1}}
-.l8{animation:l8 16s linear infinite}@keyframes l8{0%,41.875%{opacity:0}42.375%,100%{opacity:1}}
-.l9{animation:l9 16s linear infinite}@keyframes l9{0%,45%{opacity:0}45.5%,100%{opacity:1}}
-.l10{animation:l10 16s linear infinite}@keyframes l10{0%,48.125%{opacity:0}48.625%,100%{opacity:1}}
-.l11{animation:l11 16s linear infinite}@keyframes l11{0%,51.25%{opacity:0}51.75%,100%{opacity:1}}
-.l12{animation:l12 16s linear infinite}@keyframes l12{0%,54.375%{opacity:0}54.875%,100%{opacity:1}}
-.l13{animation:l13 16s linear infinite}@keyframes l13{0%,57.5%{opacity:0}58%,100%{opacity:1}}
-.l14{animation:l14 16s linear infinite}@keyframes l14{0%,60.625%{opacity:0}61.125%,100%{opacity:1}}
-.l15{animation:l15 16s linear infinite}@keyframes l15{0%,63.125%{opacity:0}63.625%,100%{opacity:1}}
-.t1{transform:translateX(235.2px);animation:t1 16s infinite steps(28,end)}@keyframes t1{0%,65%{transform:translateX(0)}73.75%,100%{transform:translateX(235.2px)}}
-.v1{opacity:0;animation:v1 16s infinite steps(1,end)}@keyframes v1{0%,63.125%{opacity:0}63.188%,75.938%{opacity:1}76%,100%{opacity:0}}
-.l16{animation:l16 16s linear infinite}@keyframes l16{0%,76.875%{opacity:0}77.375%,100%{opacity:1}}
-.l17{animation:l17 16s linear infinite}@keyframes l17{0%,78.125%{opacity:0}78.625%,100%{opacity:1}}
-.w{opacity:0;animation:w 16s infinite steps(1,end)}@keyframes w{0%,24.062%{opacity:0}24.125%,34.25%{opacity:1}34.312%,100%{opacity:0}}
+.sc{animation:sc 18s linear infinite}
+@keyframes sc{0%{opacity:0}2%,96.667%{opacity:1}100%{opacity:0}}
+.t0{transform:translateX(386.4px);animation:t0 18s infinite steps(46,end)}@keyframes t0{0%,2.778%{transform:translateX(0)}15.556%,100%{transform:translateX(386.4px)}}
+.v0{opacity:0;animation:v0 18s infinite steps(1,end)}@keyframes v0{0%,0%{opacity:0}0.056%,17.5%{opacity:1}17.556%,100%{opacity:0}}
+.l1{animation:l1 18s linear infinite}@keyframes l1{0%,18.333%{opacity:0}18.778%,100%{opacity:1}}
+.l2{animation:l2 18s linear infinite}@keyframes l2{0%,22.778%{opacity:0}23.222%,100%{opacity:1}}
+.l3{animation:l3 18s linear infinite}@keyframes l3{0%,25.556%{opacity:0}26%,100%{opacity:1}}
+.l4{animation:l4 18s linear infinite}@keyframes l4{0%,28.333%{opacity:0}28.778%,100%{opacity:1}}
+.l5{animation:l5 18s linear infinite}@keyframes l5{0%,39.444%{opacity:0}39.889%,100%{opacity:1}}
+.l6{animation:l6 18s linear infinite}@keyframes l6{0%,42.778%{opacity:0}43.222%,100%{opacity:1}}
+.l7{animation:l7 18s linear infinite}@keyframes l7{0%,46.111%{opacity:0}46.556%,100%{opacity:1}}
+.l8{animation:l8 18s linear infinite}@keyframes l8{0%,49.444%{opacity:0}49.889%,100%{opacity:1}}
+.l9{animation:l9 18s linear infinite}@keyframes l9{0%,52.778%{opacity:0}53.222%,100%{opacity:1}}
+.l10{animation:l10 18s linear infinite}@keyframes l10{0%,57.222%{opacity:0}57.667%,100%{opacity:1}}
+.l11{animation:l11 18s linear infinite}@keyframes l11{0%,60%{opacity:0}60.444%,100%{opacity:1}}
+.l12{animation:l12 18s linear infinite}@keyframes l12{0%,63.889%{opacity:0}64.333%,100%{opacity:1}}
+.t1{transform:translateX(562.8px);animation:t1 18s infinite steps(67,end)}@keyframes t1{0%,65.556%{transform:translateX(0)}76.722%,100%{transform:translateX(562.8px)}}
+.v1{opacity:0;animation:v1 18s infinite steps(1,end)}@keyframes v1{0%,63.889%{opacity:0}63.944%,79.167%{opacity:1}79.222%,100%{opacity:0}}
+.l13{animation:l13 18s linear infinite}@keyframes l13{0%,80%{opacity:0}80.444%,100%{opacity:1}}
+.l14{animation:l14 18s linear infinite}@keyframes l14{0%,80.278%{opacity:0}80.722%,100%{opacity:1}}
+.l15{animation:l15 18s linear infinite}@keyframes l15{0%,82.778%{opacity:0}83.222%,100%{opacity:1}}
+.w{opacity:0;animation:w 18s infinite steps(1,end)}@keyframes w{0%,28.611%{opacity:0}28.667%,39.333%{opacity:1}39.389%,100%{opacity:0}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
-<rect x=".75" y=".75" width="958.5" height="456.5" rx="10" fill="#0d1117"/>
+<rect x=".75" y=".75" width="958.5" height="412.5" rx="10" fill="#0d1117"/>
 <rect clip-path="url(#k)" x="0" y="0" width="960" height="36" fill="#161b22"/>
 <path d="M.75 36H959.25" stroke="#30363d" stroke-width="1.5"/>
 <g opacity=".7"><circle cx="22" cy="18" r="6" fill="#f85149"/><circle cx="42" cy="18" r="6" fill="#d29922"/><circle cx="62" cy="18" r="6" fill="#3fb950"/></g>
 <text class="tt" x="480" y="22.5" text-anchor="middle">app-012 — ~/.t3/worktrees/app/bmesh-7c41e2d0…</text>
-<rect x=".75" y=".75" width="958.5" height="456.5" rx="10" fill="none" stroke="#30363d" stroke-width="1.5"/>
+<rect x=".75" y=".75" width="958.5" height="412.5" rx="10" fill="none" stroke="#30363d" stroke-width="1.5"/>
 <g class="sc">
-<text x="28" y="66" textLength="100.8" lengthAdjust="spacing"><tspan class="p">$</tspan> <tspan class="c">bmesh land</tspan></text>
-<text class="l1" x="28" y="87.5" textLength="588.0" lengthAdjust="spacing">required: verify (the repo's verify kind), review (t:<tspan class="h">81d0b7a4</tspan> at HEAD)</text>
-<text class="l2" x="28" y="109" textLength="117.6" lengthAdjust="spacing">lease land.app</text>
+<text x="28" y="66" textLength="403.2" lengthAdjust="spacing"><tspan class="p">$</tspan> <tspan class="c">bmesh land --text "012: the app syncs offline"</tspan></text>
+<text class="l1" x="28" y="87.5" textLength="613.2" lengthAdjust="spacing">land queued app-012: this box's daemon lands it and tells you how it went</text>
+<g class="l2"><text class="tt" x="28" y="109">hub-box's bmesh serve lands it, under the land.app lease</text><path d="M381.6 104.5H932" stroke="#30363d" stroke-width="1.5"/></g>
 <text class="l3" x="28" y="130.5" textLength="218.4" lengthAdjust="spacing">fetch origin/main <tspan class="h">5e17c0d2</tspan></text>
-<text class="l4" x="28" y="152" textLength="260.4" lengthAdjust="spacing">rebase onto <tspan class="h">5e17c0d2</tspan>: 3 commits</text>
-<text class="l5" x="28" y="173.5" textLength="210.0" lengthAdjust="spacing">scaffold: follows the row</text>
-<text class="l6" x="28" y="195" textLength="260.4" lengthAdjust="spacing">verify <tspan class="g">ok</tspan> t:<tspan class="h">3f2a9c1e</tspan> (recorded)</text>
-<text class="l7" x="28" y="216.5" textLength="823.2" lengthAdjust="spacing">review <tspan class="g">ok</tspan> t:<tspan class="h">3f2a9c1e</tspan> m:<tspan class="m">claude-opus-5-5</tspan> c:<tspan class="h">81d0b7a4</tspan> (carried from t:<tspan class="h">81d0b7a4</tspan>: the diff is unchanged)</text>
-<text class="l8" x="28" y="238" textLength="680.4" lengthAdjust="spacing"><tspan class="e">verified:</tspan> review <tspan class="g">ok</tspan> t:<tspan class="h">3f2a9c1e</tspan> m:<tspan class="m">claude-opus-5-5</tspan> c:<tspan class="h">81d0b7a4</tspan>; verify <tspan class="g">ok</tspan> t:<tspan class="h">3f2a9c1e</tspan></text>
-<text class="l9" x="28" y="259.5" textLength="336.0" lengthAdjust="spacing">operator steps: 1 (bmesh spec steps 012)</text>
-<text class="l10" x="28" y="281" textLength="310.8" lengthAdjust="spacing">trailers <tspan class="h">9b2e6f15</tspan>: Spec 012, Verified</text>
-<text class="l11" x="28" y="302.5" textLength="210.0" lengthAdjust="spacing">push origin main <tspan class="h">9b2e6f15</tspan></text>
-<text class="l12" x="28" y="324" textLength="109.2" lengthAdjust="spacing">main <tspan class="h">9b2e6f15</tspan></text>
-<text class="l13" x="28" y="345.5" textLength="142.8" lengthAdjust="spacing">released land.app</text>
-<text class="l14" x="28" y="367" textLength="126.0" lengthAdjust="spacing"><tspan class="L">landed</tspan> <tspan class="h">9b2e6f15</tspan></text>
-<text class="l15" x="28" y="388.5" textLength="252.0" lengthAdjust="spacing"><tspan class="p">$</tspan> <tspan class="c">bmesh done --commit 9b2e6f15</tspan></text>
-<text class="l16" x="28" y="410" textLength="176.4" lengthAdjust="spacing"><tspan class="e">done</tspan> app-012 <tspan class="h">9b2e6f15</tspan></text>
-<text class="l17" x="28" y="431.5"><tspan class="p">$</tspan></text>
-<g class="l17"><rect class="cur" x="44.8" y="418.5" width="8.4" height="17"/></g>
-<g class="w"><rect class="cur" x="28" y="182" width="8.4" height="17"/></g>
+<text class="l4" x="28" y="152" textLength="168.0" lengthAdjust="spacing">rebase onto <tspan class="h">5e17c0d2</tspan></text>
+<text class="l5" x="28" y="173.5" textLength="260.4" lengthAdjust="spacing">verify <tspan class="g">ok</tspan> t:<tspan class="h">3f2a9c1e</tspan> (ran here)</text>
+<text class="l6" x="28" y="195" textLength="487.2" lengthAdjust="spacing">review <tspan class="g">ok</tspan> (carried from t:<tspan class="h">81d0b7a4</tspan>: the diff is unchanged)</text>
+<text class="l7" x="28" y="216.5" textLength="680.4" lengthAdjust="spacing"><tspan class="e">verified:</tspan> review <tspan class="g">ok</tspan> t:<tspan class="h">3f2a9c1e</tspan> m:<tspan class="m">claude-opus-5-5</tspan> c:<tspan class="h">81d0b7a4</tspan>; verify <tspan class="g">ok</tspan> t:<tspan class="h">3f2a9c1e</tspan></text>
+<text class="l8" x="28" y="238" textLength="310.8" lengthAdjust="spacing">trailers <tspan class="h">9b2e6f15</tspan>: Spec 012, Verified</text>
+<text class="l9" x="28" y="259.5" textLength="210.0" lengthAdjust="spacing">push origin main <tspan class="h">9b2e6f15</tspan></text>
+<g class="l10"><text class="tt" x="28" y="281">app-012's session: the daemon marks it done and tells it</text><path d="M381.6 276.5H932" stroke="#30363d" stroke-width="1.5"/></g>
+<text class="l11" x="28" y="302.5" textLength="285.6" lengthAdjust="spacing"><tspan class="L">landed:</tspan> 012: the app syncs offline</text>
+<text class="l12" x="28" y="324" textLength="579.6" lengthAdjust="spacing"><tspan class="p">$</tspan> <tspan class="c">git log -1 --format='%(trailers:key=Spec,key=Verified)' origin/main</tspan></text>
+<text class="l13" x="28" y="345.5" textLength="75.6" lengthAdjust="spacing"><tspan class="e">Spec:</tspan> 012</text>
+<text class="l14" x="28" y="367" textLength="680.4" lengthAdjust="spacing"><tspan class="e">Verified:</tspan> review <tspan class="g">ok</tspan> t:<tspan class="h">3f2a9c1e</tspan> m:<tspan class="m">claude-opus-5-5</tspan> c:<tspan class="h">81d0b7a4</tspan>; verify <tspan class="g">ok</tspan> t:<tspan class="h">3f2a9c1e</tspan></text>
+<text class="l15" x="28" y="388.5"><tspan class="p">$</tspan></text>
+<g class="l15"><rect class="cur" x="44.8" y="375.5" width="8.4" height="17"/></g>
+<g class="w"><rect class="cur" x="28" y="160.5" width="8.4" height="17"/></g>
 </g>
-<g class="t0"><rect class="cv" x="44.8" y="51" width="96.0" height="20"/><g class="v0"><rect class="cur" x="44.8" y="53" width="8.4" height="17"/></g></g>
-<g class="t1"><rect class="cv" x="44.8" y="373.5" width="247.2" height="20"/><g class="v1"><rect class="cur" x="44.8" y="375.5" width="8.4" height="17"/></g></g>
+<g class="t0"><rect class="cv" x="44.8" y="51" width="398.4" height="20"/><g class="v0"><rect class="cur" x="44.8" y="53" width="8.4" height="17"/></g></g>
+<g class="t1"><rect class="cv" x="44.8" y="309" width="574.8" height="20"/><g class="v1"><rect class="cur" x="44.8" y="311" width="8.4" height="17"/></g></g>
 </svg>

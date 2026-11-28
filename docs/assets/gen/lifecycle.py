@@ -25,7 +25,7 @@ def kf(frames):
     """frames: list of (t, css). Returns a class name with its keyframes (shared when identical)."""
     body = "".join("%s{%s}" % (p(t), c) for t, c in frames)
     if body not in seen:
-        name = "k%d" % (len(seen) + 1)
+        name = "kf%d" % (len(seen) + 1)
         seen[body] = name
         css_kf.append("@keyframes %s{%s}.%s{animation-name:%s}" % (name, body, name, name))
     return seen[body]
@@ -38,7 +38,7 @@ MONO = 'ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",m
 P = [
     ("p", 12, 176, "Propose", "ideate app", (0.0, 2.6)),
     ("c", 200, 168, "Pick", "build app 012", (2.6, 5.2)),
-    ("b", 380, 176, "Build", "executor new", (5.2, 7.9)),
+    ("b", 380, 176, "Build", "node executor", (5.2, 7.9)),
     ("v", 568, 208, "Verify", "routine", (7.9, 10.5)),
     ("l", 788, 160, "Land", "land", (10.5, 15.0)),
 ]
@@ -106,7 +106,7 @@ for y, ids, t in [(112, ["012", "013", "014"], 0.4), (144, ["015", "016", "017"]
 A('<text class="mo mu" x="96" y="200" text-anchor="middle">docs/proposals/</text>')
 swap(1.9, slot(14, 212, 164, 26),
      '<rect class="pl" style="--c:var(--teal)" x="14" y="212" width="164" height="26" rx="13"/>'
-     '<text style="fill:var(--teal)" x="96" y="229.5" text-anchor="middle">app round 4 proposed</text>')
+     '<text style="fill:var(--teal)" x="96" y="229.5" text-anchor="middle">app-round-4 pitched</text>')
 A('</g></g>')
 
 # ---------------- Pick ----------------
@@ -143,7 +143,7 @@ for i, (ex, name) in enumerate(EX):
              (t0 + 0.6, "offset-distance:0%;opacity:1"), (t0 + 0.75, "offset-distance:0%;opacity:0"), (L, "offset-distance:0%;opacity:0")])
     A('<g class="an mv %s" style="offset-path:path(\'%s\')"><circle r="8" fill="var(--teal)" opacity=".3"/><circle r="4" fill="var(--teal)"/></g>' % (mv, branch[name]))
 A('<text class="lb" x="%g" y="200" text-anchor="middle">executors on branches</text>'
-  '<text class="lb" x="%g" y="219" text-anchor="middle">report to the lead\'s inbox</text>' % (c, c))
+  '<text class="lb" x="%g" y="219" text-anchor="middle">report back to the lead</text>' % (c, c))
 A('</g>')
 
 # ---------------- Verify ----------------
@@ -199,7 +199,7 @@ for ax in (330, 640):
     A('<path class="ed" d="M%g %gl6 -5M%g %gl6 5"/>' % (ax, LB, ax, LB))
 for k, *_ in P:
     A('<path class="ed" d="M%g %gV%g"/><circle class="st" cx="%g" cy="%d" r="3.5"/>' % (cx[k], PY + PH, TRACK, cx[k], TRACK))
-A('<text class="lb" x="480" y="%d" text-anchor="middle">leads\' feedback becomes new specs · <tspan class="mo mu">bmesh</tspan> <tspan class="mo mu">release</tspan> tags the finished batch</text>' % (LB + 26))
+A('<text class="lb" x="480" y="%d" text-anchor="middle">leads\' feedback goes to the fixer · <tspan class="mo mu">bmesh</tspan> <tspan class="mo mu">repo</tspan> <tspan class="mo mu">release</tspan> tags the finished batch</text>' % (LB + 26))
 
 # the dot that carries the eye back to the start
 DOT = "M%g %d H940 %s 952 %d V%d %s 940 %d H20 %s 8 %d V%d %s 20 %d H%g" % (

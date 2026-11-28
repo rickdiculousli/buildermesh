@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# Generates docs/assets/land.svg: a lead's `bmesh land` then `bmesh done`.
+# Generates docs/assets/land.svg: a lead's `bmesh land`, its box's daemon landing it, and the proof on main.
 import re, sys
 
 OUT = sys.argv[1]
-LOOP = 16.0
+LOOP = 18.0
 FS = 14.0
 CW = FS * 0.6          # mono advance; textLength pins every line to it
 LH = 21.5
@@ -12,28 +12,28 @@ TOP = 36.0
 Y0 = TOP + 30.0
 TITLE = "app-012 — ~/.t3/worktrees/app/bmesh-7c41e2d0…"
 
-# (kind, text, appear-at seconds). Markup: {h:..} hash, {g:..} ok, {m:..} model, {e:..} emphasis, {L:..} landed.
+# (kind, text, appear-at seconds[, (typing start, seconds per character)]).
+# Markup: {h:..} hash, {g:..} ok, {m:..} model, {e:..} emphasis, {L:..} landed.
+# A "rule" is a muted label across the card: whose output follows.
 LINES = [
-    ("cmd", "bmesh land", 0.0, (0.5, 0.1)),
-    ("out", "required: verify (the repo's verify kind), review (t:{h:81d0b7a4} at HEAD)", 1.8),
-    ("out", "lease land.app", 2.3),
-    ("out", "fetch origin/main {h:5e17c0d2}", 2.8),
-    ("out", "rebase onto {h:5e17c0d2}: 3 commits", 3.3),
-    ("out", "scaffold: follows the row", 3.8),
-    ("out", "verify {g:ok} t:{h:3f2a9c1e} (recorded)", 5.5),
-    ("out", "review {g:ok} t:{h:3f2a9c1e} m:{m:claude-opus-5-5} c:{h:81d0b7a4} (carried from t:{h:81d0b7a4}: the diff is unchanged)", 6.1),
-    ("out", "{e:verified:} review {g:ok} t:{h:3f2a9c1e} m:{m:claude-opus-5-5} c:{h:81d0b7a4}; verify {g:ok} t:{h:3f2a9c1e}", 6.7),
-    ("out", "operator steps: 1 (bmesh spec steps 012)", 7.2),
-    ("out", "trailers {h:9b2e6f15}: Spec 012, Verified", 7.7),
-    ("out", "push origin main {h:9b2e6f15}", 8.2),
-    ("out", "main {h:9b2e6f15}", 8.7),
-    ("out", "released land.app", 9.2),
-    ("out", "{L:landed} {h:9b2e6f15}", 9.7),
-    ("cmd", "bmesh done --commit 9b2e6f15", 10.1, (10.4, 0.05)),
-    ("out", "{e:done} app-012 {h:9b2e6f15}", 12.3),
-    ("cmd", "", 12.5, None),
+    ("cmd", 'bmesh land --text "012: the app syncs offline"', 0.0, (0.5, 0.05)),
+    ("out", "land queued app-012: this box's daemon lands it and tells you how it went", 3.3),
+    ("rule", "hub-box's bmesh serve lands it, under the land.app lease", 4.1),
+    ("out", "fetch origin/main {h:5e17c0d2}", 4.6),
+    ("out", "rebase onto {h:5e17c0d2}", 5.1),
+    ("out", "verify {g:ok} t:{h:3f2a9c1e} (ran here)", 7.1),
+    ("out", "review {g:ok} (carried from t:{h:81d0b7a4}: the diff is unchanged)", 7.7),
+    ("out", "{e:verified:} review {g:ok} t:{h:3f2a9c1e} m:{m:claude-opus-5-5} c:{h:81d0b7a4}; verify {g:ok} t:{h:3f2a9c1e}", 8.3),
+    ("out", "trailers {h:9b2e6f15}: Spec 012, Verified", 8.9),
+    ("out", "push origin main {h:9b2e6f15}", 9.5),
+    ("rule", "app-012's session: the daemon marks it done and tells it", 10.3),
+    ("out", "{L:landed:} 012: the app syncs offline", 10.8),
+    ("cmd", "git log -1 --format='%(trailers:key=Spec,key=Verified)' origin/main", 11.5, (11.8, 0.03)),
+    ("out", "{e:Spec:} 012", 14.4),
+    ("out", "{e:Verified:} review {g:ok} t:{h:3f2a9c1e} m:{m:claude-opus-5-5} c:{h:81d0b7a4}; verify {g:ok} t:{h:3f2a9c1e}", 14.45),
+    ("cmd", "", 14.9, None),
 ]
-FADE_OUT = 15.5
+FADE_OUT = 17.4
 
 def pct(t):
     return f"{t / LOOP * 100:.3f}".rstrip("0").rstrip(".")
@@ -85,19 +85,22 @@ for i, line in enumerate(LINES):
             cursors.append(j)
         elif not text:
             body.append(f'<g class="{cls}"><rect class="cur" x="{cx:.1f}" y="{y - 13:g}" width="{CW:.1f}" height="17"/></g>')
+    elif kind == "rule":
+        x1 = X0 + len(text) * 6.1 + 12
+        body.append(f'<g class="{cls}"><text class="tt" x="{X0:g}" y="{y:g}">{esc(text)}</text><path d="M{x1:.1f} {y - 4.5:g}H932" stroke="#30363d" stroke-width="1.5"/></g>')
     else:
         inner, n = spans(text)
         body.append(f'<text class="{cls}" x="{X0:g}" y="{y:g}" textLength="{n * CW:.1f}" lengthAdjust="spacing">{inner}</text>')
 
-# While verify runs, the cursor waits on the empty line below scaffold.
+# While verify runs, the cursor waits on the line where its result comes.
 wi = next(i for i, l in enumerate(LINES) if l[1].startswith("verify "))
 w0, w1 = LINES[wi - 1][2] + 0.05, LINES[wi][2] - 0.02
 css.append(f".w{{opacity:0;animation:w {LOOP:g}s infinite steps(1,end)}}"
            f"@keyframes w{{0%,{pct(w0)}%{{opacity:0}}{pct(w0 + 0.01)}%,{pct(w1)}%{{opacity:1}}{pct(w1 + 0.01)}%,100%{{opacity:0}}}}")
 body.append(f'<g class="w"><rect class="cur" x="{X0:g}" y="{Y0 + wi * LH - 13:g}" width="{CW:.1f}" height="17"/></g>')
 H = round(height)
-svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 {H}" width="960" height="{H}" role="img" aria-label="A lead runs bmesh land: it rebases its branch onto main, runs verify, carries its review across the rebase because the diff is unchanged, writes the verified line into the commit as trailers, pushes main, then runs bmesh done">
-<title>bmesh land, then bmesh done</title>
+svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 {H}" width="960" height="{H}" role="img" aria-label="A lead runs bmesh land, and its box's daemon lands it under the land.app lease: it rebases the branch onto origin/main, runs verify, carries the Opus review across the rebase because the diff is unchanged, writes the Spec and Verified trailers into the commit, pushes main, marks the lead done and tells it; the trailers are then on origin/main">
+<title>bmesh land, landed by the daemon</title>
 <defs><clipPath id="k"><rect x=".75" y=".75" width="958.5" height="{H - 1.5:g}" rx="10"/></clipPath></defs>
 <style>
 text{{font:{FS:g}px ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;fill:#8b949e;white-space:pre}}

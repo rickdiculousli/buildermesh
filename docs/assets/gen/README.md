@@ -7,10 +7,10 @@ Every SVG in `docs/assets/` is written by a script here; edit the script, never 
 | `brand.mjs` | `logo.svg`, `banner-dark.svg`, `banner-light.svg` | `node docs/assets/gen/brand.mjs docs/assets` |
 | `land.py` | `land.svg` | `python3 docs/assets/gen/land.py docs/assets/land.svg` |
 | `lifecycle.py` | `lifecycle-dark.svg`, `lifecycle-light.svg` | `python3 docs/assets/gen/lifecycle.py docs/assets` |
-| `mesh.mjs` | `mesh-{dark,light}.svg`, the demo: one workflow end to end across three boxes; `mesh-one-{dark,light}.svg`, the same workflow on a single box; `mesh-<scene>-{dark,light}.svg` for `build`, `coordinate`, `route`, `push` and `level`, each scene on its own loop; `dot-grey.svg` and `dot-teal.svg`, the README's colour key | `node docs/assets/gen/mesh.mjs docs/assets` |
+| `mesh.mjs` | `mesh-{dark,light}.svg`, the demo: one workflow end to end across three boxes (hub-box runs the hub inside its `bmesh serve`; build-box and the laptop are members); `mesh-one-{dark,light}.svg`, the same workflow on a single box; `mesh-<scene>-{dark,light}.svg` for `build`, `coordinate` (box commands, hold, release), `route` (a job that needs macOS), `push` (the live stream to the console) and `level` (`repo.landed`, a secure box's approval), each scene on its own loop; `dot-grey.svg` and `dot-teal.svg`, the README's colour key | `node docs/assets/gen/mesh.mjs docs/assets` |
 | `frames.mjs` | PNG frames of an animated SVG, to check it | see Checking your work |
 
-The `map-*.png` screenshots are of the running map, not generated.
+`console-dark.png` and `console-light.png` are screenshots of the console (`internal/webv2`), not generated: serve `webv2.Handler` on a seeded in-memory `store` from a throwaway `cmd/` program (deleted after; it needs the module's `internal` packages), with generic boxes and repos, and capture the page at 1200 px wide, device scale 2, with `prefers-color-scheme` dark and light, in the same headless Chromium as `frames.mjs`.
 
 ## What GitHub does to an SVG
 
@@ -33,7 +33,7 @@ The `map-*.png` screenshots are of the running map, not generated.
 - Transparent background for diagrams (they sit on GitHub's page); panels
   inside them have their own fill. A terminal is its own rounded card.
 
-## Palette (from bmesh's own map, internal/web/map.css, so the README and the product look like one thing)
+## Palette (GitHub's own, so the art sits on the page; the console's `internal/webv2/app.css` uses the same roles: green good, amber warn, red crit, blue links)
 
 | role | dark | light |
 |---|---|---|
@@ -80,11 +80,13 @@ model ids purple.
 
 ## Words
 
-Every label must be true to the README (it is the reference). Use bmesh's own
-words: lead, executor, routine, kind, verify, review, ledger, spec, round,
-engineer, UI/UX engineer, hub, leaf, daemon, map, inbox, `bmesh land`,
-`verified:` line. Plain words over jargon where both fit. No marketing
-adjectives. No real hostnames of the author's fleet (no k16, no ricks-macbook):
+Every label must be true to the README and `docs/manual.md` (they are the
+reference). Use bmesh's own words: lead, executor, routine, kind, verify,
+review, ledger, spec, round, engineer, hub, member, box command, daemon,
+console, inbox, hold, release, approval, `bmesh land`, the `Spec:` and
+`Verified:` trailers. The hub is SQLite behind HTTP and one SSE stream, inside
+the hub box's `bmesh serve`; members dial it, and nothing else runs. Plain words over jargon where both fit. No marketing
+adjectives. No real hostnames of the author's fleet:
 use `hub-box`, `laptop`, `build-box`.
 
 ## Checking your work

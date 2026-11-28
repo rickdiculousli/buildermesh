@@ -23,7 +23,6 @@ const DEMO = VARIANT === "demo";
 const ONE = VARIANT === "one"; // the whole workflow on a single box: its bmesh serve embeds the hub
 const ONLY = DEMO ? 0 : NAMES.indexOf(VARIANT) + 1; // the scene this picture loops; 0 for all
 const F = DEMO ? 0.45 : 1;                           // the demo waits less between steps
-const PHONE = DEMO || ONE || ONLY === 4;                     // only these show the phone
 
 const W = 960;
 const css = [];
@@ -41,7 +40,7 @@ const cache = new Map();
 function anim(points) {
   const key = JSON.stringify(points);
   if (cache.has(key)) return cache.get(key);
-  const name = "k" + (n++).toString(36);
+  const name = "kf" + (n++).toString(36);
   cache.set(key, name);
   pending.push([name, points]);
   return name;
@@ -118,51 +117,55 @@ const pill = (x, y, label, cls = "pl") => {
 };
 
 
+
 // ---------- geometry ----------
-// Each box: a header; its NATS part (the hub, the leaf, or a note that it has
-// none); then bmesh, the only thing on a box that talks to NATS, in two halves:
-// serve (the daemon, always on) and the commands its sessions run; then the
-// sessions and checkouts. A session sends and reads through bmesh's commands
-// (the wire on the right); serve acts on the box's sessions and checkouts (the
-// wire on the left). A message stops at a part's border, the part lights, and
-// the next leaves by another border.
+// Each box: a header; its hub part (on hub-box the hub itself, SQLite behind
+// HTTP and one SSE stream, inside its bmesh serve; on a member, a note that it
+// dials that hub); then bmesh in two halves: serve (the daemon, always on) and
+// the commands its sessions run; then the sessions and checkouts. A session
+// sends and reads through bmesh's commands (the wire on the right); serve acts
+// on the box's sessions and checkouts (the wire on the left). A message stops
+// at a part's border, the part lights, and the next leaves by another border.
 const BOX = { y: 16, w: 292, h: ONE ? 346 : 282 };
-const BX = ONE ? { b: -2000, h: 20, l: -2000 } : { b: 20, h: 334, l: 648 }; // one box draws as hub-box does            // build-box, hub-box, laptop
-const CMP = { y: BOX.y + 44, h: 56 };                   // the NATS hub / leaf panels
+const BX = ONE ? { b: -2000, h: 20, l: -2000 } : { b: 20, h: 334, l: 648 }; // build-box, hub-box, laptop; one box draws as hub-box does
+const CMP = { y: BOX.y + 44, h: 56 };                   // the hub panel
 const LINK = BOX.y + 92;                                // the wire between boxes
 const BAR = { y: BOX.y + 114, h: 26 };                   // bmesh: serve | cli
 const RY = (ONE ? [161, 193, 225, 257, 289, 321] : [161, 193, 225, 257]).map((d) => BOX.y + d);                 // row centres
-const RH = 26, BOT = RY[RY.length - 1] + RH / 2;
+const RH = 26;
 const SV = (b) => ({ x: BX[b] + 12, w: 132, cx: BX[b] + 78 });    // bmesh serve
 const CL = (b) => ({ x: BX[b] + 148, w: 132, cx: BX[b] + 214 });  // bmesh cli: the commands sessions run
 const svLane = (b) => BX[b] + 22, clLane = (b) => BX[b] + 270;
 const ROWX = (b) => BX[b] + 32, ROWW = 230;
-const NH = { x: BX.h + 12, y: CMP.y, w: 268, h: CMP.h };   // NATS hub
-const LF = { x: BX.l + 12, y: CMP.y, w: 268, h: CMP.h };   // NATS leaf
-const PH = ONE ? { x: BX.h + BOX.w + 64, y: BOX.y + 76, w: 120, h: 196 } : { x: 420, y: BOX.y + BOX.h + 22, w: 120, h: 196 }; // phone: under hub-box, or beside the one box
-const NTY = BOX.y + BOX.h + 10;                             // the ntfy wire's level, under the boxes
+const NH = { x: BX.h + 12, y: CMP.y, w: 268, h: CMP.h };   // the hub
+const CONSOLE = DEMO || ONE || ONLY === 4;                // only these show the console
+const CON = ONE ? { x: BX.h + BOX.w + 56, y: BOX.y + 96, w: 240, h: 132 } : { x: NH.x, y: BOX.y + BOX.h + 22, w: 268, h: 132 }; // under hub-box, or beside the one box
+const NTY = BOX.y + BOX.h + 10;                             // the one box's console wire runs under it
 
-// wires, as point lists
-const half = (P, b) => (b === "b" ? [[P.cx, BAR.y], [P.cx, LINK], [NH.x, LINK]] : [[P.cx, BAR.y], [P.cx, CMP.y + CMP.h]]);
+// wires, as point lists. A member's halves run up and along the link to the hub's near side.
+const half = (P, b) => (b === "h" ? [[P.cx, BAR.y], [P.cx, CMP.y + CMP.h]] : [[P.cx, BAR.y], [P.cx, LINK], [b === "b" ? NH.x : NH.x + NH.w, LINK]]);
 const W_ = {
-  svUp: (b) => half(SV(b), b),                   // serve up to its box's NATS (build-box: along the link to the hub)
+  svUp: (b) => half(SV(b), b),                   // serve up to the hub
   clUp: (b) => half(CL(b), b),                   // the commands, likewise
   toCl: (b, i) => [[ROWX(b) + ROWW, RY[i]], [clLane(b), RY[i]], [clLane(b), BAR.y + BAR.h]], // a session runs a bmesh command
   svTo: (b, i) => [[svLane(b), BAR.y + BAR.h], [svLane(b), RY[i]], [ROWX(b), RY[i]]],         // serve acts on a row
-  leaf: [[LF.x, LINK], [NH.x + NH.w, LINK]],
-  ntfy: ONE
-    ? [[svLane("h"), BAR.y + BAR.h], [svLane("h"), NTY], [PH.x - 24, NTY], [PH.x - 24, PH.y + PH.h / 2], [PH.x, PH.y + PH.h / 2]]
-    : [[svLane("h"), BAR.y + BAR.h], [svLane("h"), NTY], [PH.x + PH.w / 2, NTY], [PH.x + PH.w / 2, PH.y]],
+  // hub-box's serve serves the console, refreshed over the stream
+  con: ONE
+    ? [[svLane("h"), BAR.y + BAR.h], [svLane("h"), NTY], [CON.x - 24, NTY], [CON.x - 24, CON.y + CON.h / 2], [CON.x, CON.y + CON.h / 2]]
+    : [[svLane("h"), BAR.y + BAR.h], [svLane("h"), CON.y]],
 };
 const rev = (p) => [...p].reverse();
 const PART = { b: "B", h: "H", l: "L" };
 // a session sends through bmesh to the hub; reads from the hub through bmesh; serve takes from / gives to the hub
-const up = (b, i) => [W_.toCl(b, i), "cl" + PART[b], W_.clUp(b), ...(b === "l" ? ["leaf", W_.leaf] : []), "hub"];
-const down = (b, i) => [...(b === "l" ? [rev(W_.leaf), "leaf"] : []), rev(W_.clUp(b)), "cl" + PART[b], rev(W_.toCl(b, i))];
-const svIn = (b) => [...(b === "l" ? [rev(W_.leaf), "leaf"] : []), rev(W_.svUp(b)), "sv" + PART[b]];
-const svOut = (b) => [W_.svUp(b), ...(b === "l" ? ["leaf", W_.leaf] : []), "hub"];
+const up = (b, i) => [W_.toCl(b, i), "cl" + PART[b], W_.clUp(b), "hub"];
+const down = (b, i) => [rev(W_.clUp(b)), "cl" + PART[b], rev(W_.toCl(b, i))];
+const svIn = (b) => [rev(W_.svUp(b)), "sv" + PART[b]];
+const svOut = (b) => [W_.svUp(b), "hub"];
 // a routine's result: from its row up to its box's serve, then on as serve sends it
 const fromRoutine = (b, i) => [rev(W_.svTo(b, i)), "sv" + PART[b], ...svOut(b)];
+// a box command: you, on the laptop, run bmesh build; it goes through the hub as a job on box.<name>,
+// and that box's serve runs it and starts the lead
+const boxCmd = (b, i) => [W_.toCl("l", 0), "clL", W_.clUp("l"), "hub", ...svIn(b), W_.svTo(b, i)];
 
 // ---------- hops ----------
 const SPEED = 210;
@@ -171,17 +174,17 @@ const lenOf = (pts) => pts.slice(1).reduce((a, p, i) => a + Math.hypot(p[0] - pt
 const hops = [];
 const at = {}; // glow windows per part, by colour: at[part][colour] = [[a, b], ...]
 const glowAt = (part, c, w) => (((at[part] ??= {})[c] ??= []).push(w));
-function hop(c, pts, t0, speed = SPEED) {
+function hop(c, pts, t0) {
   // short wires flash through; long ones take up to SWEEP
   const dur = +(0.16 + (SWEEP - 0.16) * Math.min(1, lenOf(pts) / 420)).toFixed(3);
   const h = { c, pts, t0, dur, land: t0 + dur, done: t0 + dur + 0.5 };
   hops.push(h);
   return h;
 }
-// a route: wires and the parts they pass through, e.g. [W_.bRow(0), "hub", rev(W_.hRow(0))].
+// a route: wires and the parts they pass through, e.g. [W_.toCl("b", 0), "clB", W_.clUp("b"), "hub"].
 // A part lights while the message is in it; a part last in the list is where it ends.
-// two colours for what a chain carries: teal, a message (an event, a result, a push);
-// grey, a command (start, hold, release, a job, sync, a level)
+// two colours for what a chain carries: teal, a message (an event, a result, repo.landed);
+// grey, a command (a box command, hold, release, a job, a landing, an approval)
 const MSG = "--tl", CMD = "--cm";
 const PAUSE = DEMO ? 0.3 : 0.8; // a beat after a message lands before the next one moves
 // Within a route the chain flows: a part lights as the pulse reaches it and the
@@ -202,12 +205,17 @@ function route(c, t0, legs) {
   for (const [p, a, isEnd] of parts) glowAt(p, c, [a, isEnd ? end + 0.8 : end + 0.5]);
   return { hops: hs, t0, land: end, done: end + 0.5, first: hs[0], last };
 }
-const along = (pts, t0, t1) => {
-  const len = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]));
-  const tot = len.reduce((a, b) => a + b, 0);
-  let acc = 0;
-  return pts.map((p, i) => { if (i) acc += len[i - 1]; return [+(t0 + ((t1 - t0) * acc) / tot).toFixed(3), ...p]; });
-};
+// one chain to the hub, then on to several places at once; all of it stays lit to the last arrival
+function fork(c, t0, trunk, ...branches) {
+  const a = route(c, t0, trunk);
+  const bs = branches.map((legs) => route(c, a.land + THRU, legs));
+  const end = Math.max(...bs.map((b) => b.land));
+  for (const h of [...a.hops, ...bs.flatMap((b) => b.hops)]) h.done = end + 0.5;
+  glowAt("hub", c, [a.land - 0.08, end + 0.5]);
+  return { a, bs, land: end, done: end + 0.5, t0 };
+}
+// when a chain that passes the hub reaches it
+const atHub = (r) => r.hops[1].land;
 
 // ---------- the timeline ----------
 const R = DEMO ? 0.5 : 1.6;    // the still moment after each scene
@@ -223,80 +231,74 @@ const close = (s, ...extra) => {
   t = s[1] + R;
 };
 
-// 1. every box builds: the leads start box after box, quickly, and all run on
+// 1. every box builds: the leads start one after another, quickly, and all run on
 const s1 = open();
 const run1 = (i, d = 0) => [s1.go + i * 0.35 + d, 0];
-const RUN1 = { b: run1(0), bx: run1(0, 0.18), h: run1(1), hx: run1(1, 0.18), l: run1(2) };
+const RUN1 = { b: run1(0), bx: run1(0, 0.18), h: run1(1), hx: run1(1, 0.18) };
 close(s1, s1.go + 0.7 + (DEMO ? 1.6 : 2.4));
 for (const w of Object.values(RUN1)) w[1] = s1[1] - 0.3;
 
-// 2. a coordinator keeps leads on every box in step: it starts a lead on each box
-// in turn, overlapping; then it listens, and works only when it acts
+// 2. your chat keeps leads on other boxes in step: it starts a lead on build-box, then one on
+// hub-box, each a box command through the hub; holds app-012 until api-007 lands; releases it
 const s2 = open();
 const C = {};
-const ORDER = ["b", "h", "l"];
-C.d = ORDER.map((_, i) => s2.go + i * 0.7);                    // it starts a lead on each box in turn
-C.go = C.d.map((d) => d + 0.5);                                // that box's lead starts
-C.hold = route(CMD, C.go[2] + 1.6 * F, [...up("h", 0), ...down("b", 0)]);
-C.gate = C.hold.land + 0.15;                                   // a now hold: task-1 stops at its next inbox read
-C.hLand = C.gate + 1.8 * F;                                    // task-3, on the laptop, lands
-C.e4 = route(MSG, C.hLand + 0.5 * F, [...up("l", 0), ...down("h", 0)]);
-// the release: through build-box's serve, which wakes task-1
-C.rel = route(CMD, C.e4.land + PAUSE + 0.2 * F, [...up("h", 0), ...svIn("b"), W_.svTo("b", 0)]);
+C.s1 = route(CMD, s2.go, boxCmd("b", 0));                       // bmesh build api 007: build-box's serve starts api-007
+C.s2 = route(CMD, C.s1.land + PAUSE, boxCmd("h", 0));           // bmesh build app 012: hub-box's serve starts app-012
+C.hold = route(CMD, C.s2.land + 1.6 * F, [...up("l", 0), ...down("h", 0)]); // a now hold: app-012 reads it and stops
+C.gate = C.hold.land + 0.15;
+C.bLand = C.gate + 1.8 * F;                                     // api-007, on build-box, lands
+C.e = route(MSG, C.bLand + 0.5 * F, [...up("b", 0), ...down("l", 0)]);
+// the release: through hub-box's serve, which wakes app-012
+C.rel = route(CMD, C.e.land + PAUSE + 0.2 * F, [...up("l", 0), ...svIn("h"), W_.svTo("h", 0)]);
 C.wake = C.rel.land;
 close(s2, C.wake + 2.0 * F);
 
-// 3. a lead sends a check to the box that can run it
+// 3. a check goes to the box that can run it: app-012's xcode job needs macOS; build-box is the Mac
 const s3 = open();
 const Q = {};
-Q.q = route(CMD, s3.go, up("b", 0));
+Q.q = route(CMD, s3.go, up("h", 0));
 Q.park = [Q.q.land, Q.q.land + 1.6 * F];                       // waits on the hub for a Mac
-Q.take = route(CMD, Q.park[1], [...svIn("l"), W_.svTo("l", 1)]); // the laptop's serve takes it and starts the routine
+Q.take = route(CMD, Q.park[1], [...svIn("b"), W_.svTo("b", 2)]); // build-box's serve takes it and runs the routine
 Q.run = [Q.take.land, Q.take.land + 2.0 * F];
-Q.rep = route(MSG, Q.run[1] + 0.3, [...fromRoutine("l", 1), ...down("b", 0)]); // the result: task-1 acts on it
+Q.rep = route(MSG, Q.run[1] + 0.3, [...fromRoutine("b", 2), ...down("h", 0)]); // the result: app-012 reads it
 close(s3);
 
-// 4. push notifications: one chain from the lead through hub-box's serve to the phone
+// 4. one live stream: every event goes into the hub, and hub-box's serve shows it on the console
 const s4 = open();
 const P = [];
-const push = (b, i, t0, who, what, col) => {
-  const a = route(MSG, t0, [...up(b, i), ...svIn("h"), W_.ntfy]);
-  P.push({ a, who, what, col, at: a.land });
-};
 const GAP4 = DEMO ? 2.6 : 4.2;
-push("l", 0, s4.go, "task-3", "is done", "--ok");
-push("b", 0, s4.go + GAP4, "task-1", "asks", "--am");
-push("h", 1, s4.go + 2 * GAP4, "task-2", "is blocked", "--rd");
+const toCon = (legs, t0, who, what, col) => { const a = route(MSG, t0, [...legs, ...svIn("h"), W_.con]); P.push({ a, who, what, col, at: a.land }); };
+toCon(up("b", 0), s4.go, "api-007", "asking", "--am");
+toCon(up("h", 0), s4.go + GAP4, "app-012", "blocked", "--rd");
+toCon(svOut("l"), s4.go + 2 * GAP4, "laptop", "approval", "--hd"); // the laptop's serve files an approval
 close(s4, P[2].at + (DEMO ? 0.8 : 1.6));
 
-// 5. a landed change reaches every box; sync sends its level jobs and doesn't wait on a box that sleeps
+// 5. a landing levels every box: app-012 lands on hub-box; repo.landed reaches every box over the
+// stream; the laptop, asleep, catches up when it wakes and holds its plugin checkout for your approval
 const s5 = open();
 const L = {};
 const SETTLE = DEMO ? 0.4 : 1.6; // in this scene, a longer pause after each chain lands, to take in what changed
 L.sleep = [ONLY === 5 ? s5[0] - 1 : s5[0] + 0.3, 0]; // its own picture opens with the laptop already asleep
-L.land = s5.go + (DEMO ? 0.3 : 0);                             // task-1 lands; its checkout moves
-L.e = route(MSG, L.land + SETTLE, [...up("b", 0), ...down("h", 0)]);
-L.sync0 = L.e.land + SETTLE;                                   // the coordinator runs bmesh sync:
-// one chain from the coordinator through bmesh cli to the hub, where the laptop's job waits ...
-// (sync asks build-box too, but the box that landed is already level: that no-op isn't drawn,
-// so the change is seen spreading out from where it landed)
-L.s = route(CMD, L.sync0, [W_.toCl("h", 0), "clH", W_.clUp("h"), "hub"]);
-// ... with a branch from bmesh cli to hub-box's own checkout, which it levels as it sends
-L.selfh = hop(CMD, rev(W_.toCl("h", 3)), L.s.hops[1].t0);
-L.selfh.done = L.s.done;
-L.self = L.selfh.land;
-L.park = L.s.hops[1].land;                                     // the laptop's job waits on the hub
-L.up = L.s.land;
-L.wake = L.up + SETTLE + 0.6 * F;
+// app-012 runs bmesh land; hub-box's daemon lands it and its checkout moves
+L.req = route(CMD, s5.go, [...up("h", 0), ...svIn("h"), W_.svTo("h", 3)]);
+L.land = L.req.land;
+// repo.landed: from hub-box's serve into the hub, out to build-box's serve, which levels its checkout
+L.ann = route(MSG, L.land + SETTLE, [...svOut("h"), ...svIn("b"), W_.svTo("b", 3)]);
+L.wake = L.ann.land + SETTLE + 0.6 * F;
 L.sleep[1] = L.wake;
-L.take = route(CMD, L.wake + SETTLE, [...svIn("l"), W_.svTo("l", 2)]);
+// the laptop wakes; its stream reconnects and catches up: its app checkout levels ...
+L.take = route(MSG, L.wake + SETTLE * 0.6, [...svIn("l"), W_.svTo("l", 2)]);
 L.ff = L.take.land;
-// on wake its serve also levels itself, every repo: plugins moves at the same moment, and is held
-L.hp = hop(CMD, W_.svTo("l", 3), L.take.last.t0);
+// ... and its plugins checkout, plugin-bearing on a secure box, is held for your approval
+L.hp = hop(MSG, W_.svTo("l", 3), L.take.last.t0);
 L.hp.done = L.take.done;
 L.held = L.hp.land;
-L.sync = [L.sync0, L.park + 0.5];
-close(s5, L.held + 3.5 * F);
+// you run bmesh box approve: it reads the approval key (a bmesh: dialog, then Keychain's) ...
+L.ap1 = route(CMD, L.held + SETTLE + 0.4, [W_.toCl("l", 0), "clL", rev(W_.toCl("l", 1))]);
+// ... and the signed approval goes through the hub to the laptop's serve, which checks it and moves the checkout
+L.ap2 = route(CMD, L.ap1.land + 1.1, [W_.toCl("l", 1), "clL", W_.clUp("l"), "hub", ...svIn("l"), W_.svTo("l", 3)]);
+L.moved = L.ap2.land;
+close(s5, L.moved + 3.0 * F);
 
 // when the laptop sleeps; in the levelling scene's own picture it dozes off again at the end, so the loop is seamless
 const SLEEPS = DEMO ? [] : ONLY === 5 ? [L.sleep, [s5[1] - 0.2, s5[1] + 5]] : [L.sleep];
@@ -312,61 +314,52 @@ for (const h of hops) {
 
 // ---------- the demo's story ----------
 // The demo isn't the scenes in a row: it's one workflow, end to end, that touches each of them once.
-// The coordinator starts a lead on every box; task-1's xcode check goes to the Mac and back; task-2
-// asks (a push); the coordinator holds task-1 until task-3 lands (reported to the coordinator and the
-// phone); it releases task-1, which lands; bmesh sync carries the change to hub-box and the laptop.
-// Then it all settles and starts again.
+// Your chat on the laptop starts api-007 on build-box and app-012 on hub-box, each a box command
+// through the hub; app-012's xcode check goes to the Mac and back; api-007 asks (it shows on the
+// console); you hold app-012 until api-007 lands; you release it; app-012 lands, and repo.landed
+// levels build-box and the laptop. Then it all settles and starts again.
 let ST = null, OB = null;
 if (ONE) {
   hops.length = 0;
   for (const k of Object.keys(at)) delete at[k];
   OB = {};
-  const fork = (c, t0, trunk, ...branches) => {
-    const a = route(c, t0, trunk);
-    const bs = branches.map((legs) => route(c, a.land + THRU, legs));
-    const end = Math.max(...bs.map((b) => b.land));
-    for (const h of [...a.hops, ...bs.flatMap((b) => b.hops)]) h.done = end + 0.5;
-    glowAt("hub", c, [a.land - 0.08, end + 0.5]);
-    return { a, bs, land: end, done: end + 0.5, t0 };
-  };
   const BEAT = 1.2; // on one box every wire is short and close together: a longer beat keeps messages apart
   const LONG = 2.2; // and a longer one still between the story's steps
-  const POST = 2.6; // and after a lead lands and the phone hears it, before the next action
-  // a lead lands: the box's checkout takes the new commit; then its done goes to the phone
-  // (the coordinator hears it too, but on one box that branch is left out so the push reads clearly)
+  const POST = 2.6; // and after a lead lands and the console shows it, before the next action
+  // a lead lands: its box's daemon lands it, the checkout takes the new commit, and the console shows it
   const land = (i, t) => {
-    const e = route(MSG, t + 0.7, [...up("h", i), ...svIn("h"), W_.ntfy]);
+    const e = route(MSG, t + 0.7, [...up("h", i), ...svIn("h"), W_.con]);
     return { at: t, e };
   };
   OB.d = [0.8, 1.5];                                             // two leads: the box's cap
   OB.go = OB.d.map((d) => d + 0.45);
-  OB.try3 = OB.go[1] + 0.7;                                      // it tries task-3 too: refused, the box is at its cap
+  OB.try3 = OB.go[1] + 0.7;                                      // you ask for app-014 too: refused, the box is at its cap
   const toRoutine = [rev(W_.svUp("h")), "svH", W_.svTo("h", 4)];              // the hub to this box's serve, which runs it
-  // task-1 queues xcode; the routine is free, so it runs straight away: one chain to it
+  // app-012 queues xcode; the routine is free, so it runs straight away: one chain to it
   OB.take = route(CMD, OB.go[1] + LONG, [...up("h", 1), ...toRoutine]);
   OB.q = OB.take;
-  // task-2 queues xcode too; the routine has one instance and it's busy, so the job waits on the hub
+  // app-013 queues xcode too; the routine runs one job at a time and it's busy, so the job waits on the hub
   OB.q2 = route(CMD, OB.take.land + LONG, up("h", 2));
-  OB.rep = route(MSG, OB.q2.land + 1.5 * BEAT, [...fromRoutine("h", 4), ...down("h", 1)]); // task-1's result
+  OB.rep = route(MSG, OB.q2.land + 1.5 * BEAT, [...fromRoutine("h", 4), ...down("h", 1)]); // app-012's result
   OB.run = [OB.take.land, OB.rep.t0 - 0.1];
-  OB.take2 = route(CMD, OB.rep.land + BEAT, toRoutine);                          // the routine is free: task-2's job runs
-  OB.rep2 = route(MSG, OB.take2.land + 1.2 * BEAT, [...fromRoutine("h", 4), ...down("h", 2)]); // task-2's result
+  OB.take2 = route(CMD, OB.rep.land + BEAT, toRoutine);                          // the routine is free: app-013's job runs
+  OB.rep2 = route(MSG, OB.take2.land + 1.2 * BEAT, [...fromRoutine("h", 4), ...down("h", 2)]); // app-013's result
   OB.run2 = [OB.take2.land, OB.rep2.t0 - 0.1];
-  OB.l2 = land(2, OB.rep2.land + BEAT);                                          // task-2 lands first
-  OB.d3 = OB.l2.e.land + POST;                                                   // a slot is free: start task-3
+  OB.l2 = land(2, OB.rep2.land + BEAT);                                          // app-013 lands first
+  OB.d3 = OB.l2.e.land + POST;                                                   // a slot is free: start app-014
   OB.go3 = OB.d3 + 0.45;
-  // task-3 is quick but depends on task-1: the coordinator holds it until task-1 lands
+  // app-014 is quick but builds on app-012's change: you hold it until app-012 lands
   OB.hold = route(CMD, OB.go3 + LONG, [...up("h", 0), ...down("h", 3)]);
   OB.gate = OB.hold.land + 0.15;
-  OB.l1 = land(1, OB.gate + BEAT);                                               // task-1, working all along, lands
-  OB.rel = route(CMD, OB.l1.e.land + POST, [...up("h", 0), ...svIn("h"), W_.svTo("h", 3)]); // release; serve wakes task-3
+  OB.l1 = land(1, OB.gate + BEAT);                                               // app-012, working all along, lands
+  OB.rel = route(CMD, OB.l1.e.land + POST, [...up("h", 0), ...svIn("h"), W_.svTo("h", 3)]); // release; serve wakes app-014
   OB.wake = OB.rel.land;
-  OB.l3 = land(3, OB.wake + BEAT);                                               // task-3 lands
+  OB.l3 = land(3, OB.wake + BEAT);                                               // app-014 lands
   OB.end = OB.l3.e.land + POST;
   OB.cards = [
-    { who: "task-2", what: "is done", col: "--ok", at: OB.l2.e.land },
-    { who: "task-1", what: "is done", col: "--ok", at: OB.l1.e.land },
-    { who: "task-3", what: "is done", col: "--ok", at: OB.l3.e.land },
+    { who: "app-013", what: "landed", col: "--ok", at: OB.l2.e.land },
+    { who: "app-012", what: "landed", col: "--ok", at: OB.l1.e.land },
+    { who: "app-014", what: "landed", col: "--ok", at: OB.l3.e.land },
   ];
   ORIGIN = 0;
   T = +(OB.end + 0.7).toFixed(2);
@@ -375,46 +368,32 @@ if (DEMO) {
   hops.length = 0;
   for (const k of Object.keys(at)) delete at[k];
   ST = {};
-  const fork = (c, t0, trunk, ...branches) => {
-    // one chain to the hub, then on to several places at once; all of it stays lit to the last arrival
-    const a = route(c, t0, trunk);
-    const bs = branches.map((legs) => route(c, a.land + THRU, legs));
-    const end = Math.max(...bs.map((b) => b.land));
-    for (const h of [...a.hops, ...bs.flatMap((b) => b.hops)]) h.done = end + 0.5;
-    glowAt("hub", c, [a.land - 0.08, end + 0.5]);
-    return { a, bs, land: end, done: end + 0.5, t0 };
-  };
   const BEAT = 0.8; // every message starts at least this long after the one before it lands
-  const POST = 1.6; // and after a lead lands and its report reaches the coordinator and the phone
-  ST.d = ["b", "h", "l"].map((_, i) => 0.8 + i * 0.6);          // the coordinator starts a lead on each box
-  ST.go = ST.d.map((d) => d + 0.45);
-  ST.q = route(CMD, ST.go[2] + 1.0, up("b", 0));                 // task-1 queues xcode
+  const POST = 1.6; // and after a lead lands and its report reaches you and the console
+  ST.s1 = route(CMD, 0.8, boxCmd("b", 0));                       // bmesh build api 007, run on build-box
+  ST.s2 = route(CMD, ST.s1.land + 0.5, boxCmd("h", 0));          // bmesh build app 012, run on hub-box
+  ST.q = route(CMD, ST.s2.land + 1.0, up("h", 0));               // app-012 queues xcode
   ST.park = [ST.q.land, ST.q.land + 0.9];                        // it waits for a Mac
-  ST.take = route(CMD, ST.park[1], [...svIn("l"), W_.svTo("l", 1)]);
+  ST.take = route(CMD, ST.park[1], [...svIn("b"), W_.svTo("b", 2)]);
   ST.run = [ST.take.land, 0]; // runs until just before its result goes back
-  ST.ask = route(MSG, ST.take.land + BEAT, [...up("h", 1), ...svIn("h"), W_.ntfy]); // task-2 asks: to the phone
-  ST.rep = route(MSG, Math.max(ST.run[1], ST.ask.land) + BEAT, [...fromRoutine("l", 1), ...down("b", 0)]);          // the result, to task-1
+  ST.ask = fork(MSG, ST.take.land + BEAT, up("b", 0), down("l", 0), [...svIn("h"), W_.con]); // api-007 asks: to you and the console
+  ST.rep = route(MSG, ST.ask.land + BEAT, [...fromRoutine("b", 2), ...down("h", 0)]);          // the result, to app-012
   ST.run[1] = ST.rep.t0 - 0.1;
-  ST.hold = route(CMD, ST.rep.land + BEAT, [...up("h", 0), ...down("b", 0)]);       // hold task-1 until task-3 lands
+  ST.hold = route(CMD, ST.rep.land + BEAT, [...up("l", 0), ...down("h", 0)]);       // hold app-012 until api-007 lands
   ST.gate = ST.hold.land + 0.15;
-  ST.l3 = ST.gate + BEAT;                                                           // task-3 lands
-  ST.e3 = fork(MSG, ST.l3 + 0.5, up("l", 0), down("h", 0), [...svIn("h"), W_.ntfy]);
-  ST.rel = route(CMD, ST.e3.land + POST, [...up("h", 0), ...svIn("b"), W_.svTo("b", 0)]); // release; serve wakes task-1
+  ST.lb = ST.gate + BEAT;                                                           // api-007 lands
+  ST.e1 = fork(MSG, ST.lb + 0.5, up("b", 0), down("l", 0), [...svIn("h"), W_.con]);
+  ST.rel = route(CMD, ST.e1.land + POST, [...up("l", 0), ...svIn("h"), W_.svTo("h", 0)]); // release; serve wakes app-012
   ST.wake = ST.rel.land;
-  ST.l1 = ST.wake + 0.9;                                                           // task-1 lands; its checkout moves
-  ST.e1 = fork(MSG, ST.l1 + 0.5, up("b", 0), down("h", 0), [...svIn("h"), W_.ntfy]);
-  ST.l2 = ST.e1.land + POST;                                                        // task-2 is done too
-  ST.e2 = fork(MSG, ST.l2 + 0.5, up("h", 1), down("h", 0), [...svIn("h"), W_.ntfy]);
-  ST.sync0 = ST.e2.land + POST;                                                   // the coordinator runs bmesh sync
-  // each land moved its own box's checkout; hub-box, where task-2 landed last, is already level,
-  // so sync's level jobs go on from the hub to build-box and the laptop at once
-  ST.s = fork(CMD, ST.sync0, [W_.toCl("h", 0), "clH", W_.clUp("h"), "hub"], [...svIn("b"), W_.svTo("b", 3)], [...svIn("l"), W_.svTo("l", 2)]);
-  ST.end = ST.s.land + 2.2;                                                        // the finished state holds, then fades
+  ST.lh = ST.wake + 0.9;                                                           // app-012 lands; hub-box's checkout moves
+  // repo.landed: from hub-box's serve through the hub to build-box and the laptop, which level at once
+  ST.e2 = fork(MSG, ST.lh + 0.5, svOut("h"), [...svIn("b"), W_.svTo("b", 3)], [...svIn("l"), W_.svTo("l", 2)]);
+  ST.c2 = route(MSG, ST.lh + 0.5, [W_.con]);                                       // and the console shows it
+  ST.end = ST.e2.land + 2.2;                                                       // the finished state holds, then fades
   ST.cards = [
-    { who: "task-2", what: "asks", col: "--am", at: ST.ask.land },
-    { who: "task-3", what: "is done", col: "--ok", at: ST.e3.bs[1].land },
-    { who: "task-1", what: "is done", col: "--ok", at: ST.e1.bs[1].land },
-    { who: "task-2", what: "is done", col: "--ok", at: ST.e2.bs[1].land },
+    { who: "api-007", what: "asking", col: "--am", at: ST.ask.bs[1].land },
+    { who: "api-007", what: "landed", col: "--ok", at: ST.e1.bs[1].land },
+    { who: "app-012", what: "landed", col: "--ok", at: ST.c2.land },
   ];
   ORIGIN = 0;
   T = +(ST.end + 0.7).toFixed(2);
@@ -445,9 +424,9 @@ const pulse = (r, c, t) => ring(r.x, r.y, r.w, r.h, 6, c, [[t, t + 0.2]], 0.12, 
 function mkRow(b, i, path, role, opt = {}) {
   const x = ROWX(b) + (opt.indent ?? 0), w = ROWW - (opt.indent ?? 0), y = RY[i] - RH / 2;
   const r = { x, y, w, h: RH, cy: RY[i], role, xe: x + w - 12, size: opt.size ?? 13 };
-  r.ix = r.xe - sw(role) - 11; // where a state mark sits, left of the role
+  r.ix = r.xe - sw(role) - 14; // where a state mark sits, left of the role
   if (!role) r.ix = r.xe - 10;
-  r.svg = `${rect(x, y, w, RH, 6, "nd")}<circle cx="${x + 14}" cy="${RY[i]}" r="4.5" fill="var(--mu)"/>${text(x + 27, RY[i] + r.size * 0.35, esc(path), `m${r.size}`)}${role ? text(r.xe, RY[i] + 4.5, role, "s13 mu", 'text-anchor="end"') : ""}`;
+  r.svg = `${rect(x, y, w, RH, 6, "nd")}<circle cx="${x + 14}" cy="${RY[i]}" r="4.5" fill="var(--mu)"/>${text(x + 27, RY[i] + r.size * 0.35, esc(path), opt.cls ?? `m${r.size}`)}${role ? text(r.xe, RY[i] + 4.5, role, "s13 mu", 'text-anchor="end"') : ""}`;
   r.marks = [];
   return r;
 }
@@ -460,17 +439,20 @@ const SPIN = (() => {
   }
   return `<g class="spin">${d.join("")}</g>`;
 })();
+const PAUSEMARK = `<rect x="-3.5" y="-4.5" width="2.5" height="9" rx="1"/><rect x="1" y="-4.5" width="2.5" height="9" rx="1"/>`;
 const MARK = {
   run: ["wk", SPIN],
   // listening: a dot with arcs either side, the outer ones pulsing slowly
   listen: ["tl", `<circle r="2.2"/><path class="arc" d="M-5 -3.5 A5 5 0 0 0 -5 3.5 M5 -3.5 A5 5 0 0 1 5 3.5"/><path class="arc a2" d="M-8.5 -6 A9 9 0 0 0 -8.5 6 M8.5 -6 A9 9 0 0 1 8.5 6"/>`],
-  held: ["hd", `<rect x="-3.5" y="-4.5" width="2.5" height="9" rx="1"/><rect x="1" y="-4.5" width="2.5" height="9" rx="1"/>`],
+  held: ["hd", PAUSEMARK],
   done: ["ok", `<path d="M-4.5 0.5 L-1.5 3.5 L4.5 -3.5" class="ck"/>`],
   // held: the spinner stays where it was, stopped and grey
   frozen: ["mu", SPIN.replace('class="spin"', "")],
-  // the coordinator sending a hold, or a release
-  sendHold: ["cm", `<rect x="-3.5" y="-4.5" width="2.5" height="9" rx="1"/><rect x="1" y="-4.5" width="2.5" height="9" rx="1"/>`],
+  // you sending a hold, or a release
+  sendHold: ["cm", PAUSEMARK],
   sendGo: ["cm", `<path d="M-3 -5 L4.5 0 L-3 5 Z"/>`],
+  // the approval key in use: a padlock
+  key: ["cm", `<rect x="-4.5" y="-1" width="9" height="6.5" rx="1.5"/><path d="M-2.6 -1 V-3.2 A2.6 2.6 0 0 1 2.6 -3.2 V-1" fill="none" stroke="var(--cm)" stroke-width="1.6"/>`],
 };
 // and the state dot takes the mark's colour
 function mark(r, kind, ws) {
@@ -495,10 +477,12 @@ const closed = (work) => {
 const dotAs = (r, c, ws) => r.marks.push(`<circle class="an hide" ${A(windows(ws, 0, 1, 0.2))} cx="${r.x + 14}" cy="${r.cy}" r="4.5" fill="var(${c})"/>`);
 const row = (r) => r.svg + r.marks.join("");
 // a small grey tag in a row, naming the command that just arrived
-function tag(r, label, t0, dur) {
-  const w = Math.round(label.length * 6.6 + 16), x = r.x + 96;
+function tag(r, label, t0, dur, x = r.x + 96) {
+  const w = Math.round(label.length * 6.6 + 16);
   glows.push(`<g class="an hide" ${A(windows([[t0, t0 + dur]], 0, 1, 0.15, 0.3))}>${rect(x, r.cy - 9, w, 18, 9, "tg")}${text(x + w / 2, r.cy + 4.3, label, "s13 cm", 'text-anchor="middle"')}</g>`);
 }
+// where a held lead stopped: a bar at the row's edge
+const heldBar = (r, a, b) => glows.push(`<rect x="${r.x + r.w - 5}" y="${r.y + 5}" width="3" height="${RH - 10}" rx="1.5" class="cm an hide" ${A(windows([[a, b]], 0, 1, 0.15, 0.25))}/>`);
 
 // a checkout: the repo on the left; its branch and the commit it's at together on the right
 function mkCheckout(b, i, repo, sha) {
@@ -517,6 +501,9 @@ function states(r, list, end) {
   list.forEach(([a, b, body], i) => r.marks.push(`<g class="an hide" ${A(windows([[a + 0.25, (i + 1 < list.length ? list[i + 1][0] - 0.15 : end)]], 0, 1, 0.2, 0.3))}>${r.at(body)}</g>`));
 }
 const st = (word, cls) => `<tspan class="s13 ws ${cls}">${word}</tspan> `;
+// held for an approval: the words in slate, and a pause mark left of them while it holds
+const heldAs = (words) => `<tspan class="s13 ws hd">${words}</tspan>`;
+const heldMark = (r, words, a, b) => r.marks.push(`<g class="an hide" ${A(windows([[a + 0.25, b]], 0, 1, 0.2, 0.3))}><g transform="translate(${(r.xe - sw(words) - 10).toFixed(1)},${r.cy})" class="hd">${PAUSEMARK}</g></g>`);
 
 // ---------- the boxes ----------
 const head = (b, name, role, os) => {
@@ -528,37 +515,39 @@ const panel = (b) => rect(BX[b], BOX.y, BOX.w, BOX.h, 10, "pn");
 const serveOf = (b, plays) => part(plays, `${rect(SV(b).x, BAR.y, SV(b).w, BAR.h, 8, "cmp")}${text(SV(b).x + 24, BAR.y + 17.5, "bmesh serve", "m13")}`) + `<circle cx="${SV(b).x + 13}" cy="${BAR.y + 13}" r="4" fill="var(--ok)"/>`;
 const cmdsOf = (b, plays) => part(plays, `${rect(CL(b).x, BAR.y, CL(b).w, BAR.h, 8, "cmp")}${text(CL(b).x + CL(b).w / 2, BAR.y + 17.5, "bmesh cli", "m13", 'text-anchor="middle"')}`);
 const cmp = (P, name, sub) => [rect(P.x, P.y, P.w, P.h, 8, "cmp"), text(P.x + 14, P.y + 21, name, "s16 b"), text(P.x + 14, P.y + 40, sub, "s13 mu")].join("");
+// a member's note where the hub would be
+const member = (b) => `${text(BX[b] + 16, NH.y + 19, "member: dials hub-box's hub,", "s13 mu")}${text(BX[b] + 16, NH.y + 37, "signed HTTP and one SSE stream", "s13 mu")}`;
 
-// build-box: a client of the hub
-const bL = mkRow("b", 0, "task-1", "lead", { size: 14 });
-const bX = mkRow("b", 1, "task-1.a", "executor", { indent: 18 });
-const bV = mkRow("b", 2, "routine.verify", "routine");
+// build-box: a worker, the Mac
+const bL = mkRow("b", 0, "api-007", "lead", { size: 14 });
+const bX = mkRow("b", 1, "api-007.db", "executor", { indent: 18 });
+const bM = mkRow("b", 2, "routine.xcode", "routine");
 const bC = mkCheckout("b", 3, "app", "3f2a9c1e");
-// hub-box: runs the hub
-const hO = mkRow("h", 0, "coordinator", "", { size: 14 });
-const hL = mkRow("h", 1, "task-2", "lead", { size: 14 });
-const hX = mkRow("h", 2, "task-2.a", "executor", { indent: 18 });
+// hub-box: runs the hub, and is the admin box
+const hL = mkRow("h", 0, "app-012", "lead", { size: 14 });
+const hX = mkRow("h", 1, "app-012.ui", "executor", { indent: 18 });
+const hV = mkRow("h", 2, "routine.verify", "routine");
 const hC = mkCheckout("h", 3, "app", "3f2a9c1e");
-// the laptop: a leaf, secure, the one Mac
-const lL = mkRow("l", 0, "task-3", "lead", { size: 14 });
-const lM = mkRow("l", 1, "routine.xcode", "routine");
+// the laptop: secure, where you work; its sessions load plugins from the plugins checkout
+const lO = mkRow("l", 0, "you", "chat", { size: 14, cls: "s14 b" });
+const lK = mkRow("l", 1, "approval key", "Keychain", { cls: "s13" });
 const lC = mkCheckout("l", 2, "app", "3f2a9c1e");
 const lP = mkCheckout("l", 3, "plugins", "5c1e0a92");
-// the one box: the coordinator, three leads, the xcode routine and the checkout
+// the one box: you, three leads, the xcode routine and the checkout
 const O = ONE ? {
-  co: mkRow("h", 0, "coordinator", "", { size: 14 }),
-  t1: mkRow("h", 1, "task-1", "lead", { size: 14 }),
-  t2: mkRow("h", 2, "task-2", "lead", { size: 14 }),
-  t3: mkRow("h", 3, "task-3", "lead", { size: 14 }),
+  co: mkRow("h", 0, "you", "chat", { size: 14, cls: "s14 b" }),
+  t1: mkRow("h", 1, "app-012", "lead", { size: 14 }),
+  t2: mkRow("h", 2, "app-013", "lead", { size: 14 }),
+  t3: mkRow("h", 3, "app-014", "lead", { size: 14 }),
   rx: mkRow("h", 4, "routine.xcode", "routine"),
   ck: mkCheckout("h", 5, "app", "3f2a9c1e"),
 } : null;
 
+const sent = (r, c, rt) => rowGlow(r, c, [[rt.t0, rt.done]]); // the sender stays lit until its chain has connected
+const got = (r, c, rt) => rowGlow(r, c, [[rt.land, rt.done + 0.3]]);
 if (ONE) {
   const E = OB.end - 0.4, { co, t1, t2, t3, rx, ck } = O;
-  const sent = (r, c, rt) => rowGlow(r, c, [[rt.t0, rt.done]]); // the sender stays lit until its chain has connected
-  const got = (r, c, rt) => rowGlow(r, c, [[rt.land, rt.done + 0.3]]);
-  // the coordinator: starts two leads; starts the third when a slot frees; holds it; releases it; listens in between
+  // you: start two leads; start the third when a slot frees; hold it; release it; listen in between
   const work = [[OB.d[0], OB.try3 + 0.3], [OB.d3, OB.go3 + 0.3]];
   const sendHold = [OB.hold.t0 - 0.5, OB.hold.land], sendGo = [OB.rel.t0 - 0.5, OB.rel.land];
   mark(co, "run", work); mark(co, "sendHold", [sendHold]); mark(co, "sendGo", [sendGo]);
@@ -566,22 +555,22 @@ if (ONE) {
   rowGlow(co, "cm", [[OB.d[0], OB.try3 + 0.2], [OB.d3, OB.go3 + 0.2]]); // lit while it starts leads
   pulse(t3, "am", OB.try3); // the third start is refused: two leads already working on this box
   pulse(t1, "cm", OB.go[0]); pulse(t2, "cm", OB.go[1]); pulse(t3, "cm", OB.go3);
-  // task-1: queues xcode, gets its result, keeps working, lands
+  // app-012: queues xcode, gets its result, keeps working, lands
   mark(t1, "run", [[OB.go[0], OB.l1.at - 0.2]]); mark(t1, "done", [[OB.l1.at, E]]);
   sent(t1, "cm", OB.q); got(t1, "tl", OB.rep);
-  // task-2: queues xcode, is told to wait while the routine is busy, runs once it's free, lands first
+  // app-013: queues xcode, waits while the routine is busy, runs once it's free, lands first
   mark(t2, "run", [[OB.go[1], OB.q2.land - 0.05], [OB.take2.t0, OB.l2.at - 0.2]]); mark(t2, "frozen", [[OB.q2.land, OB.take2.t0 - 0.05]]); mark(t2, "done", [[OB.l2.at, E]]);
   tag(t2, "wait", OB.q2.land, OB.take2.t0 - OB.q2.land);
   sent(t2, "cm", OB.q2); got(t2, "tl", OB.rep2);
-  // task-3: waits for a slot (the box's lead cap is 2); starts; is held until task-1 lands; released, lands
+  // app-014: waits for a slot ([runner] max_leads = 2); starts; is held until app-012 lands; released, lands
   tag(t3, "max 2 leads", OB.try3 + 0.5, OB.d3 - OB.try3 - 0.5);
   mark(t3, "run", [[OB.go3, OB.gate - 0.05], [OB.wake, OB.l3.at - 0.2]]); mark(t3, "frozen", [[OB.gate, OB.wake - 0.05]]); mark(t3, "done", [[OB.l3.at, E]]);
-  glows.push(`<rect x="${t3.x + t3.w - 5}" y="${t3.y + 5}" width="3" height="${RH - 10}" rx="1.5" class="cm an hide" ${A(windows([[OB.gate, OB.wake - 0.1]], 0, 1, 0.15, 0.25))}/>`);
+  heldBar(t3, OB.gate, OB.wake - 0.1);
   tag(t3, "hold", OB.hold.land, 1.6); tag(t3, "release", OB.rel.land, 1.6);
   sent(co, "cm", OB.hold); got(t3, "cm", OB.hold); sent(co, "cm", OB.rel); got(t3, "cm", OB.rel);
   // the xcode routine, run by this box's serve
   mark(rx, "run", [OB.run, OB.run2]); got(rx, "cm", OB.take); sent(rx, "tl", OB.rep); got(rx, "cm", OB.take2); sent(rx, "tl", OB.rep2);
-  // each land moves the checkout through bmesh, then is reported
+  // each land is reported, and moves the checkout
   for (const [r, l] of [[t2, OB.l2], [t1, OB.l1], [t3, OB.l3]]) sent(r, "tl", l.e);
   states(ck, [
     [OB.l2.at, 0, `${st("+1", "ok")}${ck.main("9b4e2c71", "ok")}`],
@@ -592,112 +581,101 @@ if (ONE) {
 // scene 1: every box builds, each on its own
 mark(hL, "run", [RUN1.h]); mark(hX, "run", [RUN1.hx]);
 mark(bL, "run", [RUN1.b]); mark(bX, "run", [RUN1.bx]);
-mark(lL, "run", [RUN1.l]);
-pulse(hL, "cm", RUN1.h[0]); pulse(bL, "cm", RUN1.b[0]); pulse(lL, "cm", RUN1.l[0]);
+pulse(hL, "cm", RUN1.h[0]); pulse(bL, "cm", RUN1.b[0]);
 
-// scene 2: the coordinator works when it acts and listens in between
-C.sendHold = [C.hold.t0 - 0.5, C.hold.land];
-C.sendGo = [C.e4.land + 0.2, C.rel.land];
-mark(hO, "run", [[C.d[0], C.go[2] + 0.3]]);
-mark(hO, "sendHold", [C.sendHold]);
-mark(hO, "sendGo", [C.sendGo]);
-mark(hO, "listen", between(closed([[C.d[0], C.go[2] + 0.3], C.sendHold, C.sendGo]), C.d[0], s2[1] - 0.3));
-const leadOf = { b: bL, h: hL, l: lL };
-// the coordinator stays lit while it starts the leads; each lead flashes as it starts
-rowGlow(hO, "cm", [[C.d[0], C.go[2] + 0.2]]);
-ORDER.forEach((b, i) => pulse(leadOf[b], "cm", C.go[i]));
-mark(hL, "run", [[C.go[1], s2[1] - 0.3]]);
-mark(bL, "run", [[C.go[0], C.gate - 0.05], [C.wake, s2[1] - 0.3]]); mark(bL, "frozen", [[C.gate, C.wake - 0.05]]);
-// where it stopped: a bar at the row's edge while it's held
-glows.push(`<rect x="${bL.x + bL.w - 5}" y="${bL.y + 5}" width="3" height="${RH - 10}" rx="1.5" class="cm an hide" ${A(windows([[C.gate, C.wake - 0.1]], 0, 1, 0.15, 0.25))}/>`);
-// what arrived: a tag beside the row for a moment
-tag(bL, "hold", C.hold.land, 1.8); tag(bL, "release", C.rel.land, 1.8);
-mark(lL, "run", [[C.go[2], C.hLand - 0.2]]); mark(lL, "done", [[C.hLand, s2[1] - 0.2]]);
-const sent = (r, c, rt) => rowGlow(r, c, [[rt.t0, rt.done]]); // the sender stays lit until its chain has connected
-const got = (r, c, rt) => rowGlow(r, c, [[rt.land, rt.done + 0.3]]);
-sent(hO, "cm", C.hold); got(bL, "cm", C.hold);
-sent(lL, "tl", C.e4); got(hO, "tl", C.e4);
-sent(hO, "cm", C.rel); got(bL, "cm", C.rel);
+// scene 2: you start the leads, hold one, release it; you listen in between
+const work2 = [C.s1.t0 - 0.3, C.s2.land];
+const sendHold = [C.hold.t0 - 0.5, C.hold.land], sendGo = [C.e.land + 0.2, C.rel.land];
+mark(lO, "run", [work2]); mark(lO, "sendHold", [sendHold]); mark(lO, "sendGo", [sendGo]);
+mark(lO, "listen", between(closed([work2, sendHold, sendGo]), C.s1.t0, s2[1] - 0.3));
+sent(lO, "cm", C.s1); sent(lO, "cm", C.s2);
+pulse(bL, "cm", C.s1.land); pulse(hL, "cm", C.s2.land);
+mark(bL, "run", [[C.s1.land, C.bLand - 0.2]]); mark(bL, "done", [[C.bLand, s2[1] - 0.2]]);
+mark(hL, "run", [[C.s2.land, C.gate - 0.05], [C.wake, s2[1] - 0.3]]); mark(hL, "frozen", [[C.gate, C.wake - 0.05]]);
+heldBar(hL, C.gate, C.wake - 0.1);
+tag(hL, "hold", C.hold.land, 1.8); tag(hL, "release", C.rel.land, 1.8);
+sent(lO, "cm", C.hold); got(hL, "cm", C.hold);
+sent(bL, "tl", C.e); got(lO, "tl", C.e);
+sent(lO, "cm", C.rel); got(hL, "cm", C.rel);
 
 // scene 3: a check that needs a Mac
-sent(bL, "cm", Q.q);
-mark(bL, "run", [[s3[0] + 0.2, s3[1] - 0.3]]);
-mark(lM, "run", [Q.run]);
-got(lM, "cm", Q.take);
-sent(lM, "tl", Q.rep); got(bL, "tl", Q.rep);
+sent(hL, "cm", Q.q);
+mark(hL, "run", [[s3[0] + 0.2, s3[1] - 0.3]]);
+mark(bM, "run", [Q.run]);
+got(bM, "cm", Q.take);
+sent(bM, "tl", Q.rep); got(hL, "tl", Q.rep);
 
-// scene 4: pushes
-const pstate = [[lL, "--ok"], [bL, "--am"], [hL, "--rd"]];
-P.forEach((p, i) => { sent(pstate[i][0], "tl", p.a); dotAs(pstate[i][0], pstate[i][1], [[p.a.t0, s4[1] - 0.2]]); });
+// scene 4: the stream to the console
+sent(bL, "tl", P[0].a); dotAs(bL, "--am", [[P[0].a.t0, s4[1] - 0.2]]);
+sent(hL, "tl", P[1].a); dotAs(hL, "--rd", [[P[1].a.t0, s4[1] - 0.2]]);
+rowGlow(lP, "hd", [[P[2].a.t0 - 0.6, P[2].a.done]]);
 
 // scene 5: levelling
 const e5 = s5[1] - 0.2;
-mark(bL, "done", [[L.land, e5]]);
-rowGlow(bC, "cm", [[L.land + 0.2, L.land + 1.1]]);
-sent(bL, "tl", L.e); got(hO, "tl", L.e);
-mark(hO, "run", [L.sync]);
-mark(hO, "listen", between([L.sync], s5[0] + 0.4, s5[1] - 0.3));
-rowGlow(hC, "cm", [[L.self, L.s.done + 0.3]]);
-sent(hO, "cm", L.s);
-got(lC, "cm", L.take);
-rowGlow(lP, "cm", [[L.held, L.held + 0.9]]);
+mark(hL, "run", [[s5[0] + 0.2, L.land - 0.2]]); mark(hL, "done", [[L.land, e5]]);
+sent(hL, "cm", L.req);
+rowGlow(hC, "cm", [[L.land, L.land + 0.9]]);
+got(bC, "tl", L.ann); got(lC, "tl", L.take);
+rowGlow(lP, "tl", [[L.held, L.held + 0.9]]);
+mark(lO, "run", [[L.ap1.t0 - 0.3, L.ap2.t0 + 0.3]]);
+mark(lO, "listen", between([[L.ap1.t0 - 0.3, L.ap2.t0 + 0.3]], s5[0] + 0.4, e5));
+tag(lO, "box approve", L.ap1.t0, L.ap2.t0 - L.ap1.t0 + 0.6, lO.x + 62);
+sent(lO, "cm", L.ap1);
+mark(lK, "key", [[L.ap1.land, L.ap2.t0 + 0.4]]);
+got(lP, "cm", L.ap2);
 
 const NEW = "81d0b7a4";
-states(bC, [[L.land + 0.2, 0, `${st("+3", "ok")}${bC.main(NEW, "ok")}`]], e5);
-states(hC, [[L.self, 0, `${st("+3", "ok")}${hC.main(NEW, "ok")}`]], e5);
+states(hC, [[L.land, 0, `${st("+3", "ok")}${hC.main(NEW, "ok")}`]], e5);
+states(bC, [[L.ann.land, 0, `${st("+3", "ok")}${bC.main(NEW, "ok")}`]], e5);
 states(lC, [[L.ff, 0, `${st("+3", "ok")}${lC.main(NEW, "ok")}`]], e5);
-lP.marks.length = 0;
-lP.marks.push(`<g class="an" ${A(windows([[L.held, e5 + 0.35]], 1, 0, 0.2, 0.3))}>${lP.at(lP.main(lP.base))}</g>`);
-lP.marks.push(`<g class="an hide" ${A(windows([[L.held + 0.25, e5]], 0, 1, 0.2, 0.3))}><g transform="translate(${(lP.xe - sw("held +2") - 10).toFixed(1)},${lP.cy})" class="hd">${MARK.held[1]}</g>${text(lP.xe, lP.cy + 4.5, "held +2", "s13 hd", 'text-anchor="end"')}</g>`);
+states(lP, [[L.held, 0, heldAs("waits for you")], [L.moved, 0, `${st("+2", "ok")}${lP.main("7d3e9a10", "ok")}`]], e5);
+heldMark(lP, "waits for you", L.held, L.moved - 0.15);
 } else // the demo's marks
 {
   const E = ST.end - 0.4, NEW = "81d0b7a4";
-  const sent = (r, c, rt) => rowGlow(r, c, [[rt.t0, rt.done]]); // the sender stays lit until its chain has connected
-  const got = (r, c, rt) => rowGlow(r, c, [[rt.land, rt.done + 0.3]]);
-  // the coordinator: starts the leads, holds, releases, syncs; listens in between
-  const work = [[ST.d[0], ST.go[2] + 0.3], [ST.sync0, ST.s.a.land + 0.4]];
-  const sendHold = [ST.hold.t0 - 0.5, ST.hold.land], sendGo = [ST.e3.land + 0.2, ST.rel.land];
-  mark(hO, "run", work); mark(hO, "sendHold", [sendHold]); mark(hO, "sendGo", [sendGo]);
-  mark(hO, "listen", between(closed([...work, sendHold, sendGo]), ST.go[2] + 0.3, E));
-  const leadOf = { b: bL, h: hL, l: lL };
-  rowGlow(hO, "cm", [[ST.d[0], ST.go[2] + 0.2]]); // lit while it starts the leads
-  ["b", "h", "l"].forEach((b, i) => pulse(leadOf[b], "cm", ST.go[i]));
-  // task-1: runs, queues xcode, gets its result, is held, released, lands
-  mark(bL, "run", [[ST.go[0], ST.gate - 0.05], [ST.wake, ST.l1 - 0.2]]); mark(bL, "frozen", [[ST.gate, ST.wake - 0.05]]); mark(bL, "done", [[ST.l1, E]]);
-  mark(bX, "run", [[ST.go[0] + 0.2, ST.l1 - 0.2]]);
-  glows.push(`<rect x="${bL.x + bL.w - 5}" y="${bL.y + 5}" width="3" height="${RH - 10}" rx="1.5" class="cm an hide" ${A(windows([[ST.gate, ST.wake - 0.1]], 0, 1, 0.15, 0.25))}/>`);
-  tag(bL, "hold", ST.hold.land, 1.6); tag(bL, "release", ST.rel.land, 1.6);
-  sent(bL, "cm", ST.q); got(bL, "tl", ST.rep); sent(hO, "cm", ST.hold); got(bL, "cm", ST.hold); sent(hO, "cm", ST.rel); got(bL, "cm", ST.rel);
-  // task-2 runs on and asks; task-3 lands
-  mark(hL, "run", [[ST.go[1], ST.l2 - 0.2]]); mark(hL, "done", [[ST.l2, E]]); mark(hX, "run", [[ST.go[1] + 0.2, ST.l2 - 0.2]]);
-  dotAs(hL, "--am", [[ST.ask.t0, ST.l2 - 0.2]]); sent(hL, "tl", ST.ask); sent(hL, "tl", ST.e2.a); got(hO, "tl", ST.e2.bs[0]);
-  mark(lL, "run", [[ST.go[2], ST.l3 - 0.2]]); mark(lL, "done", [[ST.l3, E]]); sent(lL, "tl", ST.e3.a); got(hO, "tl", ST.e3.bs[0]);
-  // the xcode routine on the laptop
-  mark(lM, "run", [ST.run]); got(lM, "cm", ST.take); sent(lM, "tl", ST.rep);
-  // task-1's land, reported; then sync carries it to hub-box and the laptop
-  sent(bL, "tl", ST.e1.a); got(hO, "tl", ST.e1.bs[0]); sent(hO, "cm", ST.s);
-  // a lead's land moves its own box's checkout: task-3 the laptop's, task-1 build-box's, task-2 hub-box's
-  rowGlow(lC, "cm", [[ST.l3 + 0.2, ST.l3 + 1.1]]); rowGlow(bC, "cm", [[ST.l1 + 0.2, ST.l1 + 1.1]]); rowGlow(hC, "cm", [[ST.l2 + 0.2, ST.l2 + 1.1]]);
-  got(bC, "cm", ST.s.bs[0]); got(lC, "cm", ST.s.bs[1]);
-  states(lC, [[ST.l3 + 0.2, 0, `${st("+1", "ok")}${lC.main("9b4e2c71", "ok")}`], [ST.s.bs[1].land, 0, `${st("+2", "ok")}${lC.main(NEW, "ok")}`]], E);
-  states(bC, [[ST.l1 + 0.2, 0, `${st("+2", "ok")}${bC.main("c05a7d3e", "ok")}`], [ST.s.bs[0].land, 0, `${st("+1", "ok")}${bC.main(NEW, "ok")}`]], E);
-  states(hC, [[ST.l2 + 0.2, 0, `${st("+3", "ok")}${hC.main(NEW, "ok")}`]], E);
+  // you: start the leads, hold, release; listen in between
+  const work = [[ST.s1.t0 - 0.3, ST.s2.land]];
+  const sendHold = [ST.hold.t0 - 0.5, ST.hold.land], sendGo = [ST.rel.t0 - 0.5, ST.rel.land];
+  mark(lO, "run", work); mark(lO, "sendHold", [sendHold]); mark(lO, "sendGo", [sendGo]);
+  mark(lO, "listen", between(closed([...work, sendHold, sendGo]), ST.s2.land, E));
+  sent(lO, "cm", ST.s1); sent(lO, "cm", ST.s2);
+  pulse(bL, "cm", ST.s1.land); pulse(hL, "cm", ST.s2.land);
+  // app-012: runs, queues xcode, gets its result, is held, released, lands
+  mark(hL, "run", [[ST.s2.land, ST.gate - 0.05], [ST.wake, ST.lh - 0.2]]); mark(hL, "frozen", [[ST.gate, ST.wake - 0.05]]); mark(hL, "done", [[ST.lh, E]]);
+  mark(hX, "run", [[ST.s2.land + 0.2, ST.lh - 0.2]]);
+  heldBar(hL, ST.gate, ST.wake - 0.1);
+  tag(hL, "hold", ST.hold.land, 1.6); tag(hL, "release", ST.rel.land, 1.6);
+  sent(hL, "cm", ST.q); got(hL, "tl", ST.rep); sent(lO, "cm", ST.hold); got(hL, "cm", ST.hold); sent(lO, "cm", ST.rel); got(hL, "cm", ST.rel);
+  // api-007 runs, asks, lands
+  mark(bL, "run", [[ST.s1.land, ST.lb - 0.2]]); mark(bL, "done", [[ST.lb, E]]); mark(bX, "run", [[ST.s1.land + 0.2, ST.lb - 0.2]]);
+  dotAs(bL, "--am", [[ST.ask.t0, ST.lb - 0.2]]); sent(bL, "tl", ST.ask.a); got(lO, "tl", ST.ask.bs[0]);
+  sent(bL, "tl", ST.e1.a); got(lO, "tl", ST.e1.bs[0]);
+  // the xcode routine on build-box
+  mark(bM, "run", [ST.run]); got(bM, "cm", ST.take); sent(bM, "tl", ST.rep);
+  // app-012's land moves hub-box's checkout; repo.landed levels build-box's and the laptop's
+  rowGlow(hC, "cm", [[ST.lh + 0.2, ST.lh + 1.1]]);
+  got(bC, "tl", ST.e2.bs[0]); got(lC, "tl", ST.e2.bs[1]);
+  states(hC, [[ST.lh + 0.2, 0, `${st("+3", "ok")}${hC.main(NEW, "ok")}`]], E);
+  states(bC, [[ST.e2.bs[0].land, 0, `${st("+3", "ok")}${bC.main(NEW, "ok")}`]], E);
+  states(lC, [[ST.e2.bs[1].land, 0, `${st("+3", "ok")}${lC.main(NEW, "ok")}`]], E);
 }
 
 // ---------- static wires ----------
-// each half's wire up to NATS, and its lane down to the rows it serves
+// each half's wire up to the hub, and its lane down to the rows it serves
 const lane = (x, rows, toX) => `M${x} ${BAR.y + BAR.h} V${Math.max(...rows.map((i) => RY[i]))} ${rows.map((i) => `M${x} ${RY[i]} H${toX}`).join(" ")}`;
-const svWire = (b, rows) => `<path class="ln" d="${pd(W_.svUp(b))}${rows.length ? " " + lane(svLane(b), rows, ROWX(b)) : ""}"/>`;
-const clWire = (b, rows) => `<path class="ln" d="${pd(W_.clUp(b))} ${lane(clLane(b), rows, ROWX(b) + ROWW)}"/>`;
+// the laptop's halves are drawn to its own edge; the link from there to the hub is drawn apart, so it can break while it sleeps
+const upTo = (pts, b) => (b === "l" ? pts.map(([x, y], i) => (i === pts.length - 1 ? [BX.l, y] : [x, y])) : pts);
+const svWire = (b, rows) => `<path class="ln" d="${pd(upTo(W_.svUp(b), b))}${rows.length ? " " + lane(svLane(b), rows, ROWX(b)) : ""}"/>`;
+const clWire = (b, rows) => `<path class="ln" d="${pd(upTo(W_.clUp(b), b))} ${lane(clLane(b), rows, ROWX(b) + ROWW)}"/>`;
 const wires = [];
-wires.push(part([2, 5], svWire("b", [0, 3])), part([2, 3, 4, 5], clWire("b", [0])));
-wires.push(part([4], svWire("h", [])), part([2, 4, 5], clWire("h", [0, 1, 3])));
-const lpWires = [part([3, 5], svWire("l", [1, 2, 3])), part([2, 4], clWire("l", [0]))];
-// the hub <-> leaf link: solid; broken while the laptop sleeps; amber dashes while a job waits on it
-const lk = `M${NH.x + NH.w} ${LINK} H${LF.x}`;
-const LINKDOWN = DEMO ? [] : [[L.sleep[0], L.park + 0.4], ...SLEEPS.slice(1)], LINKWAIT = DEMO ? [] : [[L.park + 0.5, L.sleep[1]]];
-lpWires.push(part([2, 3, 4, 5], `<path class="ln an" ${A(windows(SLEEPS, 1, 0, 0.3))} d="${lk}"/><path class="ln down an hide" ${A(windows(LINKDOWN, 0, 1, 0.3))} d="${lk}"/><path class="ln dash an hide" ${A(windows(LINKWAIT, 0, 1, 0.3))} d="${lk}"/>`));
-if (PHONE) wires.push(part([4], `<path class="ln" d="${pd(W_.ntfy)}"/>${text(PH.x - 10, NTY + 16, "ntfy", "s13 mu", 'text-anchor="end"')}`));
+wires.push(part([2, 3, 5], svWire("b", [0, 2, 3])), part([2, 4], clWire("b", [0])));
+wires.push(part([2, 4, 5], svWire("h", [0, 3])), part([2, 3, 5], clWire("h", [0])));
+const lpWires = [part([4, 5], svWire("l", [2, 3])), part([2, 5], clWire("l", [0, 1]))];
+// the hub <-> laptop link: solid; broken while the laptop sleeps
+const lk = `M${NH.x + NH.w} ${LINK} H${BX.l}`;
+const LINKDOWN = DEMO ? [] : SLEEPS;
+wires.push(part([2, 4, 5], `<path class="ln an" ${A(windows(SLEEPS, 1, 0, 0.3))} d="${lk}"/><path class="ln down an hide" ${A(windows(LINKDOWN, 0, 1, 0.3))} d="${lk}"/>`));
+if (CONSOLE && !ONE) wires.push(part([4], `<path class="ln" d="${pd(W_.con)}"/>${text(svLane("h") - 8, CON.y - 6, "SSE", "s13 mu", 'text-anchor="end"')}`));
 
 // a message is a pulse that sweeps its wire from where it starts: a blurred haze
 // leads, a soft glow follows and the bright core comes last, so the front is misty
@@ -719,12 +697,12 @@ for (const h of hops) {
 // ---------- the parts' glows ----------
 if (DEMO) glowAt("hub", CMD, ST.park);
 else if (ONE) glowAt("hub", CMD, [OB.q2.land, OB.take2.t0 + 0.2]);
-else if (!ONE) {
+else {
   glowAt("hub", CMD, [Q.park[0], Q.park[1]]);
-  glowAt("hub", CMD, [L.park, L.take.t0 - 0.3]);
-  glowAt("leaf", CMD, [L.wake, L.wake + 0.9]); // its leaf reconnects
+  glowAt("hub", MSG, [atHub(L.ann), L.take.t0 - 0.3]);   // the hub keeps the event the laptop hasn't read
+  glowAt("svL", MSG, [L.wake, L.wake + 0.9]);             // the laptop's stream reconnects
 }
-const SHAPE = { hub: [NH.x, NH.y, NH.w, NH.h, 8], leaf: [LF.x, LF.y, LF.w, LF.h, 8] };
+const SHAPE = { hub: [NH.x, NH.y, NH.w, NH.h, 8] };
 for (const b of ["b", "h", "l"]) {
   SHAPE["sv" + PART[b]] = [SV(b).x, BAR.y, SV(b).w, BAR.h, 8];
   SHAPE["cl" + PART[b]] = [CL(b).x, BAR.y, CL(b).w, BAR.h, 8];
@@ -732,74 +710,81 @@ for (const b of ["b", "h", "l"]) {
 for (const [p, byc] of Object.entries(at)) for (const [c, ws] of Object.entries(byc)) ring(...SHAPE[p], c.slice(2), ws, 0.15, 0.4);
 
 // ---------- assemble the boxes ----------
-const bb = [panel("b"), head("b", "build-box", "client", "linux")];
+const bb = [panel("b"), head("b", "build-box", "worker", "macOS")];
 const bbIn = [
-  part([2, 3, 4, 5], `${text(BX.b + 16, NH.y + 19, "no NATS here: its bmesh dials", "s13 mu")}${text(BX.b + 16, NH.y + 37, "hub-box's hub", "s13 mu")}`),
-  serveOf("b", [2, 5]), cmdsOf("b", [2, 3, 4, 5]),
-  part([1, 2, 3, 4, 5], row(bL)),
+  part([2, 3, 4, 5], member("b")),
+  serveOf("b", [2, 3, 5]), cmdsOf("b", [2, 4]),
+  part([1, 2, 4], row(bL)),
   part([1], `<path class="tr" d="M${bL.x + 14} ${bL.y + RH} V${RY[1]} H${bX.x}"/>` + row(bX)),
-  part([], row(bV)),
+  part([3], row(bM)),
   part([5], row(bC)),
 ];
-const hb = [panel("h"), head("h", "hub-box", "hub · always on", "linux")];
+const hb = [panel("h"), head("h", "hub-box", "hub · admin", "linux")];
 const hbIn = [
-  part([2, 3, 4, 5], cmp(NH, "NATS hub", '<tspan class="m13">bmesh hub</tspan> · JetStream')),
-  serveOf("h", [4]), cmdsOf("h", [2, 4, 5]),
-  part([2, 5], row(hO)),
-  part([1, 2, 4], row(hL)),
-  part([1], `<path class="tr" d="M${hL.x + 14} ${hL.y + RH} V${RY[2]} H${hX.x}"/>` + row(hX)),
+  part([2, 3, 4, 5], cmp(NH, "hub", 'SQLite + HTTP/SSE, in <tspan class="m13">bmesh serve</tspan>')),
+  serveOf("h", [2, 4, 5]), cmdsOf("h", [2, 3, 5]),
+  part([1, 2, 3, 4, 5], row(hL)),
+  part([1], `<path class="tr" d="M${hL.x + 14} ${hL.y + RH} V${RY[1]} H${hX.x}"/>` + row(hX)),
+  part([], row(hV)),
   part([5], row(hC)),
 ];
-// a job that waits on the hub
+// a word the hub shows for a moment: a job on its way, or one that waits
 const waits = (w, words) => `<g class="an hide" ${A(windows([w], 0, 1, 0.15))}><circle cx="${NH.x + NH.w - 16}" cy="${NH.y + 16}" r="8" class="cm-f2"/><circle cx="${NH.x + NH.w - 16}" cy="${NH.y + 16}" r="4.5" fill="var(--cm)"/>${text(NH.x + NH.w - 30, NH.y + 21, words, "s13 cm", 'text-anchor="end"')}</g>`;
-const MAC = DEMO ? { park: ST.park, take: ST.take, run: ST.run } : Q;
-const parks = ONE ? [waits([OB.q2.land, OB.take2.t0], "xcode busy · 1 waits")] : DEMO ? [waits(ST.park, "xcode · needs macOS")] : [waits(Q.park, "xcode · needs macOS"), waits([L.park, L.take.t0], "1 job waits for laptop")];
-// the laptop's macOS answers the job's need, just before it takes it
-parks.push(`<g class="an hide" ${A(windows([[MAC.park[0] + 0.4, MAC.take.land]], 0, 1, 0.2, 0.4))}>${rect(BX.l + BOX.w - 74, BOX.y + 14, 62, 22, 11, "tg")}${text(BX.l + BOX.w - 16, BOX.y + 29.5, "macOS", "s13 cm b", 'text-anchor="end"')}</g>`);
-// the job meets its routine: the kind in routine.xcode lights
-parks.push(`<g class="an hide" ${A(windows([[MAC.take.land, MAC.run[1]]], 0, 1, 0.2, 0.4))}>${rect(lM.x + 27 + 8 * 7.8 - 2, lM.cy - 9, 5 * 7.8 + 4, 18, 4, "hl")}</g>`);
+const parks = [];
+if (ONE) parks.push(waits([OB.q2.land, OB.take2.t0], "xcode busy · 1 waits"));
+else {
+  const MAC = DEMO ? { park: ST.park, take: ST.take, run: ST.run } : Q;
+  const starts = DEMO ? [ST.s1, ST.s2] : [C.s1, C.s2];
+  starts.forEach((r, i) => parks.push(waits([atHub(r) - 0.1, r.land + 0.5], `job on box.${i ? "hub-box" : "build-box"}`)));
+  parks.push(waits(MAC.park, "xcode · needs macOS"));
+  if (!DEMO) parks.push(waits([atHub(L.ann) + 0.2, L.take.t0], "laptop catches up on wake"));
+  // build-box's macOS answers the job's need, just before it takes it
+  parks.push(`<g class="an hide" ${A(windows([[MAC.park[0] + 0.4, MAC.take.land]], 0, 1, 0.2, 0.4))}>${rect(BX.b + BOX.w - 74, BOX.y + 14, 62, 22, 11, "tg")}${text(BX.b + BOX.w - 16, BOX.y + 29.5, "macOS", "s13 cm b", 'text-anchor="end"')}</g>`);
+  // the job meets its routine: the kind in routine.xcode lights
+  parks.push(`<g class="an hide" ${A(windows([[MAC.take.land, MAC.run[1]]], 0, 1, 0.2, 0.4))}>${rect(bM.x + 27 + 8 * 7.8 - 2, bM.cy - 9, 5 * 7.8 + 4, 18, 4, "hl")}</g>`);
+}
 
 const lpPill = BX.l + 31 + "laptop".length * 9.2 + 10;
 const lp = [
   panel("l"), head("l", "laptop", ""),
-  `<g class="an" ${A(windows(SLEEPS, 1, 0, 0.3))}>${pill(lpPill, BOX.y + 13, "leaf · secure")}${text(BX.l + BOX.w - 16, BOX.y + 29.5, "macOS", "s13 mu", 'text-anchor="end"')}</g>`,
+  `<g class="an" ${A(windows(SLEEPS, 1, 0, 0.3))}>${pill(lpPill, BOX.y + 13, "secure")}${text(BX.l + BOX.w - 16, BOX.y + 29.5, "macOS", "s13 mu", 'text-anchor="end"')}</g>`,
 ];
 const lpIn = [
-  part([2, 3, 4, 5], cmp(LF, "NATS leaf", '<tspan class="m13">bmesh hub</tspan> · relays to the hub')),
-  serveOf("l", [3, 5]), cmdsOf("l", [2, 4]),
-  part([1, 2, 4], row(lL)),
-  part([3], row(lM)),
+  part([2, 4, 5], member("l")),
+  serveOf("l", [4, 5]), cmdsOf("l", [2, 5]),
+  part([2, 5], row(lO)),
+  part([5], row(lK)),
   part([5], row(lC)),
-  part([5], row(lP)),
+  part([4, 5], row(lP)),
 ];
 // asleep: the laptop fades, its dots grey and its badge says so
 const lpG = [`<g class="an" ${A(windows(SLEEPS, 1, 0.45, 0.4))}>`, ...lp, ...lpWires, ...lpIn, `</g>`];
 lpG.push(`<circle class="an hide" ${A(windows(SLEEPS, 0, 1, 0.3))} cx="${BX.l + 18}" cy="${BOX.y + 24}" r="5" fill="var(--mu)"/>`);
 lpG.push(`<circle class="an hide" ${A(windows(SLEEPS, 0, 1, 0.3))} cx="${SV("l").x + 13}" cy="${BAR.y + 13}" r="4" fill="var(--mu)"/>`);
-lpG.push(`<g class="an hide" ${A(windows(SLEEPS, 0, 1, 0.3))}>${pill(lpPill, BOX.y + 13, "asleep · leaf · secure", "pl sl")}</g>`);
+lpG.push(`<g class="an hide" ${A(windows(SLEEPS, 0, 1, 0.3))}>${pill(lpPill, BOX.y + 13, "asleep · secure", "pl sl")}</g>`);
 
-// ---------- phone ----------
-const ph = [`<g class="an" ${A(dimFor([4]))}>`];
-ph.push(rect(PH.x, PH.y, PH.w, PH.h, 16, "pn"), rect(PH.x + PH.w / 2 - 12, PH.y + 8, 24, 4, 2, "notch"));
-const scr = { x: PH.x + 5, y: PH.y + 18, w: PH.w - 10, h: PH.h - 30 };
-ph.push(rect(scr.x, scr.y, scr.w, scr.h, 8, "scr"), text(PH.x + PH.w / 2, scr.y + 22, "09:41", "s14 mu", 'text-anchor="middle"'));
-const CH = 34, CG = 6, cy0 = scr.y + 32;
+// ---------- the console ----------
+const cn = [`<g class="an" ${A(dimFor([4]))}>`];
+cn.push(rect(CON.x, CON.y, CON.w, CON.h, 10, "pn"), `<path class="tr" d="M${CON.x} ${CON.y + 26} H${CON.x + CON.w}"/>`);
+cn.push(text(CON.x + 14, CON.y + 18, "console", "s13 b"), text(CON.x + CON.w - 12, CON.y + 18, "127.0.0.1:3774", "m13 mu", 'text-anchor="end"'));
+const CH = 26, CG = 6, cy0 = CON.y + 34;
+const card = (p, y) => { const cx = CON.x + 8, cw = CON.w - 16; return `${rect(cx, y, cw, CH, 6, "card")}<circle cx="${cx + 13}" cy="${y + CH / 2}" r="3.5" fill="var(${p.col})"/>${text(cx + 25, y + 17.5, p.who, "m13 b")}${text(cx + cw - 10, y + 17.5, p.what, "s13", `text-anchor="end" style="fill:var(${p.col})"`)}`; };
 const CARDS = ONE ? OB.cards : DEMO ? ST.cards : P, CARD_END = ONE ? OB.end - 0.2 : DEMO ? ST.end - 0.2 : s4[1];
 CARDS.forEach((p, i) => {
   // a card lands on top; each later one pushes it down a slot
   const pts = [[0, { opacity: 0, transform: "translate(0px,0px)" }], [p.at - 0.05, { opacity: 0, transform: "translate(0px,0px)" }], [p.at + 0.35, { opacity: 1, transform: "translate(0px,0px)" }]];
-  // the screen holds three: a card pushed to a fourth slot slides off and fades
+  // the panel holds three: a card pushed to a fourth slot slides off and fades
   CARDS.slice(i + 1).forEach((q, k) => pts.push([q.at - 0.6, { opacity: k < 3 ? 1 : 0, transform: `translate(0px,${k * (CH + CG)}px)` }], [q.at - 0.15, { opacity: k + 1 < 3 ? 1 : 0, transform: `translate(0px,${(k + 1) * (CH + CG)}px)` }]));
   const lastY = (CARDS.length - 1 - i) * (CH + CG);
   pts.push([CARD_END - 0.2, { opacity: CARDS.length - 1 - i < 3 ? 1 : 0, transform: `translate(0px,${lastY}px)` }], [CARD_END + 0.3, { opacity: 0, transform: `translate(0px,${lastY}px)` }], [1e9, { opacity: 0, transform: "translate(0px,0px)" }]);
-  const cx = scr.x + 8, cw = scr.w - 16;
-  ph.push(`<g class="an hide" ${A(anim(pts))}>${rect(cx, cy0, cw, CH, 6, "card")}<circle cx="${cx + 9}" cy="${cy0 + 11}" r="3.5" fill="var(${p.col})"/>${text(cx + 17, cy0 + 15, p.who, "m13 b")}${text(cx + 8, cy0 + 29, p.what, "s13")}</g>`);
+  cn.push(`<g class="an hide" ${A(anim(pts))}>${card(p, cy0)}</g>`);
 });
-ph.push(`</g>`);
+// with motion off, the console shows where it ends: the newest three, newest on top
+cn.push(`<g class="rm">${CARDS.slice(-3).reverse().map((p, k) => card(p, cy0 + k * (CH + CG))).join("")}</g>`, `</g>`);
 
 // no text beyond the boxes' own labels: the README says what each picture shows
-const HT = ONE ? Math.max(NTY + 26, PH.y + PH.h + 16) : PHONE ? PH.y + PH.h + 16 : BOX.y + BOX.h + 16;
-const WIDTH = ONE ? PH.x + PH.w + 24 : W;
+const HT = ONE ? Math.max(NTY + 26, CON.y + CON.h + 16) : CONSOLE ? CON.y + CON.h + 16 : BOX.y + BOX.h + 16;
+const WIDTH = ONE ? CON.x + CON.w + 24 : W;
 
 flush();
 
@@ -816,7 +801,7 @@ text{fill:var(--fg)}
 .cmp{fill:var(--cp);stroke:var(--ed);stroke-width:1.5}
 .nd{fill:none;stroke:var(--ps);stroke-width:1.5}.ck-row{stroke-dasharray:3 3}
 .ln{stroke:var(--ed);stroke-width:1.5;fill:none}
-.dash{stroke-dasharray:4 6;stroke:var(--cm)}.down{stroke-dasharray:4 6}
+.down{stroke-dasharray:4 6}
 .tr{stroke:var(--ps);stroke-width:1.5;fill:none}
 .ck{fill:none;stroke:var(--ok);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .pb{fill:none;stroke:var(--ps);stroke-width:1.5}.pt{fill:var(--mu)}
@@ -826,30 +811,26 @@ text{fill:var(--fg)}
 .haze{stroke-width:10;stroke-opacity:.22;filter:url(#mist)}.glow{stroke-width:5;stroke-opacity:.4}.core{stroke-width:2.5}
 .tl-s{stroke:var(--tl)}.am-s{stroke:var(--am)}.pu-s{stroke:var(--pu)}.hd-s{stroke:var(--hd)}.wk-s{stroke:var(--wk)}
 .cm-f2{fill:var(--cm);opacity:.3}.tg{fill:var(--pf);stroke:var(--cm);stroke-width:1.2}.hl{fill:var(--cm);fill-opacity:.25}.cm{fill:var(--cm)}.cm-s{stroke:var(--cm)}
-.scr{fill:var(--sc);stroke:var(--ps);stroke-width:1}.card{fill:var(--pf);stroke:var(--ps);stroke-width:1.5}
-.notch{fill:var(--ps)}
-svg.light .bf{fill-opacity:.35}
-.trk{fill:var(--ps)}.bf{fill:var(--mu);fill-opacity:.6;transform-box:fill-box;transform-origin:left center}.b0{transform:scaleX(0)}
+.card{fill:var(--sc);stroke:var(--ps);stroke-width:1.5}
 .an{animation-duration:${T}s;animation-iteration-count:infinite;animation-timing-function:ease-in-out}
 .hide{opacity:0}
-.wkf{fill:var(--wk)}.tlf{fill:var(--tl)}.amf{fill:var(--am)}.puf{fill:var(--pu)}.hdf{fill:var(--hd)}
 .spin{transform-box:fill-box;transform-origin:center;animation:sp .96s steps(8) infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 .arc{fill:none;stroke:var(--tl);stroke-width:1.8;stroke-linecap:round}.a2{animation:pg 1.8s ease-in-out infinite}
 @keyframes pg{0%,100%{opacity:.45}50%{opacity:1}}
-.cap{opacity:.42}
-@media (prefers-reduced-motion:reduce){*{animation:none!important}.cap{opacity:1}}
+.rm{display:none}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm{display:inline}}
 ${css.join("\n")}
 `;
 
 const LABEL = {
-  one: "All of it on one box: the laptop's bmesh serve embeds the NATS hub. The coordinator starts two leads, the box's cap; task-1's xcode check runs on the same box; task-2 queues one too and waits on the hub while the routine is busy, then runs once it's free, and lands first; the freed slot starts task-3, which depends on task-1, so the coordinator holds it until task-1 lands, then releases it; each land moves the checkout and is pushed to the phone",
-  demo: "Three boxes share one NATS hub on hub-box, and only bmesh talks to it. One workflow, end to end: the coordinator starts a lead on every box; task-1's check that needs macOS runs on the laptop and its result comes back; task-2's question reaches the phone; the coordinator holds task-1 until task-3 has landed, then releases it; task-1 lands, then task-2, each reported to the coordinator and the phone, each land moving its own box's checkout, and bmesh sync carries the last to build-box and the laptop",
-  build: "Every box builds at once: the leads on build-box, hub-box and the laptop start one after another and keep running, each in its own git worktree",
-  coordinate: "The coordinator on hub-box starts a lead on each box in turn, then listens; it holds task-1, which stops where it is, until task-3 has landed, then releases it, and build-box's bmesh serve wakes task-1",
-  route: "task-1 queues an xcode job that needs macOS; it waits on the NATS hub until the laptop's bmesh serve takes it and runs routine.xcode, and the result comes back to task-1",
-  push: "When a lead is done, asks or is blocked, its event goes through the hub to hub-box's bmesh serve, which pushes it to your phone with ntfy",
-  level: "task-1 lands and moves build-box's checkout; the coordinator runs bmesh sync, which levels hub-box and sends level jobs; the asleep laptop's waits on the hub, and it levels when it wakes and holds a plugins commit for approval",
+  one: "All of it on one box: the laptop's bmesh serve runs the hub on loopback. You start two leads, the box's cap; app-012's xcode check runs on the same box; app-013 queues one too and waits on the hub while the routine is busy, then runs once it's free, and lands first; the freed slot starts app-014, which builds on app-012, so you hold it until app-012 lands, then release it; each land moves the checkout and shows on the console",
+  demo: "Three boxes share one hub, inside hub-box's bmesh serve: SQLite behind HTTP and one SSE stream. One workflow, end to end: from the laptop you start api-007 on build-box and app-012 on hub-box, each a box command through the hub; app-012's check that needs macOS runs on build-box and its result comes back; api-007's question reaches you and the console; you hold app-012 until api-007 has landed, then release it; app-012 lands, and repo.landed levels build-box's and the laptop's checkouts",
+  build: "Every box builds at once: the leads on build-box and hub-box start one after another and keep running, each in its own git worktree, with executors under them",
+  coordinate: "From the laptop you start a lead on build-box, then one on hub-box, each a job on that box's queue in the hub, run by its bmesh serve; you hold app-012, which stops where it is, until api-007 has landed, then release it, and hub-box's bmesh serve wakes app-012",
+  route: "app-012 on hub-box queues an xcode job that needs macOS; it waits on the hub until build-box, the Mac, takes it with its bmesh serve and runs routine.xcode, and the result comes back to app-012",
+  push: "Every event goes into the hub and out over its one live stream: api-007 asking, app-012 blocked and an approval the laptop filed each reach the console that hub-box's bmesh serve serves",
+  level: "app-012 lands on hub-box and moves its checkout; repo.landed goes through the hub to build-box, which levels at once; the laptop, asleep, catches up when it wakes, levels its app checkout and holds its plugins checkout until you approve it with bmesh box approve, which reads the approval key in the Keychain",
 };
 const body = [
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HT}" width="${WIDTH}" height="${HT}" class="dark" role="img" aria-label="${esc(LABEL[VARIANT]).replace(/"/g, "&quot;")}">`,
@@ -858,13 +839,13 @@ const body = [
   `<style>${style}</style>`,
   ...(ONE
     ? [panel("h"), head("h", "laptop", "single box", "macOS"),
-      `<path class="ln" d="${pd(W_.svUp("h"))} ${lane(svLane("h"), [1, 4], ROWX("h"))}"/>`,
+      `<path class="ln" d="${pd(W_.svUp("h"))} ${lane(svLane("h"), [1, 2, 3, 4, 5], ROWX("h"))}"/>`,
       `<path class="ln" d="${pd(W_.clUp("h"))} ${lane(clLane("h"), [0, 1, 2, 3], ROWX("h") + ROWW)}"/>`,
-      `<path class="ln" d="${pd(W_.ntfy)}"/>${text(PH.x - 30, NTY + 15, "ntfy", "s13 mu", 'text-anchor="end"')}`,
-      cmp(NH, "NATS hub", 'embedded in <tspan class="m13">bmesh serve</tspan>'), serveOf("h", []), cmdsOf("h", []),
+      `<path class="ln" d="${pd(W_.con)}"/>${text(CON.x - 30, NTY + 15, "SSE", "s13 mu", 'text-anchor="end"')}`,
+      cmp(NH, "hub", 'on loopback, in <tspan class="m13">bmesh serve</tspan>'), serveOf("h", []), cmdsOf("h", []),
       ...Object.values(O).map(row)]
     : [...bb, ...hb, ...wires, ...bbIn, ...hbIn, ...lpG]),
-  ...litW, ...glows, ...parks, ...(PHONE ? ph : []), ...out,
+  ...litW, ...glows, ...parks, ...(CONSOLE ? cn : []), ...out,
   `</svg>\n`,
 ].join("\n");
 
