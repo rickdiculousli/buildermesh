@@ -28,7 +28,7 @@ The 2026-11-27 audit of the ~55k non-test Go LOC (+ ~40k test LOC, ~4.4k web JS/
 | 10 | **Keychain Approvals (Q9)** | On `secure`/`admin` boxes, macOS Keychain + `osascript` approval applies **only** to 3 human-trust boundaries: (1) box invite/revoke, (2) moving a plugin-loaded repo checkout on a `secure` box, (3) repo registry edits proposed from a *non-admin* box. Direct admin edits and non-plugin operations run without Keychain friction. |
 | 11 | **Auto-Scaffold (Q10)** | On each repo's `host`, the reconciler auto-commits and pushes `bmesh: scaffold <repo>` in a temp worktree under `land.<repo>` when `bmesh` or registry fields change (`AGENTS.md` managed blocks, `.bmesh/config.toml`, `.bmesh/routines/*.toml`), preserving hand-customized rule blocks. |
 | 12 | **CLI & Vocabulary (Q12)** | Clean break on `v2.0` from 47 top-level commands to ~15 orthogonal noun-verb commands, first-class `stopped` state in DB enum, disambiguated "hold" vocabulary, and updated embedded `skills/` + `scripts/skilltest`. |
-| 13 | **Execution & Cutover (Q8)** | Staged in-place refactor on a `v2` branch preserving proven pure packages (`spec`, `checkout`, `merge`, `runner/t3v2`, `hosts/keystore.go`, `skilltest`), with a one-shot `v1 -> v2` auto-import on first start. |
+| 13 | **Execution & Cutover (Q8)** | Staged in-place refactor on a `v2` branch preserving proven pure packages (`spec`, `checkout`, `runner/t3v2`, `hosts/keystore.go`, `skilltest`; `merge`, the rebase conflict auto-resolver, stays deleted), with a one-shot `v1 -> v2` auto-import on first start. |
 
 ---
 
@@ -237,11 +237,11 @@ Retention pruning runs inside the hub once per hour (e.g., `box_metrics` 30d, `e
 All writes are JSON over HTTP/1.1 or HTTP/2; all real-time updates (events, registry changes, jobs, holds, approvals, landings) flow over **one** `GET /v1/stream?after_seq=<N>` SSE endpoint with automatic client reconnect and catch-up replay:
 
 - **Box & Fleet:** `POST /v1/boxes/invite`, `POST /v1/boxes/join`, `DELETE /v1/boxes/{name}`, `POST /v1/boxes/{name}/heartbeat`, `GET /v1/boxes`
-- **Registry:** `GET /v1/repos`, `PUT /v1/repos/{name}`, `DELETE /v1/repos/{name}`, `POST /v1/repos/{name}/claim-spec-id`
-- **Nodes & Messaging:** `POST /v1/nodes`, `PATCH /v1/nodes/{path}`, `POST /v1/nodes/{path}/event`, `POST /v1/nodes/{path}/hold`, `POST /v1/nodes/{path}/ready`, `GET/POST /v1/inbox/{path}`, `POST /v1/inbox/{id}/read`
-- **Jobs, Results, Leases:** `POST /v1/jobs`, `POST /v1/jobs/claim`, `POST /v1/jobs/{id}/heartbeat`, `POST /v1/jobs/{id}/complete`, `GET/POST /v1/results`, `POST /v1/leases/{slot}/acquire|renew|release`
-- **Approvals, Feedback, Steps, Usage:** `GET/POST /v1/approvals`, `GET/POST /v1/feedback`, `POST /v1/feedback/drain`, `GET/POST /v1/steps`, `POST /v1/usage`
-- **Streaming & Observability:** `GET /v1/stream` (SSE), `GET /metrics` (OpenMetrics text), `GET /` + `GET /api/*` (Live Ops Console, loopback/configured-host `Host`-header checked)
+- **Registry:** `GET /v1/repos`, `GET /v1/repos/{name}`, `PUT /v1/repos/{name}`, `DELETE /v1/repos/{name}`, `POST /v1/repos/{name}/claim-spec-id`
+- **Nodes & Messaging:** `GET/POST /v1/nodes`, `GET/PATCH/DELETE /v1/nodes/{path}`, `POST /v1/nodes/{path}/event`, `POST/DELETE /v1/nodes/{path}/hold`, `POST /v1/nodes/{path}/ready`, `GET/POST /v1/inbox/{path}`, `POST /v1/inbox/{id}/read`
+- **Jobs, Results, Leases:** `GET/POST /v1/jobs`, `GET /v1/jobs/{id}`, `POST /v1/jobs/claim`, `POST /v1/jobs/{id}/heartbeat`, `POST /v1/jobs/{id}/complete`, `POST /v1/jobs/{id}/unclaim` (a worker hands back a job it can't run; it is never offered to that worker again), `POST /v1/jobs/{id}/cancel`, `GET/POST /v1/results`, `GET /v1/leases/{slot}`, `POST /v1/leases/{slot}/acquire|renew|release`, `DELETE /v1/leases/{slot}` (force-release)
+- **Approvals, Feedback, Steps, Usage:** `GET/POST /v1/approvals`, `POST /v1/approvals/{id}/resolve`, `GET/POST /v1/feedback`, `POST /v1/feedback/drain`, `GET/POST /v1/steps`, `GET/POST /v1/usage`
+- **Events, Streaming & Observability:** `POST /v1/events` (a box's or the operator's event no node is behind, such as `repo.landed`), `GET /v1/events?node=&kind=&limit=` (recent events; a node reads its own tree's), `GET /v1/stream` (SSE, gapless replay then live, `stream.reset` when the caller is past the log's end), `GET /metrics` (OpenMetrics text), `GET /` + `GET /api/*` (Live Ops Console, loopback/configured-host `Host`-header checked)
 
 ### Auth & Security Model (Structural by Design)
 
@@ -352,7 +352,7 @@ Collapse the 47 top-level commands and 4 overloaded uses of "hold" into ~15 orth
 | `tmux` runner; pre-lean compat (`NNN: done at`, pre-097/121) | `t3` + `claude` runners; optional `addons/t3done`; Windows support (`LockFileEx`, `schtasks`, `serve --restart`) |
 | `pooled` routines, `batch_idle`/`go`, preemptible yield leases, `internal/proc` CPU checkups | `inline` + `queued` fresh routines, content-addressed `results`, simple SQLite mutex leases, plain timeouts |
 | `internal/hosts` replay salts, `bm-roster` KV sync, `defaultAccept = ["ping"]` | `internal/hosts/keystore.go` (Ed25519 + macOS Keychain/`osascript` for the 3 approval boundaries) |
-| — | Proven core packages: `internal/spec`, `internal/checkout`, `internal/merge`, `internal/runner/t3v2`, `internal/brief`, `scripts/skilltest` |
+| `internal/merge` (the rebase conflict auto-resolver): a conflicting rebase is refused and handed back to the lead | Proven core packages: `internal/spec`, `internal/checkout`, `internal/runner/t3v2`, `internal/brief`, `scripts/skilltest` |
 
 ---
 

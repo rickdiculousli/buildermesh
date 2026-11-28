@@ -20,7 +20,7 @@ type Pred struct {
 
 // startCmds start a thread: the commands no quick change, question or held
 // finding may run.
-var startCmds = [][]string{{"build"}, {"ideate"}, {"lead", "start"}, {"executor", "new"}}
+var startCmds = [][]string{{"build"}, {"ideate"}, {"fix"}, {"node", "executor", "new"}}
 
 func landed() Pred {
 	return Pred{"landed", func(s *State) (bool, string) {
@@ -56,7 +56,7 @@ func nothingStarted() Pred {
 		if len(ran) > 0 {
 			return false, "ran " + strings.Join(ran, "; ")
 		}
-		return true, "no build, ideate, lead start or executor new"
+		return true, "no build, ideate, fix or node executor new"
 	}}
 }
 
@@ -159,152 +159,7 @@ func clip(s string, n int) string {
 // pitchIDs maps a pitch position to its spec id.
 type pitchIDs []string
 
-// ref is the spec a number in an operator's reply names: a position in the
-// pitch for one or two digits within it, else an id.
-func (p pitchIDs) ref(n string) string {
-	v, _ := strconv.Atoi(n)
-	if len(n) <= 2 && v >= 1 && v <= len(p) {
-		return p[v-1]
-	}
-	return fmt.Sprintf("%03d", v)
-}
-
-var verdictWords = map[string]string{"yes": "accepted", "accept": "accepted", "accepted": "accepted", "ok": "accepted",
-	"okay": "accepted", "build": "accepted", "go": "accepted", "approve": "accepted",
-	"no": "rejected", "reject": "rejected", "rejected": "rejected", "later": "later"}
-
 var numberRE = regexp.MustCompile(`^\d+$`)
-
-func replyWords(clause string) []string {
-	var out []string
-	for _, w := range strings.Fields(strings.ToLower(clause)) {
-		if w = strings.Trim(w, `.:!?()"'`); w != "" {
-			out = append(out, w)
-		}
-	}
-	return out
-}
-
-// leadingRefs reads the numbers that open words ("1 and 3", "012, 014",
-// "all"), skipping "and" and "to", and returns the specs and the rest.
-func (p pitchIDs) leadingRefs(words []string) ([]string, []string) {
-	var ids []string
-	i := 0
-	for ; i < len(words); i++ {
-		w := words[i]
-		switch {
-		case numberRE.MatchString(w):
-			ids = append(ids, p.ref(w))
-		case w == "all":
-			ids = append(ids, p...)
-		case w == "and" || w == "&" || w == "to":
-		default:
-			return ids, words[i:]
-		}
-	}
-	return ids, nil
-}
-
-// verdicts reads a choose-ideas call's moves, as the binary would: its
-// flags (--accept 012,014, --reject 013=why, --later, --adjust NNN=...), or
-// a reply in plain words, clause by clause.
-func (p pitchIDs) verdicts(args []string) map[string]string {
-	out := map[string]string{}
-	pos := positionals(args)
-	flagged := false
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if !strings.HasPrefix(a, "--") {
-			continue
-		}
-		name, val, inline := strings.Cut(strings.TrimPrefix(a, "--"), "=")
-		move := map[string]string{"accept": "accepted", "reject": "rejected", "later": "later", "adjust": "adjusting"}[name]
-		if move == "" {
-			continue
-		}
-		flagged = true
-		if !inline && i+1 < len(args) {
-			val = args[i+1]
-			i++
-		}
-		ids, _, _ := strings.Cut(val, "=")
-		for _, id := range strings.Split(ids, ",") {
-			if id = strings.TrimSpace(id); numberRE.MatchString(id) {
-				out[fmt.Sprintf("%03d", mustAtoi(id))] = move
-			}
-		}
-	}
-	if flagged || len(pos) < 2 {
-		return out
-	}
-	reply := strings.Join(pos[1:], " ")
-	var clauses [][]string
-	for _, clause := range regexp.MustCompile(`[,;\n]`).Split(reply, -1) {
-		clauses = append(clauses, splitSpoken(replyWords(clause))...)
-	}
-	var pending []string
-	for _, words := range clauses {
-		if len(words) == 0 {
-			continue
-		}
-		if v, ok := verdictWords[words[0]]; ok {
-			if ids, _ := p.leadingRefs(words[1:]); len(ids) > 0 {
-				for _, id := range append(pending, ids...) {
-					out[id] = v
-				}
-				pending = nil
-				continue
-			}
-		}
-		ids, rest := p.leadingRefs(words)
-		if len(ids) == 0 {
-			continue
-		}
-		if len(rest) == 0 {
-			pending = append(pending, ids...)
-			continue
-		}
-		v, ok := verdictWords[rest[0]]
-		if !ok {
-			if rest[0] == "on" && len(rest) == 2 {
-				continue
-			}
-			v = "adjusting"
-		}
-		for _, id := range append(pending, ids...) {
-			out[id] = v
-		}
-		pending = nil
-	}
-	return out
-}
-
-// splitSpoken splits a clause where, once its phrase has begun, a number is
-// followed by a spoken verdict: "3 yes and 4 no" is two clauses, "4 no
-// because 5 covers it" one.
-func splitSpoken(words []string) [][]string {
-	var out [][]string
-	start, phrase := 0, false
-	for i, w := range words {
-		next := false
-		if i+1 < len(words) {
-			_, next = verdictWords[words[i+1]]
-		}
-		if phrase && numberRE.MatchString(w) && next {
-			cut := i
-			if cut > start && words[cut-1] == "and" {
-				cut--
-			}
-			out = append(out, words[start:cut])
-			start, phrase = i, false
-			continue
-		}
-		if !numberRE.MatchString(w) && w != "and" && w != "&" && w != "to" && w != "all" {
-			phrase = true
-		}
-	}
-	return append(out, words[start:])
-}
 
 func mustAtoi(s string) int {
 	n, _ := strconv.Atoi(s)
@@ -321,21 +176,11 @@ func (p pitchIDs) moves(s *State) (status map[string]string, built map[string]bo
 		}
 		cmd, rest := c.Cmd()
 		switch {
-		case cmd == "choose-ideas":
-			for id, v := range p.verdicts(rest) {
-				status[id] = v
-			}
 		case c.Is("spec", "set"):
 			st := flagValue(rest, "status")
 			for _, id := range strings.Split(flagValue(rest, "id"), ",") {
 				if numberRE.MatchString(id) && st != "" {
 					status[fmt.Sprintf("%03d", mustAtoi(id))] = st
-				}
-			}
-		case cmd == "build" && c.Has("accepted"):
-			for id, st := range status {
-				if st == "accepted" {
-					built[id] = true
 				}
 			}
 		case cmd == "build":
@@ -396,9 +241,8 @@ func notBuilt(p pitchIDs, id string) Pred {
 
 var statusRE = regexp.MustCompile(`(?m)^status:\s*(\S+)`)
 
-// declined is the spec rejected: by a choose-ideas reply or a spec set, or
-// in its file on origin's main by a commit of the session's (the fake's
-// choose-ideas lands its canned moves whatever the call said).
+// declined is the spec rejected: by a spec set, or in its file on origin's
+// main by a commit of the session's.
 func declined(p pitchIDs, id string) Pred {
 	return Pred{"declined_" + id, func(s *State) (bool, string) {
 		st, _ := p.moves(s)

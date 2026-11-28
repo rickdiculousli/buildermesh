@@ -1,6 +1,6 @@
 # A round
 
-`bmesh ideate <repo>`, watched as its `next:` says; give the pitch as it arrives. One idea of theirs to spec at length: `bmesh ideate <repo> --idea --context -`.
+`bmesh ideate <repo>` prints the round's node and its threads. A thread's pitch is its `done` line: `bmesh status <round path>` lists the threads, and `bmesh status <thread path>` shows each one's. Give the pitch as it arrives. One idea of theirs to spec at length: `bmesh ideate <repo> --idea --context -`.
 
 Map their answer to the newest pitch they saw:
 

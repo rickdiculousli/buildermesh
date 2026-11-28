@@ -1,12 +1,12 @@
 {
-  "description": "Opens every session with one line saying which box it runs on and who else is on the mesh (bmesh hosts --here: one file the daemon writes, never the hub), then, when this box's bmesh is behind main, its update waits on bmesh update, or upgrade notes are pending, the line saying so (bmesh update --notice: files on this box, never the network). Silent without bmesh, without [hosts] and with a current binary, or before the daemon's first check.",
+  "description": "Opens every session with one line saying which box it runs on and who else is on the mesh (bmesh box here: one file the daemon writes, never the hub), then, when this box's bmesh is behind, the line saying so (bmesh update --notice: a file on this box, never the network). Silent without bmesh, on a box bmesh init hasn't set up, and with a current binary.",
   "hooks": {
     "SessionStart": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "command -v bmesh >/dev/null 2>&1 && { bmesh hosts --here; bmesh update --notice 2>/dev/null; }; exit 0",
+            "command": "command -v bmesh >/dev/null 2>&1 && { bmesh box here; bmesh update --notice 2>/dev/null; }; exit 0",
             "timeout": 10
           }
         ]

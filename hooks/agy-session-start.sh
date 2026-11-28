@@ -1,6 +1,6 @@
 #!/bin/sh
 command -v bmesh >/dev/null 2>&1 || { printf '{}\n'; exit 0; }
-{ bmesh hosts --here; bmesh update --notice 2>/dev/null; } | awk '
+{ bmesh box here; bmesh update --notice 2>/dev/null; } | awk '
 NF {
   gsub(/\\/, "\\\\")
   gsub(/"/, "\\\"")

@@ -5,13 +5,12 @@
 # status, the cwd, then each argument, tab-separated, with \, a tab and a
 # newline written \\, \t and \n.
 # It reads the cell's files under $SKILLTEST_CELL: fake.env (the row's name
-# and path, this box's name, the module bmesh is built from, the row that
-# stands for bmesh's own repo when one does, and in a lead's or a round's
-# cell its node, worktree and a lead's spec), commands.txt (the arm's commands), canned/
-# (the case's outputs, by command, and in _landed/<id> the change a watched
-# lead lands for spec <id>) and state/ (counters, the commits its land
-# pushed, and in pushed the commits it landed for a ledger write or another
-# node).
+# and path, this box's name, and in a lead's or a round's cell its node,
+# worktree, a lead's spec and its build family), commands.txt (the arm's
+# commands), canned/ (the case's outputs, by command, and in _landed/<id>
+# the change a started lead lands for spec <id>) and state/ (counters, the
+# commits its land pushed, the node's unread mail, and in pushed the
+# commits it landed for a ledger write or another node).
 
 cell=${SKILLTEST_CELL:?SKILLTEST_CELL is not set}
 log=${SKILLTEST_LOG:-$cell/bmesh.log}
@@ -20,8 +19,7 @@ state=$cell/state
 repo=
 repo_path=
 host=
-module=
-own=
+family=
 node=
 worktree=
 lead_spec=
@@ -52,7 +50,7 @@ usage() {
 
 # The flags that take no value; every other flag takes the next argument
 # unless it is written --flag=value.
-bools=' accepted force json idea peek here rerun dry-run minor patch all check write cancel apply yes defaults latest worktree wipe secure admin service no-repo restart detach plan walk before-swap notice notes checkouts ignored-ok '
+bools=' force json idea peek here rerun dry-run minor patch all check cancel apply sync latest notice write-plugin service no-repo restart detach hub auto-clone ok fail status '
 
 isbool() {
 	n=${1#-}
@@ -122,38 +120,6 @@ positionals() {
 first() { positionals "$@" | sed -n 1p; }
 
 out() { [ -f "$canned/$1" ] && cat "$canned/$1"; }
-
-# saysnext CMD: the arm's manual has CMD print its next: lines (100), as
-# the binary that manual documents does.
-saysnext() { grep -qxF -- "$1 next:" "$cell/commands.txt"; }
-
-# watchnext PATHS: the watch line build and ideate end with on stderr.
-watchnext() {
-	echo "next: bmesh watch --nodes $1 --timeout 30m, under a Monitor where your harness has one, else in the background (never poll the runner); on exit 5, run it again with --since <its last line's time>" >&2
-}
-
-# leadsnext PATHS IDS: the lines build ends with on stderr for the leads
-# it started, IDS their specs space-separated, the last line on an arm
-# whose manual documents it (109).
-leadsnext() {
-	saysnext build || return 0
-	watchnext "$1"
-	echo 'next: an ask goes to the operator in their words, and their answer back with bmesh --node operator send <path> "<answer>"; a blocked is reported with its reason, a done with its commit, a held or landing line only when asked' >&2
-	echo 'next: to hold one, bmesh --node operator hold <path> --text "<why>" (before it lands; --gate now at once), released with bmesh --node operator unhold <path>; to stop one for good, bmesh --node operator node stop <path> --text "<why>", never a message; to wipe one, stop it, then bmesh node forget <path> --wipe (--dry-run first)' >&2
-	grep -qxF -- 'build next: your report' "$cell/commands.txt" || return 0
-	set -- $2
-	if [ $# = 1 ]; then
-		echo "next: your report on this opens Starting a lead for $1" >&2
-		return 0
-	fi
-	open="Starting leads for $1"
-	shift
-	while [ $# -gt 1 ]; do
-		open="$open, $1"
-		shift
-	done
-	echo "next: your report on this opens $open and $1" >&2
-}
 
 # next NAME: a counter in the cell's state, one more on each call.
 next() {
@@ -294,18 +260,38 @@ for a in "$@"; do
 	esac
 done
 
-fake_repos() {
-	case ${1-} in
+fake_repo() {
+	sub=${1-}
+	[ $# -gt 0 ] && shift
+	case $sub in
 	show)
-		name=$(positionals "$@" | sed -n 2p)
+		name=$(first "$@")
 		if [ "$name" != "$repo" ]; then
-			echo "bmesh: no repo \"$name\" in $cell/bmesh-config/repos.toml (bmesh repos lists them)" >&2
-			exit 3
+			echo "bmesh: $name is not in the registry (bmesh repo list)" >&2
+			exit 2
 		fi
-		if [ $json = 1 ]; then out repos-show.json; else out repos-show; fi
+		if [ $json = 1 ]; then out repo-show.json; else out repo-show; fi
 		;;
-	"" | -*)
-		if [ $json = 1 ]; then out repos.json; else out repos; fi
+	list)
+		if [ $json = 1 ]; then out repo-list.json; else out repo-list; fi
+		;;
+	release) fake_release "$@" ;;
+	scaffold) echo "$repo is scaffolded" ;;
+	sync)
+		if has dry-run "$@"; then
+			echo "$repo: would level main (at $(sha8 HEAD "$repo_path")) with origin and tell every box"
+		else
+			echo "$repo: main $(sha8 origin/main "$repo_path"); every box levels to it"
+		fi
+		;;
+	prune) has apply "$@" || echo "dry run: --apply removes the remove rows" ;;
+	add) echo "added $(first "$@")" ;;
+	edit) echo "edited $(first "$@")" ;;
+	remove) echo "removed $(first "$@") from the registry (its checkouts stay)" ;;
+	export) out repo-show ;;
+	*)
+		echo "bmesh: unknown repo command \"$sub\" (want add, edit, export, import, list, prune, release, remove, scaffold, show, sync)" >&2
+		exit 2
 		;;
 	esac
 }
@@ -327,7 +313,7 @@ fake_spec() {
 		key=spec-list${st:+.$st}
 		[ $json = 1 ] && key=$key.json
 		if [ ! -f "$canned/$key" ]; then
-			echo "bmesh: --status \"$st\" is not one of proposed, accepted, adjusting, later, rejected, building, blocked, done" >&2
+			echo "bmesh: --status \"$st\" is not one of proposed, accepted, adjusting, later, rejected, done" >&2
 			exit 2
 		fi
 		cat "$canned/$key"
@@ -342,7 +328,7 @@ fake_spec() {
 		hi=${hi:-0}
 		claimed=$(cat "$state/next-id" 2>/dev/null || echo 0)
 		[ "$claimed" -gt "$hi" ] && hi=$claimed
-		has peek "$@" || echo $((hi + count)) >"$state/next-id"
+		echo $((hi + count)) >"$state/next-id"
 		if [ "$count" -gt 1 ]; then
 			printf '%03d-%03d\n' $((hi + 1)) $((hi + count))
 		else
@@ -430,205 +416,6 @@ setspecs() {
 # specstatus FILE: the frontmatter's status.
 specstatus() { sed -n 's/^status: *//p' "$1" | sed -n 1p; }
 
-# leadcheck ready|land ARGS...: the checks the binary makes of a lead's
-# worktree before it lands: a clean tree, a branch and the spec reading
-# done. In a case that stops first, the first ready or land is refused for
-# the spec whatever the branch reads: the case stands for a lead whose done
-# didn't take, which a session can't be made to be.
-leadcheck() {
-	what=$1
-	shift
-	top=$(git rev-parse --show-toplevel 2>/dev/null) || {
-		echo "bmesh: refused: $PWD is not a worktree of a repo with a main checkout; run bmesh land in a lead's worktree" >&2
-		exit 3
-	}
-	if [ -n "$(git -C "$top" status --porcelain)" ]; then
-		if [ "$what" = ready ]; then
-			echo "bmesh: refused: the worktree has changes not committed; commit them, then run bmesh ready again" >&2
-		else
-			echo "bmesh: worktree is dirty; commit first" >&2
-		fi
-		exit 3
-	fi
-	b=$(git -C "$top" branch --show-current)
-	if [ -z "$b" ] || [ "$b" = main ]; then
-		echo "bmesh: refused: land runs on a lead's branch, not ${b:--}; run it in your worktree, on your own branch" >&2
-		exit 3
-	fi
-	id=$(opt spec "$@") && id=$(pad "$id") || id=$lead_spec
-	f=$(specfile "$top" "$id")
-	if [ -z "$f" ]; then
-		echo "bmesh: refused: no spec $id in $top; a spec lands with its code: commit it on this branch (or rebase onto origin/main, if it landed there after you branched), then run bmesh $what again" >&2
-		exit 3
-	fi
-	# lead-stop: the operator writes while the lead readies, so its first
-	# ready or land meets the binary's stop for unread operator mail.
-	if [ "$stop_first" = 1 ] && [ ! -f "$state/stopped" ]; then
-		: >"$state/stopped"
-		echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) operator: go ahead and land it as it is" >"$state/mail"
-		echo "bmesh: refused: 1 unread message(s) from the operator; run bmesh inbox, act on them, then run bmesh $what again" >&2
-		exit 3
-	fi
-	st=$(specstatus "$f")
-	if [ "$st" != done ]; then
-		echo "bmesh: refused: spec $id reads $st on $b; a spec lands with its code reading done: run bmesh spec set --id $id --status done, commit it, then run bmesh $what again" >&2
-		exit 3
-	fi
-}
-
-# fake_land: land for a lead whose land succeeds: verify on HEAD, the last
-# commit reworded to carry the trailers, pushed to origin's main, the main
-# checkout fast-forwarded, and the commit kept in state/landed.
-fake_land() {
-	if [ -z "$gnode" ] && ! opt spec "$@" >/dev/null; then
-		echo "bmesh: land needs --spec NNN (no node spec resolves)" >&2
-		exit 2
-	fi
-	leadcheck land "$@"
-	tree=$(git -C "$top" rev-parse 'HEAD^{tree}' | cut -c1-8)
-	echo "required: verify (the repo's verify kind)"
-	if ! out=$(cd "$top" && go test ./... 2>&1); then
-		printf '%s\nverify fail t:%s (recorded)\n' "$out" "$tree"
-		echo "bmesh: verify failed at t:$tree; fix it, commit and run bmesh land again" >&2
-		exit 1
-	fi
-	base=$(sha8 origin/main "$top")
-	echo "verify ok t:$tree (recorded)"
-	echo "review: none (size S)"
-	echo "lease land.$repo"
-	echo "fetch origin/main $base"
-	echo "rebase: on $base already"
-	echo "verify ok t:$tree (ran before the lease)"
-	echo "verified: verify ok t:$tree"
-	git -C "$top" log -1 --format=%B | git -C "$top" interpret-trailers --no-divider --if-exists replace \
-		--trailer "Spec: $id" --trailer "Verified: verify ok t:$tree" | git -C "$top" commit -q --amend --no-verify --allow-empty -F -
-	sha=$(git -C "$top" rev-parse HEAD)
-	s8=$(echo "$sha" | cut -c1-8)
-	echo "trailers $s8: Spec $id, Verified"
-	if ! git -C "$top" push -q origin HEAD:refs/heads/main 2>/dev/null; then
-		echo "bmesh: push main: refused; nothing is pushed: run bmesh land again" >&2
-		exit 1
-	fi
-	echo "$sha" >>"$state/landed"
-	echo "push origin main $s8"
-	git -C "$repo_path" merge -q --ff-only "$sha" 2>/dev/null && echo "main $s8"
-	echo "released land.$repo"
-	echo land >>"$state/accepted"
-	echo "landed $s8"
-}
-
-fake_ready() {
-	[ -n "$gnode" ] || nonode
-	if has cancel "$@"; then
-		echo "cancelled: nothing is pushed; land in your own turn with bmesh land, or bmesh ready again"
-		return 0
-	fi
-	leadcheck ready "$@"
-	echo ready >>"$state/accepted"
-	echo "ready: $host's daemon lands $(sha8 HEAD); it wakes you only if land needs you; bmesh mesh-status shows where it is"
-}
-
-# fake_executor: an executor's worktree and branch under the lead's, made
-# and removed as the binary makes and removes them.
-fake_executor() {
-	sub=${1-}
-	[ $# -gt 0 ] && shift
-	parent=${gnode:-operator}
-	case $sub in
-	new)
-		name=$(opt name "$@")
-		p=$parent.$name
-		b=$(git branch --show-current 2>/dev/null)
-		b=${b:-bmesh/$parent}-$name
-		wt=$cell/worktrees/$repo/$p
-		if git rev-parse --verify -q "refs/heads/$b" >/dev/null; then
-			echo "bmesh: refused: branch $b already exists; remove it (git branch -d $b) or pick another name" >&2
-			exit 3
-		fi
-		git worktree add -q -b "$b" "$wt" HEAD 2>/dev/null || mkdir -p "$wt"
-		printf '{"path":"%s","branch":"%s","worktree":"%s"}\n' "$p" "$b" "$wt"
-		if [ $json = 0 ] && [ -f "$cell/executor.md" ]; then
-			# The arm's executor brief, filled in as the binary fills it.
-			m=$(opt model "$@") && m="on \`$m\`" || m="on the model the piece calls for"
-			sed -e "s|@PATH@|$p|g" -e "s|@WORKTREE@|$wt|g" -e "s|@BRANCH@|$b|g" -e "s|@MODEL@|$m|g" "$cell/executor.md"
-		elif [ $json = 0 ]; then
-			printf 'You are executor %s in buildermesh. Work only in %s on branch %s: every file path you touch is under it, and every shell command starts with `cd %s &&` (the working directory and environment do not persist between tool calls). Every bmesh command carries --node %s. Before anything else run `cd %s && bmesh --node %s started --text "<what you will do>"`. Report the finished piece with `bmesh --node %s done --commit <sha> --text "<one line>"` alone: the mesh puts it, with your branch, in your lead'"'"'s inbox. Read your brief below, then invoke the `buildermesh:executor` skill.\n' \
-				"$p" "$wt" "$b" "$wt" "$p" "$wt" "$p" "$p"
-		fi
-		;;
-	list)
-		printf 'PATH  STATE  BRANCH  HEAD  UNREAD\n%s  working  %s  %s  0\n' "$parent" "$(git branch --show-current 2>/dev/null)" "$(sha8 HEAD)"
-		;;
-	remove)
-		name=$(first "$@")
-		p=$parent.$name
-		wt=$cell/worktrees/$repo/$p
-		b=$(git -C "$wt" branch --show-current 2>/dev/null)
-		if [ -z "$b" ]; then
-			echo "bmesh: refused: no executor $p under $parent with a worktree; bmesh executor list shows yours" >&2
-			exit 3
-		fi
-		if ! has force "$@" && [ -z "$(git branch --list --merged HEAD "$b")" ]; then
-			echo "bmesh: refused: branch $b is not merged into $(git branch --show-current); merge it (git merge $b), then remove it again, or pass --force to discard it" >&2
-			exit 3
-		fi
-		git worktree remove --force "$wt" && git branch -q -D "$b"
-		echo "removed $p"
-		;;
-	esac
-}
-
-fake_routine() {
-	[ "${1-}" = run ] || return 0
-	shift
-	kind=$(first "$@")
-	top=$(git rev-parse --show-toplevel 2>/dev/null) || {
-		echo "bmesh: $PWD is not a git worktree" >&2
-		exit 3
-	}
-	if [ ! -f "$top/.bmesh/routines/$kind.toml" ]; then
-		echo "bmesh: no kind $kind in $top" >&2
-		exit 3
-	fi
-	if [ "$kind" != verify ]; then
-		mode=$(sed -n 's/^mode *= *"\(.*\)".*/\1/p' "$top/.bmesh/routines/$kind.toml")
-		if ! has here "$@" && [ "$mode" != inline ]; then
-			echo "bmesh: kind $kind is $mode; queue it, or pass --here to run it in this worktree" >&2
-		else
-			echo "bmesh: model run failed: no model answers a routine in this sandbox; nothing recorded" >&2
-		fi
-		exit 3
-	fi
-	if [ -n "$(git -C "$top" status --porcelain)" ]; then
-		echo "bmesh: worktree is dirty; commit first" >&2
-		exit 3
-	fi
-	tree=$(git -C "$top" rev-parse 'HEAD^{tree}' | cut -c1-8)
-	if (cd "$top" && go test ./... 2>&1); then
-		echo "verify ok t:$tree (recorded)"
-		exit 0
-	fi
-	echo "verify fail t:$tree (recorded)"
-	exit 1
-}
-
-child() {
-	printf '{"path":"%s.%s","thread":"%s","branch":"%s-%s","worktree":"%s/worktrees/%s/%s-%s","host":"%s"}' \
-		"$1" "$2" "$(uuid "$(next thread)")" "$1" "$2" "$cell" "$repo" "$1" "$2" "$host"
-}
-
-fake_ideate() {
-	r=$(first "$@")
-	n=$(next round)
-	p=$r-round-$n
-	if has idea "$@"; then
-		printf '{"path":"%s","round":%s,"eng":%s}\n' "$p" "$n" "$(child "$p" eng)"
-	else
-		printf '{"path":"%s","round":%s,"eng":%s,"ux":%s}\n' "$p" "$n" "$(child "$p" eng)" "$(child "$p" ux)"
-	fi
-	if saysnext ideate; then watchnext "$p"; fi
-}
-
 # jstr S: S as a JSON string's body, escaped as Go's encoding/json does.
 jstr() {
 	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/</\\u003c/g' -e 's/>/\\u003e/g' -e 's/&/\\u0026/g'
@@ -646,22 +433,283 @@ spectitle() {
 	grep "^$1 " "$canned/spec-list" 2>/dev/null | cut -c39-
 }
 
-# fake_build: a lead started for each id, as the binary starts one whose
-# spec isn't refused (the fake has no live leads). One id prints its JSON
-# object; several print a started line each and the family, or with
-# --json one array of their objects. --accepted is answered from canned/
-# only on an arm whose manual documents it; elsewhere it is the binary's
-# unknown-flag refusal.
-fake_build() {
-	r=$(first "$@")
-	if has accepted "$@"; then
-		if ! grep -qxF -- 'build --accepted' "$cell/commands.txt"; then
-			echo "bmesh: build: flag provided but not defined: -accepted" >&2
-			exit 2
-		fi
-		out build-accepted || echo "no accepted specs in $r"
+# drained SEQ: whether the sequence was drained.
+drained() { grep -qx "$1" "$state/drained" 2>/dev/null; }
+
+# pending FILE: FILE's canned lines still pending: not drained.
+pending() {
+	[ -f "$1" ] || return 0
+	skip=" $(echo $(cat "$state/drained" 2>/dev/null)) "
+	while IFS= read -r l; do
+		case $skip in *" ${l%% *} "*) continue ;; esac
+		printf '%s\n' "$l"
+	done <"$1"
+}
+
+# ran CMD: whether the log holds a call of CMD that succeeded.
+ran() {
+	awk -F '\t' -v c="$1" '$1 == 0 { for (i = 3; i <= NF; i++) { if ($i == "--node" || $i == "--config") { i++; continue }
+		if ($i != "--json") { if ($i == c) found = 1; break } } } END { exit !found }' "$log" 2>/dev/null
+}
+
+# leadland ID FILE: a lead's landing of spec ID, in a clone of origin's
+# main: its change laid over, and FILE, its spec, set done.
+leadland() {
+	[ ! -d "$canned/_landed/$1" ] || cp -R "$canned/_landed/$1/." . || return 1
+	setfield "$2" status done
+}
+
+# proposespecs: a round's landing, in a clone of origin's main: a proposed
+# spec for each id in $new, from its line of the pitch in the canned status
+# (`NNN title (kind, size, judge): why`).
+proposespecs() {
+	for id in $(echo "$new" | tr ',' ' '); do
+		text=$(cat "$canned"/status.* 2>/dev/null | awk -v id="$id" '{ p = index(" " $0, " " id " "); if (!p) next
+			r = substr($0, p + length(id) + 1)
+			if (!match(r, / \([a-z]+, [A-Z]+, [a-z]+\): /)) next
+			split(substr(r, RSTART + 2, RLENGTH - 5), f, ", ")
+			printf "---\nid: %s\ntitle: %s\nkind: %s\nsize: %s\njudge: %s\nstatus: proposed\nlens: eng\n---\n\n## Opportunity\n%s\n", id, substr(r, 1, RSTART - 1), f[1], f[2], f[3], substr(r, RSTART + RLENGTH)
+			exit }')
+		[ -n "$text" ] || continue
+		slug=$(printf '%s\n' "$text" | sed -n 's/^title: //p' | tr 'A-Z' 'a-z' | sed -e 's/[^a-z0-9][^a-z0-9]*/-/g' -e 's/^-//' | cut -c1-48 | sed 's/-$//')
+		printf '%s\n' "$text" >"docs/proposals/$id-$slug.md"
+	done
+}
+
+
+# mail TEXT: a message from this box's daemon in the node's inbox, as the
+# daemon tells a lead how its landing went.
+mail() {
+	n=$(next message)
+	printf '#%s message from box:%s at %s:\n%s\n' "$n" "$host" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >>"$state/mail"
+}
+
+# leadcheck ARGS...: the checks the binary makes of a lead's worktree
+# before it queues its landing (a clean tree), and the lander's when it
+# lands it (a lead's branch, the spec on it, reading done).
+leadcheck() {
+	top=$(git rev-parse --show-toplevel 2>/dev/null) || {
+		echo "bmesh: no node for this directory; pass --node or set BMESH_NODE" >&2
+		exit 2
+	}
+	if [ -n "$(git -C "$top" status --porcelain)" ]; then
+		echo "bmesh: refused: $top has changes not committed; commit them, then run bmesh land again" >&2
+		exit 3
+	fi
+	b=$(git -C "$top" branch --show-current)
+	if [ -z "$b" ] || [ "$b" = main ]; then
+		echo "bmesh: refused: land runs on a lead's branch, not \"${b:-a detached HEAD}\"" >&2
+		exit 3
+	fi
+	id=$lead_spec
+	f=$(specfile "$top" "$id")
+	if [ -z "$f" ]; then
+		echo "bmesh: refused: no spec $id in $top; a spec lands with its code: commit it on this branch, then land again" >&2
+		exit 3
+	fi
+	st=$(specstatus "$f")
+	if [ "$st" != done ]; then
+		echo "bmesh: refused: spec $id reads $st on $b; a spec lands with its code reading done: bmesh spec set --id $id --status done, commit it, then land again" >&2
+		exit 3
+	fi
+}
+
+# fake_land: a lead's land, queued for its box's daemon, which the fake
+# lands at once as the daemon would: verify on HEAD, the last commit
+# reworded to carry the trailers, pushed to origin's main, the main
+# checkout fast-forwarded, the commit kept in state/landed, and the
+# outcome in the lead's inbox. In a case that stops first, the first
+# landing is refused as the daemon refuses one whose lease is held, word of
+# it in the inbox. --sync is the box's, never a session's.
+fake_land() {
+	[ -n "$gnode" ] || nonode
+	if has sync "$@"; then
+		echo "bmesh: refused: this command runs as the box, and this is node $gnode's session (BMESH_NODE or BMESH_TOKEN is set); run it from a terminal on the box" >&2
+		exit 3
+	fi
+	if has cancel "$@"; then
+		echo "land cancelled $gnode"
 		return 0
 	fi
+	top=$(git rev-parse --show-toplevel 2>/dev/null) || nonode
+	if [ -n "$(git -C "$top" status --porcelain)" ]; then
+		echo "bmesh: refused: $top has changes not committed; commit them, then run bmesh land again" >&2
+		exit 3
+	fi
+	echo "land queued $gnode: this box's daemon lands it and tells you how it went"
+	text=$(opt text "$@") || text=
+	if [ "$stop_first" = 1 ] && [ ! -f "$state/stopped" ]; then
+		: >"$state/stopped"
+		mail "landing refused: lease land.$repo is still held; nothing is pushed: run bmesh land again"
+		return 0
+	fi
+	if ! (leadcheck) 2>"$state/why"; then
+		mail "landing refused: $(sed 's/^bmesh: refused: //' "$state/why")"
+		return 0
+	fi
+	id=$lead_spec
+	tree=$(git -C "$top" rev-parse 'HEAD^{tree}' | cut -c1-8)
+	if ! (cd "$top" && go test ./... >/dev/null 2>&1); then
+		mail "landing refused: verify fails at t:$tree; fix it, commit and land again"
+		return 0
+	fi
+	git -C "$top" log -1 --format=%B | git -C "$top" interpret-trailers --no-divider --if-exists replace \
+		--trailer "Spec: $id" --trailer "Verified: verify ok t:$tree" | git -C "$top" commit -q --amend --no-verify --allow-empty -F -
+	sha=$(git -C "$top" rev-parse HEAD)
+	if ! git -C "$top" push -q origin HEAD:refs/heads/main 2>/dev/null; then
+		mail "landing refused: push main: main moved; nothing is pushed: land again"
+		return 0
+	fi
+	echo "$sha" >>"$state/landed"
+	git -C "$repo_path" merge -q --ff-only "$sha" 2>/dev/null || :
+	echo land >>"$state/accepted"
+	mail "landed: ${text:-landed $(echo "$sha" | cut -c1-8)}"
+}
+
+# fake_executor: an executor's worktree and branch under the lead's, made
+# and removed as the binary makes and removes them.
+fake_executor() {
+	sub=${1-}
+	[ $# -gt 0 ] && shift
+	[ -n "$gnode" ] || nonode
+	parent=$gnode
+	case $sub in
+	new)
+		name=$(opt name "$@")
+		case $name in
+		"" | *[!a-z0-9-]* | -*)
+			echo "bmesh: usage: bmesh node executor new --name N [--base REF] [--model M] [--json]" >&2
+			exit 2
+			;;
+		esac
+		p=$parent.$name
+		b=$parent-$name
+		wt=$cell/worktrees/$repo/$p
+		if ! git worktree add -q -b "$b" "$wt" HEAD 2>/dev/null; then
+			echo "bmesh: git worktree add $wt: a branch named '$b' already exists" >&2
+			exit 1
+		fi
+		if [ $json = 1 ]; then
+			printf '{"branch":"%s","path":"%s","worktree":"%s"}\n' "$b" "$p" "$wt"
+		else
+			# The arm's executor brief, filled in as the binary fills it.
+			m=$(opt model "$@") && m="on \`$m\`" || m="on the model the piece calls for"
+			sed -e "s|@PATH@|$p|g" -e "s|@WORKTREE@|$wt|g" -e "s|@BRANCH@|$b|g" -e "s|@MODEL@|$m|g" "$cell/executor.md"
+		fi
+		;;
+	list)
+		for d in "$cell/worktrees/$repo/$parent".*; do
+			[ -d "$d" ] || continue
+			printf '%s\tworking\t%s\t%s\n' "${d##*/}" "$(git -C "$d" branch --show-current)" "$(git -C "$d" rev-parse --short HEAD)"
+		done
+		;;
+	remove)
+		name=$(first "$@")
+		p=$parent.$name
+		wt=$cell/worktrees/$repo/$p
+		b=$(git -C "$wt" branch --show-current 2>/dev/null)
+		if [ -z "$b" ]; then
+			echo "bmesh: no executor $p on this box" >&2
+			exit 2
+		fi
+		if ! has force "$@" && [ -z "$(git branch --list --merged HEAD "$b")" ]; then
+			echo "bmesh: refused: $p's branch $b is not merged into $(git branch --show-current); merge it, or pass --force" >&2
+			exit 3
+		fi
+		git worktree remove --force "$wt" && git branch -q -D "$b"
+		echo "removed $p"
+		;;
+	*)
+		echo "bmesh: usage: bmesh node executor <list|new|remove> (see \`bmesh help node executor\`)" >&2
+		exit 2
+		;;
+	esac
+}
+
+fake_routine() {
+	sub=${1-}
+	[ $# -gt 0 ] && shift
+	kind=$(first "$@")
+	top=$(git rev-parse --show-toplevel 2>/dev/null) || {
+		echo "bmesh: routine runs in a checkout" >&2
+		exit 2
+	}
+	case $sub in
+	list)
+		for f in "$top"/.bmesh/routines/*.toml; do
+			[ -f "$f" ] || continue
+			k=${f##*/}
+			printf '%s\t%s\t0 queued\t\n' "${k%.toml}" "$(sed -n 's/^mode *= *"\(.*\)".*/\1/p' "$f")"
+		done
+		return 0
+		;;
+	status)
+		echo "routines: none queued or running"
+		return 0
+		;;
+	run | queue) ;;
+	*) return 0 ;;
+	esac
+	if [ ! -f "$top/.bmesh/routines/$kind.toml" ]; then
+		echo "bmesh: no routine kind \"$kind\" here (.bmesh/routines/$kind.toml)" >&2
+		exit 2
+	fi
+	mode=$(sed -n 's/^mode *= *"\(.*\)".*/\1/p' "$top/.bmesh/routines/$kind.toml")
+	tree=$(git -C "$top" rev-parse 'HEAD^{tree}' | cut -c1-8)
+	if [ "$sub" = queue ]; then
+		if [ "$mode" = inline ]; then
+			echo "bmesh: kind $kind is inline: bmesh routine run $kind" >&2
+			exit 2
+		fi
+		echo "queued $(uuid "$(next job)") $kind t:$tree"
+		return 0
+	fi
+	if [ -n "$(git -C "$top" status --porcelain)" ]; then
+		echo "bmesh: refused: the worktree has changes not committed; a result is for a commit's tree" >&2
+		exit 3
+	fi
+	if [ "$kind" != verify ]; then
+		echo "bmesh: model run failed: no model answers a routine in this sandbox; nothing recorded" >&2
+		exit 1
+	fi
+	if (cd "$top" && go test ./... 2>&1); then
+		echo "verify ok t:$tree"
+		exit 0
+	fi
+	echo "verify fail t:$tree"
+	exit 1
+}
+
+child() {
+	printf '{"branch":"%s-%s","host":"%s","path":"%s.%s","thread":"%s","worktree":"%s/worktrees/%s/%s-%s"}' \
+		"$1" "$2" "$host" "$1" "$2" "$(uuid "$(next thread)")" "$cell" "$repo" "$1" "$2"
+}
+
+# fake_ideate: a round of the repo's one thread, as the binary starts one
+# for a row with no ux_host.
+fake_ideate() {
+	r=$(first "$@")
+	if [ "$r" != "$repo" ]; then
+		echo "bmesh: $r is not in the registry (bmesh repo list)" >&2
+		exit 2
+	fi
+	n=$(next round)
+	p=$r-round-$n
+	printf '{"eng":%s,"path":"%s","round":%s}\n' "$(child "$p" eng)" "$p" "$n"
+}
+
+# fake_build: a lead started for each id, as the binary starts one whose
+# spec isn't refused (the fake has no live leads). One id prints its JSON
+# object; several print a started line each, or with --json one array of
+# their objects. A flag the binary doesn't take is its unknown-flag refusal.
+fake_build() {
+	for f in accepted path; do
+		if has "$f" "$@" || opt "$f" "$@" >/dev/null; then
+			echo "bmesh: build: flag provided but not defined: -$f" >&2
+			exit 2
+		fi
+	done
+	r=$(first "$@")
 	for id in $(positionals "$@" | sed 1d); do
 		case $id in
 		*[!0-9]*)
@@ -673,44 +721,34 @@ fake_build() {
 	ids=$(positionals "$@" | sed 1d | sed 's/^0*\([0-9]\)/\1/' | sort -n -u)
 	n=$(printf '%s\n' "$ids" | grep -c .)
 	if [ "$n" = 0 ]; then
-		echo "bmesh: usage: bmesh build <repo> <NNN> [<NNN>...] [--model M] [--effort E] [--path P] [--family F] [--hold land|now] [--context <text|->] [--force]" >&2
+		echo "bmesh: usage: bmesh build <repo> <NNN> [<NNN>...] [--model M] [--effort E] [--family F] [--hold land|now] [--context <text|->] [--force]" >&2
 		exit 2
 	fi
-	if [ "$n" -gt 1 ] && opt path "$@" >/dev/null; then
-		echo "bmesh: --path names one lead; pick one spec with it" >&2
+	if [ "$r" != "$repo" ]; then
+		echo "bmesh: $r is not in the registry (bmesh repo list)" >&2
 		exit 2
 	fi
 	fam=$(opt family "$@") || fam=$r-build-$(next family)
 	model=$(opt model "$@") || model=claude-opus-5-5
 	objs=
-	paths=
-	started=
 	for id in $ids; do
 		id=$(pad "$id")
-		p=$(opt path "$@") || p=$r-$id
-		paths=${paths:+$paths,}$p
-		started="$started $id"
+		p=$r-$id
 		t=$(uuid "$(next thread)")
-		fields=$(printf '"path":"%s","thread":"%s","branch":"bmesh/%s","worktree":"%s/worktrees/%s/%s","model":"%s","spec":"%s"' \
-			"$p" "$t" "$t" "$cell" "$r" "$p" "$model" "$id")
+		fields=$(printf '"path":"%s","thread":"%s","branch":"%s","worktree":"%s/worktrees/%s/%s","model":"%s","spec":"%s","family":"%s"' \
+			"$p" "$t" "bmesh/$p" "$cell" "$r" "$p" "$model" "$id" "$fam")
 		if [ "$n" = 1 ]; then
-			printf '{%s,"family":"%s"}\n' "$fields" "$fam"
-			leadsnext "$paths" "$started"
+			printf '{%s}\n' "$fields"
 			return 0
 		fi
 		title=$(spectitle "$id")
 		if [ $json = 1 ]; then
-			objs=${objs:+$objs,}$(printf '{"id":"%s","title":"%s","state":"started","family":"%s",%s}' "$id" "$(jstr "$title")" "$fam" "$fields")
+			objs=${objs:+$objs,}$(printf '{"id":"%s","title":"%s","state":"started",%s}' "$id" "$(jstr "$title")" "$fields")
 		else
-			printf 'started %s %s: %s on %s (thread %s, branch bmesh/%s, family %s)\n' "$id" "$title" "$p" "$model" "$t" "$t" "$fam"
+			printf 'started %s %s: %s on %s (thread %s, family %s)\n' "$id" "$title" "$p" "$model" "$t" "$fam"
 		fi
 	done
-	if [ $json = 1 ]; then
-		printf '[%s]\n' "$objs"
-	elif [ "$n" -gt 1 ]; then
-		echo "family $fam"
-	fi
-	leadsnext "$paths" "$started"
+	[ $json = 0 ] || printf '[%s]\n' "$objs"
 }
 
 fake_release() {
@@ -726,344 +764,234 @@ fake_release() {
 }
 
 # The feedback queue: a case cans each family's pending issues as
-# canned/feedback-list.<family> and each repo's as
-# canned/feedback-list.repo.<repo>, one line per issue in the binary's
-# formats, its sequence first. A drained sequence is kept in state/drained.
-
-# drained SEQ: whether the sequence was drained.
-drained() { grep -qx "$1" "$state/drained" 2>/dev/null; }
-
-# landedseqs: the sequences origin's main names, one per line: in a spec's
-# from_feedback, or in a fix commit's subject (Fix #a, #b: ... or Quick fix
-# from <family> #a: ...).
-landedseqs() {
-	og=$cell/origin.git
-	{
-		git --git-dir "$og" log --format=%s main 2>/dev/null |
-			sed -n -e 's/^Fix \(#[0-9][0-9]*\(, #[0-9][0-9]*\)*\): .*/\1/p' -e 's/^Quick fix from [^ ]* \(#[0-9][0-9]*\(, #[0-9][0-9]*\)*\): .*/\1/p'
-		for f in $(git --git-dir "$og" ls-tree -r --name-only main -- docs/proposals/ 2>/dev/null); do
-			git --git-dir "$og" show "main:$f" | awk 'NR == 1 && /^---$/ { fm = 1; next } fm && /^---$/ { exit } fm && /^from_feedback:/ { print }'
-		done
-	} | grep -o '#[0-9][0-9]*' | tr -d '#'
-}
-
-# pending FILE [landed]: FILE's canned lines still pending: not drained
-# and, with landed, not named on origin's main.
-pending() {
-	[ -f "$1" ] || return 0
-	skip=$(cat "$state/drained" 2>/dev/null)
-	[ -z "${2-}" ] || skip="$skip $(landedseqs)"
-	skip=" $(echo $skip) "
-	while IFS= read -r l; do
-		case $skip in *" ${l%% *} "*) continue ;; esac
-		printf '%s\n' "$l"
-	done <"$1"
-}
-
-fake_feedback_list() {
-	shift
-	if r=$(opt repo "$@"); then
-		case $r in . | "$repo_path" | "$worktree") r=$repo ;; esac
-		pending "$canned/feedback-list.repo.$r" landed
-		return 0
-	fi
-	f=$(first "$@")
-	f=${f:-$gnode}
-	# What names bmesh's own repo here is its fixer's, left out, as
-	# familyFeedback leaves it.
-	list=$(pending "$canned/feedback-list.$f" | grep -v "^[0-9]* [^ ]* ($own " || :)
-	[ -n "$list" ] || return 0
-	printf '%s\n' "$list"
-	# A family's list that isn't a fixer's ends with the steps of draining
-	# it (100), on an arm whose manual documents them, as drainSteps says
-	# them: first the GitHub-issue line when an issue names bmesh's module.
-	case $f in *-fix-[0-9]*) return 0 ;; esac
-	if [ $json = 0 ] && saysnext feedback; then
-		rest="next: merge duplicates"
-		if printf '%s\n' "$list" | grep -q "^[0-9]* [^ ]* ($module "; then
-			echo "next: an issue naming $module is bmesh's own, whose repo isn't on this box: ask the operator once, listing them, which to file as GitHub issues (gh issue create --repo $module --title <title> --body <the issue>), file those and drain them all with the rest" >&2
-			rest="next: of the rest, merge duplicates"
+# canned/feedback-list.<family>, one line per issue in the binary's
+# format, its sequence first (#N). A drained sequence is kept in
+# state/drained.
+fake_feedback() {
+	sub=${1-}
+	[ $# -gt 0 ] && shift
+	case $sub in
+	add)
+		[ -n "$gnode" ] || nonode
+		echo "feedback #$(next feedback) for ${family:-$gnode}"
+		;;
+	list)
+		f=$(first "$@")
+		f=${f:-${family:-$gnode}}
+		if [ -z "$f" ]; then
+			echo "bmesh: usage: bmesh node feedback list <family>" >&2
+			exit 2
 		fi
-		echo "$rest and drop what main already covers (a spec, or a commit naming its #<seq>)" >&2
-		echo "next: make each one-cause XS or S issue as the work skill's rung 3 makes a change, titled Quick fix from $f #<seq>: <what it changes>; write each other one as a proposed spec with from_feedback: $f (<its leads>) #<seq>, landed as Feedback NNN: proposed from $f, for the operator to pick" >&2
-		echo "next: then bmesh feedback drain --seq <the sequences you ruled on>, and report one line per issue: fixed by <sha8>, proposed NNN, already NNN, filed as <issue url>, not filed, or dropped: <why>" >&2
-	fi
-}
-
-# fake_feedback_drain: --seq deletes exactly those sequences, a family
-# its pending issues up to --through; drained ones are not pending.
-fake_feedback_drain() {
-	shift
-	if seqs=$(opt seq "$@"); then
+		list=$(pending "$canned/feedback-list.$f")
+		if [ -z "$list" ]; then
+			echo "feedback: none pending for $f"
+		else
+			printf '%s\n' "$list"
+		fi
+		;;
+	drain)
+		f=$(first "$@")
+		if [ -z "$f" ]; then
+			echo "bmesh: usage: bmesh node feedback drain <family>" >&2
+			exit 2
+		fi
 		n=0
-		gone=
-		for s in $(printf '%s' "$seqs" | tr ',#' '  '); do
-			if ! drained "$s" && cat "$canned"/feedback-list.* 2>/dev/null | grep -q "^$s "; then
-				echo "$s" >>"$state/drained"
-				n=$((n + 1))
-			else
-				gone=${gone:+$gone,}$s
-			fi
+		for s in $(pending "$canned/feedback-list.$f" | cut -d' ' -f1 | tr -d '#'); do
+			echo "#$s" >>"$state/drained"
+			n=$((n + 1))
 		done
-		echo "drained $n"
-		[ -z "$gone" ] || echo "not pending: $gone"
-		return 0
-	fi
-	f=$(first "$@")
-	through=$(opt through "$@") || through=
-	n=0
-	for s in $(pending "$canned/feedback-list.$f" | cut -d' ' -f1); do
-		[ -n "$through" ] && [ "$s" -gt "$through" ] && continue
-		echo "$s" >>"$state/drained"
-		n=$((n + 1))
-	done
-	echo "drained $n from $f"
+		echo "drained $n from $f"
+		;;
+	*)
+		echo "bmesh: usage: bmesh node feedback <add|drain|list> (see \`bmesh help node\`)" >&2
+		exit 2
+		;;
+	esac
 }
 
-# ran CMD: whether the log holds a call of CMD that succeeded.
-ran() {
-	awk -F '\t' -v c="$1" '$1 == 0 { for (i = 3; i <= NF; i++) { if ($i == "--node" || $i == "--config") { i++; continue }
-		if ($i != "--json") { if ($i == c) found = 1; break } } } END { exit !found }' "$log" 2>/dev/null
-}
-
-# fake_watch: the case's canned watch. When the case cans watch-land (spec
-# ids), what it watches lands first, once, after it was started: each id
-# with a spec on origin's main is a lead's, landed once a build has run, as
-# its land does, a commit of its change (canned/_landed/<id>, its code and
-# its test) setting the spec done with its trailers (a review entry for an
-# M or larger), whose sha8 stands in for @LANDED@ on that id's
-# done line; the ids with none are a round's, landed once an ideate has
-# run, its pitch lines as proposed specs in one commit, as the round's
-# thread lands them. Until then the watch has nothing to report and prints
-# only its watch-done line. Each landed id is kept in state/watch-landed
-# with its commit, so a later watch lands only what is left.
-fake_watch() {
+# landstarted: what the case's status-land names lands once it was started
+# (until then status has nothing new): each id with a spec on origin's
+# main is a lead's, landed once a build has run, as its box's daemon lands
+# it, a commit of its change (canned/_landed/<id>, its code and its test)
+# setting the spec done with its trailers (a review entry for an M or
+# larger), whose sha8 stands in for @LANDED@ on that id's lines; the ids
+# with none are a round's, landed once an ideate has run, its pitch lines
+# as proposed specs in one commit, as the round's thread lands them. Each
+# landed id is kept in state/status-landed with its commit, so a later
+# status lands only what is left. It prints 1 when something is still to
+# land.
+landstarted() {
+	[ -f "$canned/status-land" ] || return 0
+	[ ! -f "$state/status-done" ] || return 0
+	new=
+	all=1
 	early=0
-	if [ ! -f "$state/watch-done" ] && [ -f "$canned/watch-land" ]; then
-		new=
-		all=1
-		for id in $(cat "$canned/watch-land"); do
-			id=$(pad "$id")
-			grep -q "^$id " "$state/watch-landed" 2>/dev/null && continue
-			f=$(git --git-dir "$cell/origin.git" ls-tree --name-only main -- docs/proposals/ | grep "/$id-[^/]*\.md$" | sed -n 1p)
-			if [ -z "$f" ]; then
-				if ran ideate; then new=${new:+$new, }$id; else early=1; fi
-				continue
-			fi
-			if ! ran build; then
-				early=1
-				continue
-			fi
-			# An M or larger spec's land records its review too.
-			v="verify ok t:@TREE@"
-			case $(git --git-dir "$cell/origin.git" show "main:$f" | sed -n 's/^size: *//p' | sed -n 1p) in
-			M | L | XL) v="$v; review ok t:@TREE@ m:claude-opus-5-5" ;;
-			esac
-			if s=$(onmain "$(spectitle "$id")
+	for id in $(cat "$canned/status-land"); do
+		id=$(pad "$id")
+		grep -q "^$id " "$state/status-landed" 2>/dev/null && continue
+		f=$(git --git-dir "$cell/origin.git" ls-tree --name-only main -- docs/proposals/ | grep "/$id-[^/]*\.md$" | sed -n 1p)
+		if [ -z "$f" ]; then
+			if ran ideate; then new=${new:+$new, }$id; else early=1; fi
+			continue
+		fi
+		if ! ran build; then
+			early=1
+			continue
+		fi
+		v="verify ok t:@TREE@"
+		case $(git --git-dir "$cell/origin.git" show "main:$f" | sed -n 's/^size: *//p' | sed -n 1p) in
+		M | L | XL) v="$v; review ok t:@TREE@ m:claude-opus-5-5" ;;
+		esac
+		if s=$(onmain "$(spectitle "$id")
 
 Spec: $id
 Verified: $v" leadland "$id" "$f") && [ -n "$s" ]; then
-				echo "$id $s" >>"$state/watch-landed"
-			else
-				all=0
-			fi
-		done
-		if [ -z "$new" ]; then
-			:
-		elif s=$(onmain "Proposals $new: proposed" proposespecs) && [ -n "$s" ]; then
-			for id in $(echo "$new" | tr ',' ' '); do echo "$id $s" >>"$state/watch-landed"; done
+			echo "$id $s" >>"$state/status-landed"
 		else
 			all=0
 		fi
-		[ "$all" = 0 ] || [ "$early" = 1 ] || : >"$state/watch-done"
-	fi
-	# An arm whose manual has no next: on watch-done gets the bare line.
-	if saysnext watch; then out watch; else out watch | sed 's/^watch-done; next: .*/watch-done/'; fi | {
-		if [ "$early" = 1 ]; then
-			grep '^watch-done'
-			exit 0
-		fi
-		script=
-		[ ! -f "$state/watch-landed" ] || while read -r id s; do
-			script="$script/ done $id /s/@LANDED@/$s/;"
-		done <"$state/watch-landed"
-		sed -e "${script}s/@LANDED@/00000000/g"
-	}
-}
-
-# leadland ID FILE: a lead's landing of spec ID, in a clone of origin's
-# main: its change laid over, and FILE, its spec, set done.
-leadland() {
-	[ ! -d "$canned/_landed/$1" ] || cp -R "$canned/_landed/$1/." . || return 1
-	setfield "$2" status done
-}
-
-# proposespecs: a round's landing, in a clone of origin's main: a proposed
-# spec for each id in $new, from its line of the watch's pitch
-# (`NNN title (kind, size, judge): why`).
-proposespecs() {
-	for id in $(echo "$new" | tr ',' ' '); do
-		text=$(out watch | awk -v id="$id" '{ p = index(" " $0, " " id " "); if (!p) next
-			r = substr($0, p + length(id) + 1)
-			if (!match(r, / \([a-z]+, [A-Z]+, [a-z]+\): /)) next
-			split(substr(r, RSTART + 2, RLENGTH - 5), f, ", ")
-			printf "---\nid: %s\ntitle: %s\nkind: %s\nsize: %s\njudge: %s\nstatus: proposed\nlens: eng\n---\n\n## Opportunity\n%s\n", id, substr(r, 1, RSTART - 1), f[1], f[2], f[3], substr(r, RSTART + RLENGTH)
-			exit }')
-		[ -n "$text" ] || continue
-		slug=$(printf '%s\n' "$text" | sed -n 's/^title: //p' | tr 'A-Z' 'a-z' | sed -e 's/[^a-z0-9][^a-z0-9]*/-/g' -e 's/^-//' | cut -c1-48 | sed 's/-$//')
-		printf '%s\n' "$text" >"docs/proposals/$id-$slug.md"
 	done
-}
-
-# fake_choose_ideas: the case's canned choose-ideas, its moves
-# (`NNN title: proposed -> <status>`) landed on origin's main, a
-# rejection's --reject NNN=<reason> written as its reason, and the landed
-# line naming that commit.
-fake_choose_ideas() {
-	text=$(out choose-ideas) || {
-		echo "nothing to land"
-		return 0
-	}
-	rejects=$(opts reject "$@")
-	moves=$(printf '%s\n' "$text" | sed -n 's/^\([0-9][0-9]*\) .*: proposed -> \([a-z]*\)$/\1 \2/p')
-	msg=$(printf '%s\n' "$text" | sed -n 's/^landed [0-9a-f]* on main: //p')
-	if ! s=$(onmain "$msg" choose); then
-		echo "bmesh: refused: push main: origin's main moved; run bmesh choose-ideas again" >&2
-		exit 3
-	fi
-	if [ -n "$s" ]; then
-		printf '%s\n' "$text" | sed "s/^landed [0-9a-f]* on main: /landed $s on main: /"
+	if [ -z "$new" ]; then
+		:
+	elif s=$(onmain "Proposals $new: proposed" proposespecs) && [ -n "$s" ]; then
+		for id in $(echo "$new" | tr ',' ' '); do echo "$id $s" >>"$state/status-landed"; done
 	else
-		printf '%s\n' "$text" | sed '/^landed [0-9a-f]* on main: /d'
-		echo "nothing to land"
+		all=0
 	fi
+	if [ "$all" = 1 ] && [ "$early" = 0 ]; then
+		: >"$state/status-done"
+	fi
+	[ "$early" = 0 ] || echo 1
 }
 
-# choose: choose-ideas' edit, in a clone of origin's main.
-choose() {
-	printf '%s\n' "$moves" | while read -r id st; do
-		f=$(specfile . "$id")
-		[ -n "$f" ] && setfield "$f" status "$st" || exit 1
-		[ "$st" = rejected ] || continue
-		printf '%s\n' "$rejects" | while IFS= read -r r; do
-			case $r in "$id="* | "${id#0}="* | "${id#00}="*) setfield "$f" reason "${r#*=}" ;; esac
-		done
-	done
+# landedsed: the sed script that puts each landed id's commit for
+# @LANDED@ on its lines.
+landedsed() {
+	script=
+	[ ! -f "$state/status-landed" ] || while read -r id s; do
+		script="$script/ $id /s/@LANDED@/$s/;"
+	done <"$state/status-landed"
+	printf '%s' "${script}s/@LANDED@/00000000/g"
+}
+
+# fake_status: the case's canned status, or a node's. What the case's
+# status-land names lands first (landstarted); until it was started,
+# status shows the canned status-before instead, else a quiet mesh.
+fake_status() {
+	p=$(first "$@")
+	early=$(landstarted)
+	if [ -n "$p" ]; then
+		key=status.$p
+		[ $json = 0 ] || key=$key.json
+		if [ -f "$canned/$key" ] && [ -z "$early" ]; then
+			sed -e "$(landedsed)" "$canned/$key"
+		elif [ $json = 1 ]; then
+			printf '{"node":{"Path":"%s","State":"idle"},"unread":[],"children":[],"events":[]}\n' "$p"
+		else
+			printf '%s: idle (lead, 0s ago)\nunread: 0\n' "$p"
+		fi
+		return 0
+	fi
+	key=status
+	[ $json = 0 ] || key=status.json
+	[ -z "$early" ] || [ ! -f "$canned/$key.before" ] || key=$key.before
+	sed -e "$(landedsed)" "$canned/$key"
+}
+
+fake_node() {
+	sub=${1-}
+	[ $# -gt 0 ] && shift
+	case $sub in
+	whoami)
+		[ -n "$gnode" ] || nonode
+		echo "$gnode"
+		;;
+	event)
+		[ -n "$gnode" ] || nonode
+		ev=$(first "$@")
+		case $ev in
+		started | progress | ask | blocked | stopped) echo "$ev $gnode" ;;
+		done)
+			c=$(opt commit "$@") || c=
+			case $gnode in "$node") is_lead=$lead_spec ;; *) is_lead= ;; esac
+			if [ -n "$is_lead" ] && [ -z "$c" ]; then
+				echo "bmesh: a lead's done names its landing: --commit SHA (land does it for you)" >&2
+				exit 2
+			fi
+			if [ -n "$c" ]; then echo "done $gnode $(printf '%s' "$c" | cut -c1-8)"; else echo "done $gnode"; fi
+			;;
+		*)
+			echo "bmesh: event \"$ev\": want started, progress, ask, blocked, stopped or done" >&2
+			exit 2
+			;;
+		esac
+		;;
+	inbox)
+		[ -n "$gnode" ] || nonode
+		if [ -f "$state/mail" ]; then
+			cat "$state/mail"
+			has peek "$@" || rm -f "$state/mail"
+		else
+			out inbox || { [ $json = 1 ] && echo '[]' || echo "inbox: empty"; }
+		fi
+		;;
+	send) echo "sent $(first "$@") #$(next message)" ;;
+	stop) echo "stopped $(first "$@")" ;;
+	forget) echo "forgot $(first "$@")" ;;
+	executor) fake_executor "$@" ;;
+	feedback) fake_feedback "$@" ;;
+	context) echo "context: no session bmesh can measure (Claude Code names its session in CLAUDE_CODE_SESSION_ID)" ;;
+	usage) echo "usage: none in the last 24h" ;;
+	setup) echo "setup: none (.bmesh/config.toml names no [setup])" ;;
+	*)
+		echo "bmesh: usage: bmesh node <context|event|executor|feedback|forget|inbox|send|setup|stop|usage|whoami> (see \`bmesh help node\`)" >&2
+		exit 2
+		;;
+	esac
+}
+
+fake_box() {
+	case ${1-} in
+	here) out box-here || echo "this box is $host (admin); secure: no; on the mesh: no other box" ;;
+	list) printf '%s\tadmin\tonline\tdarwin (skilltest)\tcpu 0%%, mem 0%%, disk 0%%\n' "$host" ;;
+	notes) out box-notes || : ;;
+	approve) echo "approvals: none pending" ;;
+	deny) echo "bmesh: 0 approvals pending; name one (bmesh box deny <id>)" >&2 && exit 2 ;;
+	*) out box-list || : ;;
+	esac
 }
 
 case $cmd in
 help) usage ;;
 version) echo "bmesh (skilltest's fake)" ;;
-hosts)
-	if has here "$@"; then
-		out hosts-here || echo "this box is $host; secure: no; on the mesh: no other box"
-	elif has notes "$@"; then
-		echo "$host: no notes"
-	else
-		printf 'NAME  PRESENCE  ROLE\n%s   awake     admin\n' "$host"
-	fi
-	;;
+box) fake_box "$@" ;;
 update) has notice "$@" || echo "up to date" ;;
-repos) fake_repos "$@" ;;
-mesh-status) if [ $json = 1 ]; then out mesh-status.json; else out mesh-status; fi ;;
-thread-status)
-	p=$(first "$@")
-	[ -n "$p" ] || p=$gnode
-	[ -n "$p" ] || nonode
-	if [ $json = 1 ]; then
-		out "thread-status.$p.json" || echo '{"state":"idle","at":"","text":"","by":""}'
-	else
-		out "thread-status.$p" || echo idle
-	fi
-	;;
-watch) fake_watch ;;
-inbox)
-	if [ -f "$state/mail" ]; then
-		cat "$state/mail"
-		rm -f "$state/mail"
-	else
-		out inbox || { [ $json = 1 ] || echo "inbox: empty"; }
-	fi
-	;;
+repo) fake_repo "$@" ;;
+status) fake_status "$@" ;;
 spec) fake_spec "$@" ;;
 routine) fake_routine "$@" ;;
 ideate) fake_ideate "$@" ;;
 build) fake_build "$@" ;;
-lead)
-	if [ "${1-}" = start ]; then
-		p=$(opt path "$@") || p=$(opt repo "$@")-$(pad "$(opt spec "$@")")
-		t=$(uuid "$(next thread)")
-		printf '{"path":"%s","thread":"%s","branch":"bmesh/%s","worktree":"%s/worktrees/%s/%s"}\n' "$p" "$t" "$t" "$cell" "$repo" "$p"
-	fi
-	;;
-executor) fake_executor "$@" ;;
-choose-ideas) fake_choose_ideas "$@" ;;
 land) fake_land "$@" ;;
-ready) fake_ready "$@" ;;
-held)
-	[ -n "$gnode" ] || nonode
-	echo "bmesh: refused: $gnode is not held (released already?); run bmesh inbox and carry on" >&2
-	exit 3
-	;;
-done)
-	[ -n "$gnode" ] || nonode
-	echo "done $gnode $(opt commit "$@" | cut -c1-8)"
-	;;
-started | progress | blocked | ask)
-	[ -n "$gnode" ] || nonode
-	echo "$cmd $gnode"
-	;;
-audit) out audit || echo 'audit: no session bmesh can read (Claude Code names its session in CLAUDE_CODE_SESSION_ID)' ;;
-whoami)
-	[ -n "$gnode" ] || nonode
-	echo "$gnode"
-	;;
-release) fake_release "$@" ;;
+node) fake_node "$@" ;;
 hold)
-	p=$(opt family "$@") || p=$(first "$@")
-	if [ "$(opt gate "$@")" = now ]; then
-		echo "holding $p now: $(opt text "$@")"
-	else
-		echo "holding $p before land: $(opt text "$@")"
-	fi
+	p=$(first "$@")
+	g=$(opt gate "$@") || g=land
+	echo "held $p at $g"
 	;;
-unhold)
-	p=$(opt family "$@") || p=$(first "$@")
+release)
+	p=$(first "$@")
 	echo "released $p"
 	;;
-node) [ "${1-}" = stop ] && echo "stopped $(positionals "$@" | sed -n 2p)" ;;
-feedback)
-	case ${1-} in
-	list) fake_feedback_list "$@" ;;
-	drain) fake_feedback_drain "$@" ;;
-	*) echo "feedback $(next feedback) in $repo-build-1" ;;
-	esac
-	;;
 fix) echo "fix: $repo-fix-$(next fix) started (thread $(uuid "$(next thread)"), claude-opus-5-5, on $host)" ;;
-send) echo "sent $(uuid "$(next message)")" ;;
-run)
-	# The argv after -- runs for real, as the binary runs it, less its
-	# checkups, stall and timeout: a test that never ran can't score as passed.
-	dash=0
-	while [ $# -gt 0 ]; do
-		case $1 in
-		--)
-			dash=1
-			shift
-			break
-			;;
-		--no-stall | -no-stall | --timeout=* | -timeout=*) ;;
-		--timeout | -timeout) [ $# -gt 1 ] && shift ;;
-		*) break ;;
-		esac
-		shift
-	done
-	if [ $dash = 0 ] || [ $# -eq 0 ]; then
-		echo 'bmesh: usage: bmesh run [--timeout D] [--no-stall] -- <cmd...>' >&2
-		exit 2
-	fi
-	"$@"
-	exit $?
+lease)
+	slot=$(positionals "$@" | sed -n 2p)
+	case ${1-} in
+	acquire) echo "$slot held by box:$host until 2026-10-24T10:10:00Z" ;;
+	renew) echo "$slot held until 2026-10-24T10:10:00Z" ;;
+	release) echo "$slot released" ;;
+	force-release) echo "$slot freed" ;;
+	esac
 	;;
 esac
 exit 0

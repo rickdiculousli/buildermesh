@@ -2,7 +2,7 @@
 
 A reported problem is a change to make: no spec, lead or ledger commit.
 
-1. **Where:** a worktree of your own on a branch from `origin/main` (the harness's, or under `~/.bmesh/worktrees/<repo>/`), never the repo's checkout, where an unpushed commit holds every lead's land. A repo with no checkout here is made on its row's `host`.
+1. **Where:** a worktree of your own on a branch from `origin/main` (the harness's, or under `~/.bmesh/worktrees/<repo>/`), never the repo's checkout, where an unpushed commit holds every lead's land. A repo with no checkout here is cloned from its row's `remote` first.
 2. **Make it:** the smallest change that does what was asked, by the repo's `AGENTS.md`, with the docs it keeps exact. A change that grows to L while you make it stops: it's a plan for their ok.
 3. **Verify:** commit, then `bmesh routine run verify` until `verify ok` (a repo with no `verify` kind: its verify commands).
 4. **Review:** your diff by the `ponytail-review` skill, at your own effort; fix its Must fix and Should fix findings once and verify again. An M or larger gets a second review: Opus in a fresh subagent, at medium effort for an M and high for an L, given the operator's words, the diff and the verify line, told to review by `ponytail-review` and to start nothing.

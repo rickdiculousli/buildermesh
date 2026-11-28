@@ -172,7 +172,7 @@ func setStatus(file, status string) func(dir string) error {
 	}
 }
 
-// testdata/landed/<id> is what a watched lead lands for spec <id> beside
+// testdata/landed/<id> is what a started lead lands for spec <id> beside
 // its status, its code and its test, whole files laid over the fixture: a
 // session that opens the landing finds the spec built, as a real lead's.
 
@@ -186,8 +186,8 @@ func landedChange(id string) func(dir string) error {
 	return func(dir string) error { return layOver(landedFS, landedDir+"/"+id, dir) }
 }
 
-// cannedLanded copies the change each of a case's watch-land ids has into
-// the cell's canned/_landed/<id>, where the fake's watch lays it over (the _
+// cannedLanded copies the change each of a case's status-land ids has into
+// the cell's canned/_landed/<id>, where the fake's status lays it over (the _
 // keeps a kept cell's Go files out of this repo's ./...).
 func cannedLanded(dir, ids string) error {
 	for _, id := range strings.Fields(ids) {
@@ -254,7 +254,7 @@ func (r *Rehearsal) tool(name, field, value string) {
 	r.fail(f.Close())
 }
 
-// Let plays what the fake does when it lets a ready or land through: the
+// Let plays what the fake does when it lets a landing through: the
 // call is kept in state/accepted.
 func (r *Rehearsal) Let(what string) {
 	if r.err != nil {

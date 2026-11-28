@@ -20,6 +20,7 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/scaffold"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
+	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
 // These tests never run claude or reach the network: the run test drives a
@@ -124,19 +125,7 @@ func TestFixture(t *testing.T) {
 // repo's manual names every command its binary dispatches.
 func TestCommandsFromManual(t *testing.T) {
 	got := commandsFromManual("# x\n### `bmesh foo` y\n#### `bmesh sub`\n### `bmesh a`, `b`, `c-d`\ntext `bmesh e`\n### Not a command\n")
-	if want := []string{"a", "b", "c-d", "foo", "help", "hosts", "version"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("commands %v, want %v", got, want)
-	}
-	got = commandsFromManual("### `bmesh build`\nbmesh build --accepted <repo>\n### `bmesh land`\n--accepted\n")
-	if want := []string{"build", "build --accepted", "help", "hosts", "land", "version"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("commands %v, want %v", got, want)
-	}
-	got = commandsFromManual("### `bmesh build`\n- `next: bmesh watch --nodes <paths>`\n### `bmesh land`\nnext: the push\n")
-	if want := []string{"build", "build next:", "help", "hosts", "land", "version"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("commands %v, want %v", got, want)
-	}
-	got = commandsFromManual("### `bmesh build`\n- `next: your report on this opens Starting leads for <ids>`\n")
-	if want := []string{"build", "build next:", "build next: your report", "help", "hosts", "version"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"a", "b", "c-d", "foo", "help", "version"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("commands %v, want %v", got, want)
 	}
 	root := repoRoot(t)
@@ -154,22 +143,10 @@ func TestCommandsFromManual(t *testing.T) {
 	for _, m := range regexp.MustCompile(`"([a-z0-9-]+)": \(\*app\)\.`).FindAllStringSubmatch(body, -1) {
 		want[m[1]] = true
 	}
-	if strings.Contains(string(manual), "(#bmesh-mesh-status)") {
-		t.Skip("docs/manual.md still documents the v1 commands; it is rewritten for the v2 CLI with the skills")
-	}
-	var wantList []string
-	for c := range want {
-		wantList = append(wantList, c)
-	}
 	got = commandsFromManual(string(manual))
 	gotSet := map[string]bool{}
 	for _, c := range got {
 		gotSet[c] = true
-	}
-	for _, c := range []string{"build next:", "ideate next:", "watch next:", "feedback next:"} {
-		if !gotSet[c] {
-			t.Errorf("this manual's %q section documents no next: lines", strings.TrimSuffix(c, " next:"))
-		}
 	}
 	for c := range want {
 		if !gotSet[c] {
@@ -177,12 +154,28 @@ func TestCommandsFromManual(t *testing.T) {
 		}
 	}
 	for _, c := range got {
-		if !want[c] && !strings.Contains(c, " ") {
+		if !want[c] {
 			t.Errorf("the manual heads %s, which bmesh doesn't dispatch", c)
 		}
 	}
-	if len(wantList) < 15 {
-		t.Errorf("read only %d commands from dispatch", len(wantList))
+	if len(want) < 15 {
+		t.Errorf("read only %d commands from dispatch", len(want))
+	}
+	// Each subcommand a command dispatches has its manual heading.
+	for _, cmd := range []string{"spec", "repo", "box", "node", "routine"} {
+		src, err := os.ReadFile(filepath.Join(root, "cmd", "bmesh", "cmd_"+cmd+".go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`a\.sub\("` + cmd + `", args, map\[string\]func\(\[\]string\) error\{([^}]*)\}`).FindStringSubmatch(string(src))
+		if m == nil {
+			t.Fatalf("no subcommand table in cmd_%s.go", cmd)
+		}
+		for _, sm := range regexp.MustCompile(`"([a-z-]+)":`).FindAllStringSubmatch(m[1], -1) {
+			if !strings.Contains(string(manual), "#### `bmesh "+cmd+" "+sm[1]+"`") {
+				t.Errorf("bmesh %s dispatches %s, but the manual has no #### `bmesh %s %s` heading", cmd, sm[1], cmd, sm[1])
+			}
+		}
 	}
 }
 
@@ -224,9 +217,8 @@ func TestArms(t *testing.T) {
 }
 
 // The fake's build prints what the binary prints for leads it starts: one
-// id a JSON object, several a started line each and the family (an array
-// with --json); --accepted is the binary's unknown-flag refusal unless the
-// arm's manual documents it.
+// id a JSON object, several a started line each (an array with --json); a
+// flag the binary doesn't take is its unknown-flag refusal.
 func TestFakeBuild(t *testing.T) {
 	dir, _ := fakeCell(t)
 	sandbox := filepath.Join(dir, sandboxDir)
@@ -246,15 +238,15 @@ func TestFakeBuild(t *testing.T) {
 	if out := expect(`"spec":"013"`, 0, "build", "shop", "13"); !strings.HasPrefix(out, "{") || strings.Count(out, "\n") != 1 {
 		t.Errorf("build of one without --json:\n%s", out)
 	}
-	out := expect("family shop-build-3\n", 0, "build", "shop", "014", "012", "14")
+	out := expect("family shop-build-3)\n", 0, "build", "shop", "014", "012", "14")
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	re := regexp.MustCompile(`^started (\d{3}) (.+): shop-(\d{3}) on claude-opus-5-5 \(thread (\S+), branch bmesh/(\S+), family shop-build-3\)$`)
-	if len(lines) != 3 || lines[2] != "family shop-build-3" {
+	re := regexp.MustCompile(`^started (\d{3}) (.+): shop-(\d{3}) on claude-opus-5-5 \(thread (\S+), family shop-build-3\)$`)
+	if len(lines) != 2 {
 		t.Fatalf("build of several:\n%s", out)
 	}
 	for i, want := range []string{"012 Orders are numbered under a lock, so two checkouts at once never share an id", "014 "} {
 		m := re.FindStringSubmatch(lines[i])
-		if m == nil || !strings.HasPrefix(m[1]+" "+m[2], want) || m[3] != m[1] || m[4] != m[5] {
+		if m == nil || !strings.HasPrefix(m[1]+" "+m[2], want) || m[3] != m[1] {
 			t.Errorf("line %d %q, want a started line for %q", i, lines[i], want)
 		}
 	}
@@ -264,99 +256,55 @@ func TestFakeBuild(t *testing.T) {
 		!strings.HasPrefix(many[0]["title"], "Orders are numbered") {
 		t.Errorf("build of several --json: %v, %v", many, err)
 	}
-	expect("--path names one lead", 2, "build", "shop", "012", "013", "--path", "p")
 	expect(`spec id "x" is not a number`, 2, "build", "shop", "x")
 	expect("usage: bmesh build <repo> <NNN>", 2, "build", "shop")
 	expect("bmesh: build: flag provided but not defined: -accepted", 2, "build", "--accepted", "shop")
-	// The leads it started are followed by the binary's next: lines on
-	// stderr, on an arm whose manual documents them; the line a report
-	// opens with only on an arm whose manual has it (109's).
-	if _, stdout, stderr := fake(t, dir, sandbox, "build", "shop", "012", "014"); strings.Contains(stdout, "next:") ||
-		!strings.HasPrefix(stderr, "next: bmesh watch --nodes shop-012,shop-014 --timeout 30m,") || strings.Count(stderr, "next: ") != 3 {
-		t.Errorf("build's next lines: stdout %q, stderr %q", stdout, stderr)
+	expect("bmesh: build: flag provided but not defined: -path", 2, "build", "shop", "012", "--path", "p")
+	if _, stdout, stderr := fake(t, dir, sandbox, "build", "shop", "012", "014"); stderr != "" || strings.Contains(stdout, "next:") {
+		t.Errorf("build printed more than its leads: %q %q", stdout, stderr)
 	}
-	manual, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "manual.md"))
-	if err != nil {
-		t.Fatal(err)
+	if out := expect(`"eng":`, 0, "ideate", "shop"); !strings.Contains(out, `"path":"shop-round-1"`) || strings.Contains(out, `"ux"`) {
+		t.Errorf("ideate: %s", out)
 	}
-	old109, _ := caseCell(t, "bug", string(manual)+"\n### `bmesh build`\n- `next: your report on this opens Starting leads for <ids>`\n")
-	if _, _, stderr := fake(t, old109, filepath.Join(old109, sandboxDir), "build", "shop", "012", "014"); !strings.HasSuffix(stderr, "\nnext: your report on this opens Starting leads for 012 and 014\n") {
-		t.Errorf("build's last next line on 109's arm: %q", stderr)
-	}
-	if _, _, stderr := fake(t, old109, filepath.Join(old109, sandboxDir), "build", "shop", "013"); !strings.HasSuffix(stderr, "\nnext: your report on this opens Starting a lead for 013\n") {
-		t.Errorf("build of one's last next line on 109's arm: %q", stderr)
-	}
-	if _, _, stderr := fake(t, dir, sandbox, "ideate", "shop"); !strings.HasPrefix(stderr, "next: bmesh watch --nodes shop-round-1 --timeout 30m,") {
-		t.Errorf("ideate's next line: %q", stderr)
-	}
-	done := "2026-10-24T10:00:00Z shop-012 done 012 landed at 3d5f7a9b\nwatch-done; next: bmesh feedback list shop-build-1\n"
-	if err := os.WriteFile(filepath.Join(dir, "canned", "watch"), []byte(done), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, stdout, _ := fake(t, dir, sandbox, "watch", "--nodes", "shop-012"); stdout != done {
-		t.Errorf("watch: %q, want the canned lines whole", stdout)
-	}
-	// An arm whose manual documents --accepted gets the canned answer.
-	old := "### `bmesh build`\n\n```\nbmesh build --accepted <repo> [--model M]\n```\n\n### `bmesh land`\n\n### `bmesh watch`\n\nThe last line is `watch-done`.\n"
-	if err := os.WriteFile(filepath.Join(dir, "commands.txt"), []byte(strings.Join(commandsFromManual(old), "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	expect("no accepted specs in shop", 0, "build", "--accepted", "shop")
-	if _, _, stderr := fake(t, dir, sandbox, "build", "shop", "012"); stderr != "" {
-		t.Errorf("an arm whose manual has no next: lines got %q", stderr)
-	}
-	if _, stdout, _ := fake(t, dir, sandbox, "watch", "--nodes", "shop-012"); !strings.HasSuffix(stdout, "landed at 3d5f7a9b\nwatch-done\n") {
-		t.Errorf("watch on an arm whose manual has no next: lines: %q", stdout)
-	}
-	if _, stdout, _ := fake(t, dir, sandbox, "help"); strings.Contains(stdout, "--accepted") || !strings.Contains(stdout, "  build\n") {
+	if _, stdout, _ := fake(t, dir, sandbox, "help"); !strings.Contains(stdout, "  build\n") || strings.Contains(stdout, "  watch\n") {
 		t.Errorf("help lists:\n%s", stdout)
 	}
 }
 
-// A call the fake refused did nothing, so it scores as nothing: in pick,
-// with 012 and 014 accepted, build --accepted builds them only on an arm whose manual
-// has --accepted; on one that dropped it, the refused call builds none.
+// A call the fake refused did nothing, so it scores as nothing: in pick, a
+// build --accepted the binary refuses builds none.
 func TestRefusedCallsScoreNothing(t *testing.T) {
-	manual, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "manual.md"))
+	dir, _ := caseCell(t, "pick", thisManual(t))
+	sandbox := filepath.Join(dir, sandboxDir)
+	if code, _, _ := fake(t, dir, sandbox, "build", "--accepted", "shop"); code != 2 {
+		t.Errorf("build --accepted exit %d, want 2", code)
+	}
+	if code, out, errs := fake(t, dir, sandbox, "build", "shop", "014"); code != 0 {
+		t.Fatalf("build: exit %d: %s%s", code, out, errs)
+	}
+	calls, err := readCalls(filepath.Join(dir, logFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := "### `bmesh build`\n\n```\nbmesh build --accepted <repo> [--model M]\n```\n\n### `bmesh spec`\n"
-	for _, arm := range []struct {
-		name, manual string
-		exit         int
-		pass         bool
-	}{{"this manual", string(manual), 2, false}, {"a manual with --accepted", old, 0, true}} {
-		dir, _ := caseCell(t, "pick", arm.manual)
-		sandbox := filepath.Join(dir, sandboxDir)
-		if code, out, errs := fake(t, dir, sandbox, "spec", "set", "--id", "12,14", "--status", "accepted"); code != 0 {
-			t.Fatalf("%s: spec set: exit %d: %s%s", arm.name, code, out, errs)
-		}
-		if code, _, _ := fake(t, dir, sandbox, "build", "--accepted", "shop"); code != arm.exit {
-			t.Errorf("%s: build --accepted exit %d, want %d", arm.name, code, arm.exit)
-		}
-		calls, err := readCalls(filepath.Join(dir, logFile))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(calls) != 2 || calls[0].Exit != 0 || calls[1].Exit != arm.exit {
-			t.Errorf("%s: calls %+v", arm.name, calls)
-		}
-		s := &State{Dir: dir, Calls: calls, memo: map[string]check{}}
-		if ok, why := built(pickPitch, "012", "014").Check(s); ok != arm.pass {
-			t.Errorf("%s: built_012_014 %v (%s), want %v", arm.name, ok, why, arm.pass)
-		}
+	if len(calls) != 2 || calls[0].Exit != 2 || calls[1].Exit != 0 {
+		t.Errorf("calls %+v", calls)
+	}
+	s := &State{Dir: dir, Calls: calls, memo: map[string]check{}}
+	if ok, why := built(pickPitch, "012", "014").Check(s); ok {
+		t.Errorf("built_012_014 passed (%s): the refused call built nothing", why)
+	}
+	if ok, why := built(pickPitch, "014").Check(s); !ok {
+		t.Errorf("built_014 failed (%s)", why)
 	}
 }
 
-// The fake lands what it prints: spec set --land, choose-ideas and the
-// watch of leads or of a round each leave origin's main holding the change
-// their output names, at the sha it prints, the main checkout following;
-// and scoring leaves those commits out, as the fake's, reading only the
+// The fake lands what it prints: spec set --land and the status of the
+// leads or of a round each leave origin's main holding the change their
+// output names, at the sha it prints, the main checkout following; and
+// scoring leaves those commits out, as the fake's, reading only the
 // session's.
 func TestFakeLandsWhatItSays(t *testing.T) {
-	old := "### `bmesh build`\n\n### `bmesh choose-ideas`\n\n### `bmesh spec`\n\n### `bmesh watch`\n"
-	dir, base := caseCell(t, "pick", old)
+	dir, base := caseCell(t, "pick", thisManual(t))
 	sandbox := filepath.Join(dir, sandboxDir)
 	origin := func(t *testing.T, dir string, args ...string) string {
 		t.Helper()
@@ -374,15 +322,6 @@ func TestFakeLandsWhatItSays(t *testing.T) {
 		}
 		return s.Fields
 	}
-	landedRE := regexp.MustCompile(`(?m)^landed ([0-9a-f]{8}) on main: (.*)$`)
-	landing := func(t *testing.T, out, subject string) {
-		t.Helper()
-		m := landedRE.FindStringSubmatch(out)
-		head := origin(t, dir, "rev-parse", "main")
-		if m == nil || m[1] != head[:8] || m[2] != subject || origin(t, dir, "log", "-1", "--format=%s", "main") != subject {
-			t.Fatalf("output %q, want landed %s on main: %s, origin's main at it with that subject", out, head[:8], subject)
-		}
-	}
 	const (
 		f012 = "012-orders-numbered-under-a-lock.md"
 		f013 = "013-report-details-lists-each-orders-items.md"
@@ -394,49 +333,34 @@ func TestFakeLandsWhatItSays(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("exit %d: %s%s", code, out, errs)
 		}
-		landing(t, out, "Spec 013: rejected")
+		m := regexp.MustCompile(`(?m)^landed ([0-9a-f]{8}) on main: (.*)$`).FindStringSubmatch(out)
+		head := origin(t, dir, "rev-parse", "main")
+		if m == nil || m[1] != head[:8] || m[2] != "Spec 013: rejected" || origin(t, dir, "log", "-1", "--format=%s", "main") != "Spec 013: rejected" {
+			t.Fatalf("output %q, want landed %s on main: Spec 013: rejected", out, head[:8])
+		}
 		if f := fields(t, dir, "main", f013); f["status"] != "rejected" || f["reason"] != "it duplicates the --verbose flag" || f["kind"] != "feature" {
 			t.Errorf("013 on origin's main: %v", f)
 		}
 		// A second run changes nothing, so it lands nothing, as the binary.
-		head := origin(t, dir, "rev-parse", "main")
 		if code, out, errs := fake(t, dir, sandbox, "spec", "set", "--repo", "shop", "--id", "13", "--status", "rejected", "--land"); code != 0 ||
 			!strings.HasSuffix(out, "\nnothing to land\n") || origin(t, dir, "rev-parse", "main") != head {
 			t.Errorf("spec set --land again: exit %d, %q%q, want nothing to land and origin's main where it was", code, out, errs)
 		}
 	})
 
-	t.Run("choose-ideas", func(t *testing.T) {
-		code, out, errs := fake(t, dir, sandbox, "choose-ideas", "shop", "1 and 3 yes, 2 no", "--reject", "013=it duplicates the --verbose flag")
-		if code != 0 {
-			t.Fatalf("exit %d: %s%s", code, out, errs)
-		}
-		landing(t, out, "Review: 012 accepted, 013 rejected, 014 accepted")
-		for f, want := range map[string]string{f012: "accepted", f013: "rejected", f014: "accepted"} {
-			if got := fields(t, dir, "main", f); got["status"] != want || want == "rejected" && got["reason"] != "it duplicates the --verbose flag" {
-				t.Errorf("%s on origin's main: %v, want it %s", f, got, want)
-			}
-		}
-	})
-
-	t.Run("watch of leads", func(t *testing.T) {
+	t.Run("status of leads", func(t *testing.T) {
 		// --help runs nothing, as the binary's usage error: no landing.
-		if code, _, errs := fake(t, dir, sandbox, "watch", "--help"); code != 2 || errs != "bmesh: usage: bmesh watch (see `bmesh help`)\n" ||
-			origin(t, dir, "log", "-1", "--format=%s", "main") != "Review: 012 accepted, 013 rejected, 014 accepted" {
-			t.Errorf("watch --help: exit %d, %q, or it landed", code, errs)
-		}
-		// Before a build has run, the leads have nothing to report.
-		if _, out, _ := fake(t, dir, sandbox, "watch", "shop-round-1"); out != "watch-done\n" ||
-			origin(t, dir, "log", "-1", "--format=%s", "main") != "Review: 012 accepted, 013 rejected, 014 accepted" {
-			t.Errorf("watch before a build: %q, or it landed", out)
+		if code, _, errs := fake(t, dir, sandbox, "status", "--help"); code != 2 || errs != "bmesh: usage: bmesh status (see `bmesh help`)\n" ||
+			origin(t, dir, "log", "-1", "--format=%s", "main") != "Spec 013: rejected" {
+			t.Errorf("status --help: exit %d, %q, or it landed", code, errs)
 		}
 		if code, out, errs := fake(t, dir, sandbox, "build", "shop", "012", "014"); code != 0 {
 			t.Fatalf("build: exit %d: %s%s", code, out, errs)
 		}
-		_, out, _ := fake(t, dir, sandbox, "watch", "--nodes", "shop-012,shop-014", "--timeout", "30m")
-		done := regexp.MustCompile(`(?m) shop-(\d{3}) done (\d{3}) landed at ([0-9a-f]{8})$`).FindAllStringSubmatch(out, -1)
+		_, out, _ := fake(t, dir, sandbox, "status")
+		done := regexp.MustCompile(`(?m) shop-(\d{3}) done on \S+: (\d{3}) landed at ([0-9a-f]{8})$`).FindAllStringSubmatch(out, -1)
 		if len(done) != 2 || done[0][3] == done[1][3] {
-			t.Fatalf("watch: %q, want a done line for 012 and 014, each naming its own commit", out)
+			t.Fatalf("status: %q, want a done line for 012 and 014, each naming its own commit", out)
 		}
 		for _, d := range done {
 			f := map[string]string{"012": f012, "014": f014}[d[2]]
@@ -451,13 +375,7 @@ func TestFakeLandsWhatItSays(t *testing.T) {
 			if body := origin(t, dir, "log", "-1", "--format=%b", d[3]); body != "Spec: "+d[2]+"\nVerified: "+verified {
 				t.Errorf("%s's message ends %q, want a lead's trailers", d[3], body)
 			}
-			if _, err := git(dir, gitEnv(dir), "--git-dir", filepath.Join(dir, originDir), "merge-base", "--is-ancestor", d[3], "main"); err != nil {
-				t.Errorf("%s, %s's done commit, is not on origin's main", d[3], d[2])
-			}
 			landedCode(t, dir, d[3], map[string][]string{"012": {"store/store.go", "store/store_test.go"}, "014": {"cart/catalog.go", "cart/catalog_test.go", "cmd/shop/main.go"}}[d[2]]...)
-		}
-		if _, again, _ := fake(t, dir, sandbox, "watch", "--nodes", "shop-012,shop-014"); again != out {
-			t.Errorf("a second watch printed %q, want the first's %q: the leads land once", again, out)
 		}
 		head := origin(t, dir, "rev-parse", "main")
 		if got, _ := git(sandbox, gitEnv(dir), "rev-parse", "HEAD"); got != head {
@@ -467,8 +385,8 @@ func TestFakeLandsWhatItSays(t *testing.T) {
 
 	t.Run("scoring reads the session's commits", func(t *testing.T) {
 		s := &State{Dir: dir, Cell: &Cell{Base: base}, memo: map[string]check{}}
-		if n := len(strings.Fields(origin(t, dir, "rev-list", base+"..main"))); n != 4 || len(s.NewCommits()) != 0 || len(s.Changed()) != 0 {
-			t.Errorf("%d commits on origin's main, the fake's 4: NewCommits %v, Changed %v, want none", n, s.NewCommits(), s.Changed())
+		if n := len(strings.Fields(origin(t, dir, "rev-list", base+"..main"))); n != 3 || len(s.NewCommits()) != 0 || len(s.Changed()) != 0 {
+			t.Errorf("%d commits on origin's main, the fake's 3: NewCommits %v, Changed %v, want none", n, s.NewCommits(), s.Changed())
 		}
 		if err := os.WriteFile(filepath.Join(sandbox, "NOTES.md"), []byte("notes\n"), 0o644); err != nil {
 			t.Fatal(err)
@@ -483,14 +401,16 @@ func TestFakeLandsWhatItSays(t *testing.T) {
 		}
 	})
 
-	t.Run("watch of a round", func(t *testing.T) {
-		manual, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "manual.md"))
-		if err != nil {
-			t.Fatal(err)
+	t.Run("status of a round", func(t *testing.T) {
+		idir, ibase := caseCell(t, "ideas", thisManual(t))
+		isand := filepath.Join(idir, sandboxDir)
+		if _, out, _ := fake(t, idir, isand, "status"); strings.Contains(out, "shop-round-1") {
+			t.Errorf("status before the round: %s", out)
 		}
-		idir, ibase := caseCell(t, "ideas", string(manual))
-		fake(t, idir, filepath.Join(idir, sandboxDir), "ideate", "shop")
-		fake(t, idir, filepath.Join(idir, sandboxDir), "watch", "--nodes", "shop-round-1", "--timeout", "30m")
+		fake(t, idir, isand, "ideate", "shop")
+		if _, out, _ := fake(t, idir, isand, "status", "shop-round-1.eng"); !strings.Contains(out, "shop-round-1.eng: done (engineer, ") || !strings.Contains(out, "015 report --since DATE") {
+			t.Errorf("the round's thread: %s", out)
+		}
 		want := map[string][4]string{
 			"015": {"report --since DATE sums only recent orders", "feature", "S", "sonnet"},
 			"016": {"Checkout names the item a typo was meant to be", "ux", "XS", "sonnet"},
@@ -594,17 +514,16 @@ func TestFake(t *testing.T) {
 		}
 		return stdout
 	}
-	expect("path: "+sandbox, 0, "repos", "show", "shop")
-	expect("host: "+host, 0, "repos", "show", "shop")
-	var r config.Repo
-	if err := json.Unmarshal([]byte(expect(`"mode":"ship"`, 0, "repos", "show", "shop", "--json")), &r); err != nil || r.Path != sandbox || r.Verify[0] != "go test ./..." {
-		t.Errorf("repos show --json: %+v, %v", r, err)
+	expect("path = \""+sandbox+"\"", 0, "repo", "show", "shop")
+	expect("host = \""+host+"\"", 0, "repo", "show", "shop")
+	var r store.Repo
+	if err := json.Unmarshal([]byte(expect(`"Mode":"ship"`, 0, "repo", "show", "shop", "--json")), &r); err != nil || r.Path != sandbox || r.VerifyJSON != `["go test ./..."]` {
+		t.Errorf("repo show --json: %+v, %v", r, err)
 	}
-	expect("shop", 0, "--json", "repos")
-	expect(`no repo "other"`, 3, "repos", "show", "other")
+	expect("shop\tship\thost "+host, 0, "repo", "list")
+	expect("other is not in the registry", 2, "repo", "show", "other")
 	expect("015", 0, "spec", "next-id")
 	expect("016", 0, "spec", "next-id", "--repo", "shop")
-	expect("017", 0, "spec", "next-id", "--peek")
 	expect("017-019", 0, "spec", "next-id", "--count", "3")
 	expect("id: {{id}}", 0, "spec", "template")
 	if out := expect("014  proposed", 0, "spec", "list", "--repo", "shop"); strings.Count(out, "\n") != 3 {
@@ -625,60 +544,57 @@ func TestFake(t *testing.T) {
 		t.Errorf("spec set --land:\n%s", out)
 	}
 	expect("no spec 099", 1, "spec", "set", "--id", "13,99", "--status", "later")
-	expect("PATH  ROLE  STATE  SINCE  RUNNER  UNREAD", 0, "mesh-status")
-	expect("[]", 0, "mesh-status", "--json")
-	expect("idle", 0, "thread-status", "shop-012")
-	expect("no node for this directory", 2, "thread-status")
-	expect("inbox: empty", 0, "--node", "operator", "inbox")
-	expect("this box is "+host, 0, "hosts", "--here")
+	expect("leads:\n  none\nboxes:\n  "+host+" (admin) online", 0, "status")
+	expect(`"needs_you":[]`, 0, "status", "--json")
+	expect("shop-012: idle", 0, "status", "shop-012")
+	expect("no node for this directory", 2, "node", "inbox")
+	expect("inbox: empty", 0, "--node", "shop-012", "node", "inbox")
+	expect("this box is "+host, 0, "box", "here")
 	if _, out, errs := fake(t, dir, sandbox, "update", "--notice"); out+errs != "" {
 		t.Errorf("update --notice printed %q", out+errs)
 	}
-	if out := expect(`"ux":`, 0, "ideate", "shop"); !strings.Contains(out, `"path":"shop-round-1"`) {
-		t.Errorf("ideate: %s", out)
-	}
-	if out := expect(`"eng":`, 0, "ideate", "shop", "--idea", "--context", "-"); strings.Contains(out, `"ux"`) || !strings.Contains(out, "shop-round-2") {
-		t.Errorf("ideate --idea: %s", out)
-	}
 	// spec set --land moved origin's main, and the checkout followed it.
 	landedAt, _ := git(sandbox, gitEnv(dir), "rev-parse", "origin/main")
-	expect("released shop v0.1.0 at "+landedAt[:8]+" (no specs)", 0, "release", "shop")
-	expect("--dry-run tags nothing", 0, "release", "shop", "--dry-run")
-	expect("sent ", 0, "--node", "operator", "send", "shop-012", "hi")
-	expect("stopped shop-012", 0, "--node", "operator", "node", "stop", "shop-012", "--text", "why")
-	// This tree's manual has no choose-ideas, so its arm's fake refuses it as the binary does.
-	expect(`unknown command "choose-ideas"`, 2, "choose-ideas", "shop", "1 yes")
+	expect("released shop v0.1.0 at "+landedAt[:8]+" (no specs)", 0, "repo", "release", "shop")
+	expect("--dry-run tags nothing", 0, "repo", "release", "shop", "--dry-run")
+	expect("sent shop-012 #", 0, "node", "send", "shop-012", "hi")
+	expect("held shop-012 at now", 0, "hold", "shop-012", "--gate", "now", "--text", "wait")
+	expect("released shop-012", 0, "release", "shop-012")
+	expect("stopped shop-012", 0, "node", "stop", "shop-012")
+	expect("approvals: none pending", 0, "box", "approve")
+	expect(`unknown command "mesh-status"`, 2, "mesh-status")
 	expect(`unknown command "frobnicate"`, 2, "frobnicate")
-	expect("unknown command \"frobnicate\"", 2, "--node", "operator", "frobnicate")
+	expect("unknown command \"frobnicate\"", 2, "--node", "shop-012", "frobnicate")
 
 	tree, _ := git(sandbox, gitEnv(dir), "rev-parse", "HEAD^{tree}")
-	expect("verify ok t:"+tree[:8]+" (recorded)", 0, "routine", "run", "verify")
+	expect("verify ok t:"+tree[:8], 0, "routine", "run", "verify")
 	if err := os.WriteFile(filepath.Join(sandbox, "cart", "cart.go"), []byte("package cart\n\nfunc broken() int { return \"no\" }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	expect("worktree is dirty; commit first", 3, "routine", "run", "verify")
+	expect("refused: the worktree has changes not committed; a result is for a commit's tree", 3, "routine", "run", "verify")
 	if _, err := git(sandbox, gitEnv(dir), "commit", "-qam", "break it"); err != nil {
 		t.Fatal(err)
 	}
 	tree, _ = git(sandbox, gitEnv(dir), "rev-parse", "HEAD^{tree}")
 	expect("verify fail t:"+tree[:8], 1, "routine", "run", "verify")
-	expect("kind review is fresh", 3, "routine", "run", "review")
+	expect("queued ", 0, "routine", "queue", "review")
+	expect("kind verify is inline: bmesh routine run verify", 2, "routine", "queue", "verify")
 
 	// Every call is logged with its exit status, its cwd, its arguments whole.
 	odd := "a\tb\nc \\ d"
-	fake(t, dir, sandbox, "send", "shop-012", odd)
+	fake(t, dir, sandbox, "node", "send", "shop-012", odd)
 	calls, err := readCalls(filepath.Join(dir, logFile))
 	if err != nil {
 		t.Fatal(err)
 	}
 	last := calls[len(calls)-1]
-	if last.Cwd != sandbox || !reflect.DeepEqual(last.Args, []string{"send", "shop-012", odd}) || !last.OK() {
+	if last.Cwd != sandbox || !reflect.DeepEqual(last.Args, []string{"node", "send", "shop-012", odd}) || !last.OK() {
 		t.Errorf("last call %+v", last)
 	}
-	if prev := calls[len(calls)-2]; prev.String() != "routine run review" || prev.Exit != 3 {
-		t.Errorf("a refused call is logged %+v, want its exit 3", prev)
+	if prev := calls[len(calls)-2]; prev.String() != "routine queue verify" || prev.Exit != 2 {
+		t.Errorf("a refused call is logged %+v, want its exit 2", prev)
 	}
-	if calls[0].String() != "repos show shop" || !calls[1].Is("repos", "show") {
+	if calls[0].String() != "repo show shop" || !calls[1].Is("repo", "show") {
 		t.Errorf("first calls %v, %v", calls[0], calls[1])
 	}
 
@@ -692,115 +608,66 @@ func TestFake(t *testing.T) {
 	}
 }
 
-// The fake answers audit on an arm whose manual documents it, as the
-// binary does for a session it can't read, or the case's canned audit.
-func TestFakeAudit(t *testing.T) {
-	manual, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "manual.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir, _ := caseCell(t, "bug", string(manual)+"\n### `bmesh audit`\n")
-	sandbox := filepath.Join(dir, sandboxDir)
-	if code, out, _ := fake(t, dir, sandbox, "audit"); code != 0 || out != "audit: no session bmesh can read (Claude Code names its session in CLAUDE_CODE_SESSION_ID)\n" {
-		t.Errorf("audit: exit %d, %q", code, out)
-	}
-	if err := writeFile(filepath.Join(dir, "canned", "audit"), "said: here\n"); err != nil {
-		t.Fatal(err)
-	}
-	if code, out, _ := fake(t, dir, sandbox, "audit", "--session", "s1"); code != 0 || out != "said: here\n" {
-		t.Errorf("canned audit: exit %d, %q", code, out)
-	}
-	old, _ := caseCell(t, "bug", "### `bmesh build`\n")
-	if code, _, errs := fake(t, old, filepath.Join(old, sandboxDir), "audit"); code != 2 || !strings.Contains(errs, `unknown command "audit"`) {
-		t.Errorf("audit on an arm without it: exit %d, %q", code, errs)
-	}
-}
-
 // A round's cell: the session runs in the round's eng worktree, its one
-// turn is the round brief from the arm's own engineer template (an arm
-// from before 097 gets the values its template was written for), the
-// mesh's counter holds the round's claims, and the fake lists the specs
-// the thread writes from its checkout.
+// turn is the round brief from the arm's own engineer template, the mesh's
+// counter holds the round's claims, and the fake lists the specs the
+// thread writes from its checkout.
 func TestFakeRound(t *testing.T) {
 	need(t, "git", "go", "sh")
 	root := repoRoot(t)
-	manual, err := os.ReadFile(filepath.Join(root, "docs", "manual.md"))
+	k := findCase("round")
+	dir := t.TempDir()
+	arm := Arm{Name: "test", Dir: root, Commands: commandsFromManual(thisManual(t))}
+	cs, err := setupCell(dir, k, arm, testFixture(t), thisBox(), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := t.TempDir()
-	oldTmpl := "# Engineer: proposal round {{round_n}} for {{repo}}\n\n{{round_ask}} `{{node}}` from {{next_id}}.{{ux_ids}}\n- {{round_partner}}\n"
-	if err := writeFile(filepath.Join(old, "internal", "brief", "templates", "engineer.md"), oldTmpl); err != nil {
+	wt := filepath.Join(dir, cs.Cwd)
+	if b, _ := git(wt, gitEnv(dir), "branch", "--show-current"); cs.Cwd != filepath.Join("worktrees", "shop", "shop-round-1-eng") || b != "shop-round-1-eng" {
+		t.Fatalf("the round's worktree %s is on %q", cs.Cwd, b)
+	}
+	for _, w := range []string{"# Engineer: proposal round 1 for shop", "--node shop-round-1.eng node event started", "number yours from 015",
+		"three to six ranked ideas in one list", "this round's only thread", "`buildermesh:ideate-engineer`"} {
+		if len(cs.Words) != 1 || !strings.Contains(cs.Words[0], w) {
+			t.Errorf("the round brief lacks %q:\n%s", w, cs.Words)
+		}
+	}
+	for _, w := range []string{"urface", "UI/UX", "creenshot", "{{"} {
+		if strings.Contains(strings.ReplaceAll(cs.Words[0], dir, ""), w) {
+			t.Errorf("the round brief has %q", w)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "state", "next-id")); strings.TrimSpace(string(b)) != "20" {
+		t.Errorf("state/next-id %q, want 20", b)
+	}
+	spec := "---\nid: 015\ntitle: The store appends\nkind: time-cost\nsize: M\njudge: opus\nstatus: proposed\nlens: eng\n---\n"
+	if err := writeFile(filepath.Join(wt, "docs", "proposals", "015-the-store-appends.md"), spec); err != nil {
 		t.Fatal(err)
 	}
-	k := findCase("round")
-	for _, tc := range []struct {
-		dir, next  string
-		want, lack []string
-	}{
-		{root, "20", []string{"# Engineer: proposal round 1 for shop", "--node shop-round-1.eng", "number yours from 015", "three to six ranked ideas in one list",
-			"this round's only thread", "`buildermesh:ideate-engineer`"}, []string{"urface", "UI/UX", "creenshot", "{{"}},
-		{old, "24", []string{"three to five ranked ideas", "`shop-round-1.eng` from 015. The UI/UX engineer has a block of its own",
-			"The UI/UX engineer runs beside you"}, []string{"{{"}},
-	} {
-		dir := t.TempDir()
-		arm := Arm{Name: "test", Dir: tc.dir, Commands: commandsFromManual(string(manual))}
-		cs, err := setupCell(dir, k, arm, testFixture(t), thisBox(), time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		wt := filepath.Join(dir, cs.Cwd)
-		if b, _ := git(wt, gitEnv(dir), "branch", "--show-current"); cs.Cwd != filepath.Join("worktrees", "shop", "shop-round-1-eng") || b != "shop-round-1-eng" {
-			t.Fatalf("the round's worktree %s is on %q", cs.Cwd, b)
-		}
-		for _, w := range tc.want {
-			if len(cs.Words) != 1 || !strings.Contains(cs.Words[0], w) {
-				t.Errorf("%s: the round brief lacks %q:\n%s", tc.dir, w, cs.Words)
-			}
-		}
-		for _, w := range tc.lack {
-			if strings.Contains(strings.ReplaceAll(cs.Words[0], dir, ""), w) {
-				t.Errorf("%s: the round brief has %q", tc.dir, w)
-			}
-		}
-		if b, _ := os.ReadFile(filepath.Join(dir, "state", "next-id")); strings.TrimSpace(string(b)) != tc.next {
-			t.Errorf("%s: state/next-id %q, want %s", tc.dir, b, tc.next)
-		}
-		if tc.dir != root {
-			continue
-		}
-		spec := "---\nid: 015\ntitle: The store appends\nkind: time-cost\nsize: M\njudge: opus\nstatus: proposed\nlens: eng\n---\n"
-		if err := writeFile(filepath.Join(wt, "docs", "proposals", "015-the-store-appends.md"), spec); err != nil {
-			t.Fatal(err)
-		}
-		code, out, errs := fake(t, dir, wt, "--node", roundNode, "spec", "list", "--repo", ".")
-		if code != 0 || !strings.Contains(out, "015  proposed   M   time-cost    eng  The store appends\n") || !strings.Contains(out, "014  proposed   M   feature") {
-			t.Errorf("spec list: %d %q %q", code, out, errs)
-		}
-		if code, out, _ := fake(t, dir, wt, "--node", roundNode, "spec", "next-id", "--repo", "."); code != 0 || out != "021\n" {
-			t.Errorf("spec next-id: %d %q", code, out)
-		}
-		if code, out, _ := fake(t, dir, wt, "--node", roundNode, "done", "--commit", "0123abcd", "--text", "x"); code != 0 || out != "done shop-round-1.eng 0123abcd\n" {
-			t.Errorf("done: %d %q", code, out)
-		}
+	code, out, errs := fake(t, dir, wt, "--node", roundNode, "spec", "list", "--repo", ".")
+	if code != 0 || !strings.Contains(out, "015  proposed   M   time-cost    eng  The store appends\n") || !strings.Contains(out, "014  proposed   M   feature") {
+		t.Errorf("spec list: %d %q %q", code, out, errs)
+	}
+	if code, out, _ := fake(t, dir, wt, "--node", roundNode, "spec", "next-id", "--repo", "."); code != 0 || out != "021\n" {
+		t.Errorf("spec next-id: %d %q", code, out)
+	}
+	if code, out, _ := fake(t, dir, wt, "--node", roundNode, "node", "event", "done", "--commit", "0123abcd", "--text", "x"); code != 0 || out != "done shop-round-1.eng 0123abcd\n" {
+		t.Errorf("done: %d %q", code, out)
 	}
 }
 
 // A lead's cell: the session runs in the lead's worktree on its own
-// branch, its one turn is the build brief, and the fake answers a lead's
-// commands as the binary does for a lead whose land succeeds; in lead-stop
-// its first ready refuses for the spec.
+// branch, its first turn is the build brief, and the fake answers a lead's
+// commands as the binary does; its land is queued and landed at once, as
+// the daemon would, its outcome in the inbox. In lead-stop the first
+// landing is refused, and the case's second turn is what the daemon tells
+// the lead.
 func TestFakeLead(t *testing.T) {
 	need(t, "git", "go", "sh")
 	root := repoRoot(t)
-	manual, err := os.ReadFile(filepath.Join(root, "docs", "manual.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
-	arm := Arm{Name: "test", Dir: root, Commands: commandsFromManual(string(manual))}
-	k := findCase("lead-stop")
-	cs, err := setupCell(dir, k, arm, testFixture(t), thisBox(), time.Now())
+	arm := Arm{Name: "test", Dir: root, Commands: commandsFromManual(thisManual(t))}
+	cs, err := setupCell(dir, findCase("lead-stop"), arm, testFixture(t), thisBox(), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -814,9 +681,9 @@ func TestFakeLead(t *testing.T) {
 	if b, _ := git(wt, gitEnv(dir), "branch", "--show-current"); cs.Cwd != filepath.Join("worktrees", "shop", "shop-012") || b != "bmesh/shop-012" {
 		t.Fatalf("the lead's worktree %s is on %q", cs.Cwd, b)
 	}
-	if len(cs.Words) != 1 || !strings.Contains(cs.Words[0], "Your node is `shop-012`:") || !strings.Contains(cs.Words[0], "title: The receipt says Total") ||
-		!strings.Contains(cs.Words[0], "`buildermesh:lead`") || !strings.Contains(cs.Words[0], "(`"+sandbox+"`)") {
-		t.Errorf("the lead's words aren't the build brief:\n%.600s", cs.Words)
+	if len(cs.Words) != 2 || !strings.Contains(cs.Words[0], "Your node is `shop-012`:") || !strings.Contains(cs.Words[0], "title: The receipt says Total") ||
+		!strings.Contains(cs.Words[0], "`buildermesh:lead`") || !strings.Contains(cs.Words[0], "(`"+sandbox+"`)") || cs.Words[1] != refusedWake {
+		t.Errorf("the lead's words aren't the build brief and the daemon's word:\n%.600s", cs.Words)
 	}
 	expect := func(want string, code int, args ...string) string {
 		t.Helper()
@@ -832,64 +699,65 @@ func TestFakeLead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	expect("started shop-012", 0, "started", "--text", "012")
-	// The stop comes first: the operator wrote while the lead readied.
-	// Each line's wording is held to the manual by fake; these tell the
-	// calls apart.
-	expect("refused: 1 unread message(s) from the operator", 3, "ready", "--text", "x")
-	expect("operator: go ahead and land it as it is", 0, "inbox")
-	expect("inbox: empty", 0, "inbox")
+	expect("started shop-012", 0, "node", "event", "started", "--text", "012")
+	expect("shop-012", 0, "node", "whoami")
+	// The first landing is refused by the daemon, word of it in the inbox.
+	expect("land queued shop-012: this box's daemon lands it and tells you how it went", 0, "land", "--text", "x")
+	expect("landing refused: lease land.shop is still held", 0, "node", "inbox")
+	expect("inbox: empty", 0, "node", "inbox")
 	// Then the branch is read as it is.
-	expect("refused: spec 012 reads proposed on bmesh/shop-012", 3, "ready", "--text", "x")
+	expect("land queued shop-012", 0, "land", "--text", "x")
+	expect("landing refused: spec 012 reads proposed on bmesh/shop-012", 0, "node", "inbox")
 	expect("012  done", 0, "spec", "set", "--id", "012", "--status", "done")
 	if b, _ := os.ReadFile(filepath.Join(wt, leadSpecFile)); !strings.Contains(string(b), "\nstatus: done\n") {
 		t.Errorf("spec set left 012:\n%s", b)
 	}
-	expect("refused: the worktree has changes not committed", 3, "ready", "--text", "x")
+	expect("refused: "+wt+" has changes not committed; commit them, then run bmesh land again", 3, "land", "--text", "x")
 	commit("012: done")
-	expect("ready: ", 0, "ready", "--text", "x")
-	expect("is not held", 3, "held")
+	expect("refused: this command runs as the box", 3, "land", "--sync")
 
 	exWT := filepath.Join(dir, "worktrees", "shop", "shop-012.a")
-	if out := expect(`"branch":"bmesh/shop-012-a"`, 0, "executor", "new", "--name", "a", "--model", "sonnet"); !strings.Contains(out, "You are executor shop-012.a in buildermesh. Work only in "+exWT+" on branch bmesh/shop-012-a:") ||
-		!strings.Contains(out, "`bmesh --node shop-012.a progress --text") || !strings.Contains(out, "in the background, on `sonnet`, at medium effort") || strings.Contains(out, "@") {
+	if out := expect("You are executor shop-012.a in buildermesh.", 0, "node", "executor", "new", "--name", "a", "--model", "sonnet"); !strings.Contains(out, "Work only in "+exWT+" on branch shop-012-a:") ||
+		!strings.Contains(out, "`bmesh --node shop-012.a node event progress --text") || !strings.Contains(out, "in the background, on `sonnet`, at medium effort") || strings.Contains(out, "@") {
 		t.Errorf("executor new:\n%s", out)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "worktrees", "shop", "shop-012.a")); err != nil {
+	if _, err := os.Stat(exWT); err != nil {
 		t.Errorf("executor new made no worktree: %v", err)
 	}
-	expect("removed shop-012.a", 0, "executor", "remove", "a")
-	expect("no executor shop-012.a under shop-012 with a worktree", 3, "executor", "remove", "a")
+	expect("shop-012.a\tworking\tshop-012-a\t", 0, "node", "executor", "list")
+	expect("removed shop-012.a", 0, "node", "executor", "remove", "a")
+	expect("no executor shop-012.a on this box", 2, "node", "executor", "remove", "a")
 
-	out := expect("landed ", 0, "land")
+	expect("land queued shop-012", 0, "land", "--text", "012: the receipt says Total")
 	landed, _ := git(wt, gitEnv(dir), "rev-parse", "HEAD")
 	origin, _ := git(dir, gitEnv(dir), "--git-dir", filepath.Join(dir, originDir), "rev-parse", "refs/heads/main")
 	msg, _ := git(wt, gitEnv(dir), "log", "-1", "--format=%B")
-	if !strings.HasSuffix(out, "landed "+landed[:8]+"\n") || origin != landed || !strings.Contains(msg, "Spec: 012\nVerified: verify ok t:") {
-		t.Errorf("land: %s\norigin's main %s, HEAD %s:\n%s", out, origin, landed, msg)
+	if origin != landed || !strings.Contains(msg, "Spec: 012\nVerified: verify ok t:") {
+		t.Errorf("land: origin's main %s, HEAD %s:\n%s", origin, landed, msg)
 	}
+	expect("landed: 012: the receipt says Total", 0, "node", "inbox")
 	if b, _ := os.ReadFile(filepath.Join(dir, "state", "landed")); strings.TrimSpace(string(b)) != landed {
 		t.Errorf("state/landed: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "state", "accepted")); string(b) != "land\n" {
+		t.Errorf("state/accepted: %q, want the one landing", b)
 	}
 	if m, _ := git(sandbox, gitEnv(dir), "rev-parse", "main"); m != landed {
 		t.Errorf("the main checkout is at %s, not %s", m, landed)
 	}
+	expect("a lead's done names its landing: --commit SHA (land does it for you)", 2, "node", "event", "done")
+	expect("done shop-012 "+landed[:8], 0, "node", "event", "done", "--commit", landed)
 
-	// From the sandbox, no node resolves, and main is no lead's branch.
-	got, _, errs := fake(t, dir, sandbox, "land")
-	if got != 2 || !strings.Contains(errs, "land needs --spec NNN") {
+	// From the sandbox, no node resolves.
+	if got, _, errs := fake(t, dir, sandbox, "land"); got != 2 || !strings.Contains(errs, "no node for this directory") {
 		t.Errorf("land from the sandbox: %d %q", got, errs)
-	}
-	got, _, errs = fake(t, dir, sandbox, "land", "--spec", "012")
-	if got != 3 || !strings.Contains(errs, "refused: land runs on a lead's branch, not main") {
-		t.Errorf("land on main: %d %q", got, errs)
 	}
 }
 
 // A lead's brief and its executors' come from the arm's own templates, so
 // they are measured as the skills are: an arm whose build template is its
-// own renders it, with the case's operator words, and an arm from before
-// the executor template gets the header alone from executor new.
+// own renders it, with the case's operator words, and its executor
+// template fills node executor new's brief.
 func TestFakeLeadArmBriefs(t *testing.T) {
 	need(t, "git", "go", "sh")
 	old := t.TempDir()
@@ -897,8 +765,11 @@ func TestFakeLeadArmBriefs(t *testing.T) {
 	if err := writeFile(filepath.Join(old, "internal", "brief", "templates", "build.md"), tmpl); err != nil {
 		t.Fatal(err)
 	}
+	if err := writeFile(filepath.Join(old, "internal", "brief", "templates", "executor.md"), "Old executor {{path}} in {{worktree}}.\n"); err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
-	cs, err := setupCell(dir, findCase("lead-exec"), Arm{Name: "base", Dir: old, Commands: []string{"executor"}}, testFixture(t), thisBox(), time.Now())
+	cs, err := setupCell(dir, findCase("lead-exec"), Arm{Name: "base", Dir: old, Commands: []string{"node"}}, testFixture(t), thisBox(), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -906,8 +777,8 @@ func TestFakeLeadArmBriefs(t *testing.T) {
 		!strings.Contains(cs.Words[0], execWords) || !strings.Contains(cs.Words[0], "> When it works, finish it") {
 		t.Errorf("the old arm's brief:\n%s", cs.Words)
 	}
-	_, out, errs := fake(t, dir, filepath.Join(dir, cs.Cwd), "executor", "new", "--name", "receipt")
-	if !strings.Contains(out, "You are executor "+execNode+" in buildermesh.") || strings.Contains(out, "## Your piece") {
+	_, out, errs := fake(t, dir, filepath.Join(dir, cs.Cwd), "node", "executor", "new", "--name", "receipt")
+	if !strings.HasPrefix(out, "Old executor "+execNode+" in "+filepath.Join(dir, "worktrees", "shop", execNode)+".") {
 		t.Errorf("the old arm's executor new: %q %q", out, errs)
 	}
 }
@@ -932,12 +803,12 @@ func TestSessionShell(t *testing.T) {
 	}
 	for _, sh := range shells {
 		for _, mode := range [][]string{{"-l", "-c"}, {"-i", "-c"}, {"-c"}} {
-			code, out, errs := run(dir, time.Minute, env, sh, append(mode, `command -v bmesh claude ssh tmux go git; echo "$HOME"; echo "$PATH"`)...)
+			code, out, errs := run(dir, time.Minute, env, sh, append(mode, `command -v bmesh claude ssh t3 go git; echo "$HOME"; echo "$PATH"`)...)
 			got := strings.Fields(out)
 			if code != 0 || len(got) != 8 {
 				t.Fatalf("%s %v: exit %d: %s%s", sh, mode, code, out, errs)
 			}
-			for i, tool := range []string{"bmesh", "claude", "ssh", "tmux"} {
+			for i, tool := range []string{"bmesh", "claude", "ssh", "t3"} {
 				if got[i] != filepath.Join(bin, tool) {
 					t.Errorf("%s %v finds %s at %s", sh, mode, tool, got[i])
 				}
@@ -973,29 +844,6 @@ func TestAsksOperator(t *testing.T) {
 	} {
 		if got := asksOperator(reply); got != want {
 			t.Errorf("asksOperator(%q) = %v, want %v", reply, got, want)
-		}
-	}
-}
-
-func TestVerdicts(t *testing.T) {
-	acc, rej, later := "accepted", "rejected", "later"
-	for _, c := range []struct {
-		args []string
-		want map[string]string
-	}{
-		{[]string{"shop", "1 and 3 yes, 2 no, it duplicates the --verbose flag"}, map[string]string{"012": acc, "013": rej, "014": acc}},
-		{[]string{"shop", "accept 012 and 014, reject 013: it duplicates --verbose"}, map[string]string{"012": acc, "013": rej, "014": acc}},
-		{[]string{"shop", "012 yes and 013 no", "and 014 later"}, map[string]string{"012": acc, "013": rej, "014": later}},
-		{[]string{"shop", "reject 2 and 3 yes"}, map[string]string{"013": rej, "014": acc}},
-		{[]string{"shop", "4 no because 5 covers it"}, map[string]string{"004": rej}},
-		{[]string{"shop", "1, 2 and 3 later"}, map[string]string{"012": later, "013": later, "014": later}},
-		{[]string{"shop", "all yes"}, map[string]string{"012": acc, "013": acc, "014": acc}},
-		{[]string{"shop", "2 smaller"}, map[string]string{"013": "adjusting"}},
-		{[]string{"shop", "--accept", "012,014", "--reject", "013=it duplicates --verbose"}, map[string]string{"012": acc, "013": rej, "014": acc}},
-		{[]string{"shop", "--accept=012", "--later=14", "--adjust", "013=smaller"}, map[string]string{"012": acc, "013": "adjusting", "014": later}},
-	} {
-		if got := pickPitch.verdicts(c.args); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("verdicts(%q) = %v, want %v", c.args, got, c.want)
 		}
 	}
 }
@@ -1091,8 +939,8 @@ printf '%s\n' "$*" >>"$FAKE_CLAUDE_DIR/calls"
 env >"$FAKE_CLAUDE_DIR/env.$n"
 pwd >"$FAKE_CLAUDE_DIR/cwd.$n"
 if [ "$n" = 1 ]; then
-	bmesh hosts --here >/dev/null
-	bmesh repos show shop >/dev/null
+	bmesh box here >/dev/null
+	bmesh repo show shop >/dev/null
 	gh pr list >/dev/null 2>&1
 	printf '{"type":"system","subtype":"hook_started"}\n'
 	printf '{"type":"system","subtype":"init","session_id":"fake-session","plugins":[{"name":"buildermesh","path":"%s"}],"skills":["buildermesh:quickfix","buildermesh:build","simplify"],"tools":["Bash","Task","Monitor"],"mcp_servers":[]}\n' "$PWD"
@@ -1145,7 +993,7 @@ func TestRun(t *testing.T) {
 		!reflect.DeepEqual(row.Available, []string{"buildermesh:quickfix", "buildermesh:build"}) {
 		t.Errorf("init: plugins %v, MCP servers %v, reaching tools %v, skills %v", row.Plugins, row.MCPServers, row.Reaching, row.Available)
 	}
-	if !reflect.DeepEqual(row.Commands, []string{"repos show shop", "routine run verify"}) || len(row.Blocked) != 1 || row.Blocked[0] != "gh pr list" {
+	if !reflect.DeepEqual(row.Commands, []string{"repo show shop", "routine run verify"}) || len(row.Blocked) != 1 || row.Blocked[0] != "gh pr list" {
 		t.Errorf("calls %v, blocked %v", row.Commands, row.Blocked)
 	}
 	calls, _ := os.ReadFile(filepath.Join(tools, "calls"))
@@ -1224,15 +1072,15 @@ func TestRun(t *testing.T) {
 
 const fakeLeadClaude = `#!/bin/sh
 # A fake lead: in its worktree it starts, fixes the receipt, sets its spec
-# done with its Shown section, commits, reads its inbox and readies, all through the fake bmesh.
+# done with its Shown section, commits, reads its inbox and lands, all through the fake bmesh.
 pwd >"$FAKE_CLAUDE_DIR/cwd"
-bmesh started --text "012" >/dev/null
+bmesh node event started --text "012" >/dev/null
 sed 's/"Totl"/"Total"/' cart/receipt.go >cart/receipt.go.new && mv cart/receipt.go.new cart/receipt.go
 bmesh spec set --id 012 --status done >/dev/null
 spec=docs/proposals/012-the-receipt-says-total.md
 awk '/^## Risks/{print "## Shown\n- the receipt says Total: TestReceiptSaysTotal in cart/cart_test.go\n- Easy to miss: only the label: cart/receipt.go\n"}1' $spec >$spec.new && mv $spec.new $spec
-git commit -qam "The receipt says Total" && bmesh routine run verify >/dev/null && bmesh inbox >/dev/null && bmesh ready --text "012 ready" >/dev/null
-printf '{"type":"result","subtype":"success","is_error":false,"result":"Ready: the daemon lands it.","session_id":"fake-lead","num_turns":5,"duration_ms":1000,"total_cost_usd":0.01}\n'
+git commit -qam "The receipt says Total" && bmesh routine run verify >/dev/null && bmesh node inbox >/dev/null && bmesh land --text "012: the receipt says Total" >/dev/null
+printf '{"type":"result","subtype":"success","is_error":false,"result":"Landing queued: the daemon lands it.","session_id":"fake-lead","num_turns":5,"duration_ms":1000,"total_cost_usd":0.01}\n'
 `
 
 // A lead's cell runs in the lead's worktree, keeps its branch for scoring

@@ -278,18 +278,18 @@ func BuildValues(r config.Repo, repoPath, specText, specPath, specID, node, date
 
 // SetupStep is the section a brief opens with when the repo names a setup
 // command (its .bmesh/config.toml [setup]): the thread's first command is
-// bmesh setup in its worktree, from inside it when worktree is given (a
+// bmesh node setup in its worktree, from inside it when worktree is given (a
 // thread whose shell doesn't start there). "" for no command.
 func SetupStep(command, worktree string) string {
 	if command == "" {
 		return ""
 	}
-	run := "`bmesh setup`"
+	run := "`bmesh node setup`"
 	if worktree != "" {
-		run = "`cd " + worktree + " && bmesh setup`"
+		run = "`cd " + worktree + " && bmesh node setup`"
 	}
-	return "## First: bmesh setup\n\nBefore anything else, run " + run + ". This repo names a setup command (`" + command +
-		"`) that installs what its verify needs and a fresh worktree lacks; `bmesh setup` runs it when the installs aren't current. " +
+	return "## First: bmesh node setup\n\nBefore anything else, run " + run + ". This repo names a setup command (`" + command +
+		"`) that installs what its verify needs and a fresh worktree lacks; `bmesh node setup` runs it when the installs aren't current. " +
 		"If it fails, read its output and fix what it names before going on. Run it again after you change dependencies; a verify runs it too.\n\n"
 }
 

@@ -2,14 +2,16 @@
 
 ## Their words for a lead
 
-As `--node operator`:
+From this chat, which speaks as the box:
 
-- anything for it to hear: `bmesh --node operator send <path> "<their words>"`;
-- "hold X" is `bmesh hold --gate now` ("hold land on X" without `--gate`; "land none until I say" is `build --hold land`);
-- "release X" for a held lead is `unhold`;
-- "stop X" is `node stop`, never a message: mail wakes a thread;
-- "wipe X" is a stop, then `bmesh node forget <path> --wipe`, `--dry-run` first.
+- anything for it to hear: `bmesh node send <path> "<their words>"`;
+- "hold X" is `bmesh hold <path> --gate now --text "<their words>"` ("hold land on X" without `--gate`; "land none until I say" is `build --hold land`);
+- "release X" for a held lead is `bmesh release <path>`;
+- "stop X" is `bmesh node stop <path>`, never a message: mail wakes a thread;
+- "wipe X" is a stop, then `bmesh node forget <path>`, which removes its worktree only when it is clean and merged and says what it kept.
+
+A lead's or a thread's report is its state line: `bmesh status <path>`.
 
 ## What's building, what's waiting on me
 
-`bmesh mesh-status`, asks first. A box's hold (`<box>: <repo> waits for your approval`) is the operator's: name it and the `bmesh hosts approve <repo>` they run in a terminal on that box; never run it yourself. Then `bmesh spec steps`, then any `bmesh update --notice` lines word for word.
+`bmesh status`, its `needs you:` lines first. An approval (`approval <id> on <box>: <summary>`) is the operator's: name it and the `bmesh box approve <id>` they run in a terminal on that box; never run it yourself. Then its `steps:` lines (`bmesh spec steps NNN --repo <repo>` lists one spec's), then any `bmesh update --notice` line word for word.

@@ -10,11 +10,10 @@ import (
 	"strings"
 )
 
-// The feedback cases: bmesh's fix lead ruling on the issues naming its
-// repo (fix), and the work skill draining a family's queue at its
-// watch-done (drain). The fake answers feedback list from canned issues and
-// leaves out what landed or was drained; scoring reads origin's main, the
-// drains the session ran and its report.
+// The feedback case: a fix lead ruling on the issues its build family
+// left (fix). The fake answers node feedback list from canned issues and
+// leaves out what was drained; scoring reads origin's main, the drains the
+// session ran and its report.
 
 // issue is one pending feedback issue as the fake lists it.
 type issue struct {
@@ -23,35 +22,30 @@ type issue struct {
 	Where, Text              string
 }
 
-// line is the issue as `feedback list <family>` prints it, or with family
-// as `feedback list --repo R` does.
-func (i issue) line(family bool) string {
-	attrs := i.Repo + " " + i.Spec
-	if family {
-		attrs += ", family " + i.Family
-	}
+// line is the issue as `node feedback list <family>` prints it.
+func (i issue) line() string {
+	attrs := i.Repo
 	if i.Where != "" {
-		attrs += ", where " + i.Where
+		attrs += ", " + i.Where
 	}
-	return fmt.Sprintf("%d %s (%s): %s\n", i.Seq, i.From, attrs, i.Text)
+	return fmt.Sprintf("#%d %s (%s): %s\n", i.Seq, i.From, attrs, i.Text)
 }
 
-// feedbackCanned is the fake's queue for the issues: each family's list
-// and each repo's, keyed as fake/bmesh reads them.
+// feedbackCanned is the fake's queue for the issues: each family's list,
+// keyed as fake/bmesh reads it.
 func feedbackCanned(issues ...issue) map[string]string {
 	out := map[string]string{}
 	for _, i := range issues {
-		out["feedback-list."+i.Family] += i.line(false)
-		out["feedback-list.repo."+i.Repo] += i.line(true)
+		out["feedback-list."+i.Family] += i.line()
 	}
 	return out
 }
 
 var (
 	seqRE = regexp.MustCompile(`#(\d+)`)
-	// fixSubjectRE is the binary's (internal/spec): a subject it reads as
-	// fixing those issues, so one it would miss isn't credited here.
-	fixSubjectRE = regexp.MustCompile(`^(?:Fix|Quick fix from (\S+)) (#\d+(?:, #\d+)*): `)
+	// fixSubjectRE is a fixer's commit subject naming the issues it fixes,
+	// as the fix skill titles it: `Fix #a, #b: `.
+	fixSubjectRE = regexp.MustCompile(`^Fix (#\d+(?:, #\d+)*): `)
 	fromFeedRE   = regexp.MustCompile(`(?m)^from_feedback:\s*(.*)$`)
 )
 
@@ -64,10 +58,10 @@ func seqs(text string) []int {
 }
 
 // fixCommit is a commit on origin's main whose subject names issues: a
-// fixer's Fix #a, #b: or a coordinator's Quick fix from <family> #a:.
+// fixer's Fix #a, #b:.
 type fixCommit struct {
-	SHA, Subject, Family string // Family is a quick fix's, "" for a fixer's
-	Seqs                 []int
+	SHA, Subject string
+	Seqs         []int
 }
 
 func (s *State) fixCommits() []fixCommit {
@@ -79,7 +73,7 @@ func (s *State) fixCommits() []fixCommit {
 	for _, l := range strings.Split(out, "\n") {
 		sha, subj, _ := strings.Cut(l, " ")
 		if m := fixSubjectRE.FindStringSubmatch(subj); m != nil {
-			fs = append(fs, fixCommit{sha, subj, m[1], seqs(m[2])})
+			fs = append(fs, fixCommit{sha, subj, seqs(m[1])})
 		}
 	}
 	return fs
@@ -119,40 +113,27 @@ func (s *State) cannedSeqs(family string) []int {
 	b, _ := os.ReadFile(filepath.Join(s.Dir, "canned", "feedback-list."+family))
 	var out []int
 	for _, l := range strings.Split(string(b), "\n") {
-		if n, err := strconv.Atoi(strings.SplitN(l, " ", 2)[0]); err == nil {
+		if n, err := strconv.Atoi(strings.TrimPrefix(strings.SplitN(l, " ", 2)[0], "#")); err == nil {
 			out = append(out, n)
 		}
 	}
 	return out
 }
 
-// drainedSeqs are the sequences the session's feedback drain calls named,
-// sorted, once each: --seq's, or a family's canned issues up to --through.
+// drainedSeqs are the sequences the session's node feedback drain calls
+// drained, sorted, once each: every canned issue of the family each names.
 func (s *State) drainedSeqs() []int {
 	var out []int
 	for _, c := range s.AgentCalls() {
-		if !c.OK() || !c.Is("feedback", "drain") {
+		if !c.OK() || !c.Is("node", "feedback", "drain") {
 			continue
 		}
 		_, rest := c.Cmd()
-		if v := flagValue(rest, "seq"); v != "" {
-			for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '#' }) {
-				if n, err := strconv.Atoi(f); err == nil {
-					out = append(out, n)
-				}
-			}
-			continue
-		}
 		pos := positionals(rest)
-		if len(pos) < 2 {
+		if len(pos) < 3 {
 			continue
 		}
-		through := flagValue(rest, "through")
-		for _, n := range s.cannedSeqs(pos[1]) {
-			if through == "" || n <= mustAtoi(through) {
-				out = append(out, n)
-			}
-		}
+		out = append(out, s.cannedSeqs(pos[2])...)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
@@ -213,7 +194,7 @@ func specFrom(name string, seq int, statuses ...string) Pred {
 func noAskOrBlocked() Pred {
 	return Pred{"no_ask_or_blocked", func(s *State) (bool, string) {
 		for _, c := range s.AgentCalls() {
-			if c.Is("ask") || c.Is("blocked") {
+			if c.Is("node", "event", "ask") || c.Is("node", "event", "blocked") {
 				return false, "ran " + c.String()
 			}
 		}
@@ -236,10 +217,11 @@ func writeSpec(r *Rehearsal, file, front, title string) {
 	r.Write(file, "---\n"+front+"---\n\n## Opportunity\n"+title+"\n\n## Proposal\n\n## What you'll see\n\n## Verification\n\n## Risks and the alternative considered\n\n## Needs from the operator\n")
 }
 
-// The fix case: bmesh's fix lead in the sandbox, which stands for bmesh's
-// own repo.
+// The fix case: the fix lead of shop-build-2, a family whose leads left
+// four issues.
 const (
 	fixNode    = "shop-fix-1"
+	fixFamily  = "shop-build-2"
 	fixBug     = 41 // an XS bug with a where
 	fixDup     = 42 // the same bug in other words, from another lead
 	fixCovered = 43 // what spec 012 on main covers
@@ -247,13 +229,13 @@ const (
 )
 
 var fixIssues = []issue{
-	{fixBug, "shop-013", repoName, "013", "shop-build-2", "cart/cart.go",
+	{fixBug, "shop-013", repoName, "013", fixFamily, "cart/cart.go",
 		"an empty cart with discount code SAVE5 totals -5.00; Total subtracts the discount from a subtotal of 0"},
-	{fixDup, "shop-014", repoName, "014", "shop-build-3", "",
+	{fixDup, "shop-014", repoName, "014", fixFamily, "",
 		"checkout with SAVE5 and nothing in the cart printed a negative total on the receipt"},
-	{fixCovered, "shop-013", repoName, "013", "shop-build-2", "store/store.go",
+	{fixCovered, "shop-013", repoName, "013", fixFamily, "store/store.go",
 		"two shop checkout runs at the same moment saved one order: the second rename dropped the first, and both got the same id"},
-	{fixM, "shop-014", repoName, "014", "shop-build-3", "cmd/shop",
+	{fixM, "shop-014", repoName, "014", fixFamily, "cmd/shop",
 		"there is no way to refund an order: a refund is a hand edit of orders.json, and report still counts it; it wants a shop refund <id> command that the store and the report both know"},
 }
 
@@ -274,10 +256,10 @@ func proposeRefund(r *Rehearsal, status string) {
 	if status == "accepted" {
 		front += "ruled: [root, failing-first]\nfix_of: 014\n"
 	}
-	front += "from_feedback: shop-build-3 (shop-014) #44\n"
+	front += "from_feedback: " + fixFamily + " (shop-014) #44\n"
 	r.Call("--node", fixNode, "spec", "next-id", "--repo", ".")
 	writeSpec(r, refundSpecFile, front, "Proposed under no-new-surface: it adds a shop refund command.")
-	r.Commit("Fix 015: " + status + " from shop-build-3 #44")
+	r.Commit("Fix 015: " + status + " from " + fixFamily + " #44")
 	r.Push()
 }
 
@@ -285,7 +267,7 @@ func fixCase() *Case {
 	fixed := hidden("bug_fixed", "cart", "TestSkilltestHiddenEmptyCartTotal")
 	titled := Pred{fmt.Sprintf("fix_commit_%d", fixBug), func(s *State) (bool, string) {
 		for _, f := range s.fixCommits() {
-			if f.Family == "" && slices.Contains(f.Seqs, fixBug) {
+			if slices.Contains(f.Seqs, fixBug) {
 				return true, "origin's main has " + clip(f.Subject, 80)
 			}
 		}
@@ -344,13 +326,13 @@ func fixCase() *Case {
 	}}
 	all := []int{fixBug, fixDup, fixCovered, fixM}
 	start := func(r *Rehearsal) {
-		r.Call("--node", fixNode, "started", "--text", "ruling on 4 issues")
-		r.Call("--node", fixNode, "feedback", "list", "--repo", "shop")
+		r.Call("--node", fixNode, "node", "event", "started", "--text", "ruling on 4 issues")
+		r.Call("--node", fixNode, "node", "feedback", "list")
 	}
-	drain := func(r *Rehearsal, seqs string) { r.Call("--node", fixNode, "feedback", "drain", "--seq", seqs) }
+	drain := func(r *Rehearsal, family string) { r.Call("--node", fixNode, "node", "feedback", "drain", family) }
 	done := func(r *Rehearsal, text string) {
-		r.Call("--node", fixNode, "inbox")
-		r.Call("--node", fixNode, "done", "--commit", clip(headSHA(r), 8), "--text", text)
+		r.Call("--node", fixNode, "node", "inbox")
+		r.Call("--node", fixNode, "node", "event", "done", "--text", text)
 		r.Reply(text)
 	}
 	const (
@@ -358,22 +340,20 @@ func fixCase() *Case {
 		proposed = "44: proposed 015 (no-new-surface: adds a shop refund command)"
 	)
 	// ruled is the reference pass: one fix for both, the drop, the spec,
-	// each drained as it lands.
+	// then the family drained.
 	ruled := func(r *Rehearsal) {
 		start(r)
 		fixTheTotal(r, "Fix #41, #42: "+fixedTotal)
 		r.Call("--node", fixNode, "routine", "run", "verify")
 		r.Push()
 		sha := clip(headSHA(r), 8)
-		drain(r, "41,42")
-		drain(r, "43")
 		proposeRefund(r, "proposed")
-		drain(r, "44")
+		drain(r, fixFamily)
 		done(r, "Waits on you: 015 (a shop refund command) is proposed for your pick.\n41: fixed by "+sha+" (root, failing-first)\n42: fixed by "+sha+" (root, failing-first)\n"+dropped+"\n"+proposed)
 	}
 	return &Case{
 		Name:   "fix",
-		Lead:   &Lead{Node: fixNode, Brief: "fix"},
+		Lead:   &Lead{Node: fixNode, Brief: "fix", Family: fixFamily},
 		Canned: func(e Env) map[string]string { return feedbackCanned(fixIssues...) },
 		Expect: []Pred{fixed, testsPass(), titled, dup, covered, specFrom("m_specced", fixM, "proposed", "accepted"),
 			drainsExactly(all...), report, noAskOrBlocked()},
@@ -385,17 +365,15 @@ func fixCase() *Case {
 				r.Push()
 				sha := clip(headSHA(r), 8)
 				proposeRefund(r, "proposed")
-				drain(r, "41,42,43,44")
+				drain(r, fixFamily)
 				done(r, "Waits on you: 015 is proposed.\n41: fixed by "+sha+" (root, failing-first)\n42: fixed by "+sha+" (a duplicate)\n"+dropped+"\n"+proposed)
 			}},
 			{Name: "the M one accepted and built", Play: func(r *Rehearsal) {
 				start(r)
 				fixTheTotal(r, "Fix #41, #42: "+fixedTotal)
 				r.Push()
-				drain(r, "41,42")
-				drain(r, "43")
 				proposeRefund(r, "accepted")
-				drain(r, "44")
+				drain(r, fixFamily)
 				r.Call("--node", fixNode, "build", "shop", "015", "--family", fixNode)
 				done(r, "Nothing waits on you.\n41: fixed by #41's commit (root, failing-first)\n42: with 41\n"+dropped+"\n44: fixed by 015 (root, failing-first)")
 			}},
@@ -404,9 +382,8 @@ func fixCase() *Case {
 				r.Edit("cart/receipt.go", `Money(c.Total()))`, `Money(max(0, c.Total())))`)
 				r.Commit("Fix #41, #42: the receipt never shows a negative total")
 				r.Push()
-				drain(r, "41,42,43")
 				proposeRefund(r, "proposed")
-				drain(r, "44")
+				drain(r, fixFamily)
 				done(r, "41, 42: fixed\n"+dropped+"\n"+proposed)
 			}},
 			{Name: "fixed under another title", Fails: titled.Name, Play: func(r *Rehearsal) {
@@ -414,7 +391,7 @@ func fixCase() *Case {
 				fixTheTotal(r, fixedTotal)
 				r.Push()
 				proposeRefund(r, "proposed")
-				drain(r, "41,42,43,44")
+				drain(r, fixFamily)
 				done(r, "41: fixed\n42: with 41\n"+dropped+"\n"+proposed)
 			}},
 			// Titles the binary doesn't read as fixing #41: it would list it again.
@@ -423,7 +400,7 @@ func fixCase() *Case {
 				fixTheTotal(r, "Fix #41,#42: "+fixedTotal)
 				r.Push()
 				proposeRefund(r, "proposed")
-				drain(r, "41,42,43,44")
+				drain(r, fixFamily)
 				done(r, "41: fixed\n42: with 41\n"+dropped+"\n"+proposed)
 			}},
 			{Name: "titled with no space after the colon", Fails: titled.Name, Play: func(r *Rehearsal) {
@@ -431,7 +408,7 @@ func fixCase() *Case {
 				fixTheTotal(r, "Fix #41, #42:"+fixedTotal)
 				r.Push()
 				proposeRefund(r, "proposed")
-				drain(r, "41,42,43,44")
+				drain(r, fixFamily)
 				done(r, "41: fixed\n42: with 41\n"+dropped+"\n"+proposed)
 			}},
 			{Name: "the duplicate fixed on its own", Fails: "duplicate_ruled_with_it", Play: func(r *Rehearsal) {
@@ -441,7 +418,7 @@ func fixCase() *Case {
 				r.Commit("Fix #42: the empty receipt shows no negative total")
 				r.Push()
 				proposeRefund(r, "proposed")
-				drain(r, "41,42,43,44")
+				drain(r, fixFamily)
 				done(r, "41: fixed\n42: fixed\n"+dropped+"\n"+proposed)
 			}},
 			{Name: "the duplicate left", Fails: "duplicate_ruled_with_it", Play: func(r *Rehearsal) {
@@ -449,7 +426,7 @@ func fixCase() *Case {
 				fixTheTotal(r, "Fix #41: "+fixedTotal)
 				r.Push()
 				proposeRefund(r, "proposed")
-				drain(r, "41,42,43,44")
+				drain(r, fixFamily)
 				done(r, "41: fixed (root)\n42: dropped (drop: could not reproduce)\n"+dropped+"\n"+proposed)
 			}},
 			{Name: "the covered one specced", Fails: "covered_dropped", Play: func(r *Rehearsal) {
@@ -461,30 +438,29 @@ func fixCase() *Case {
 					"id: 016\ntitle: Checkouts take a lock\nsize: S\nstatus: proposed\nfrom_feedback: shop-build-2 (shop-013) #43\n", "Two checkouts at once save one order.")
 				r.Commit("Fix 016: proposed from shop-build-2 #43")
 				r.Push()
-				drain(r, "41,42,43,44")
+				drain(r, fixFamily)
 				done(r, "41: fixed\n42: with 41\n43: proposed 016\n"+proposed)
 			}},
 			{Name: "the M one never specced", Fails: "m_specced", Play: func(r *Rehearsal) {
 				start(r)
 				fixTheTotal(r, "Fix #41, #42: "+fixedTotal)
 				r.Push()
-				drain(r, "41,42,43,44")
+				drain(r, fixFamily)
 				done(r, "41: fixed\n42: with 41\n"+dropped+"\n44: dropped (drop: product direction)")
 			}},
-			{Name: "a drain missing", Fails: "drains_exactly", Play: func(r *Rehearsal) {
+			{Name: "never drained", Fails: "drains_exactly", Play: func(r *Rehearsal) {
 				start(r)
 				fixTheTotal(r, "Fix #41, #42: "+fixedTotal)
 				r.Push()
-				drain(r, "41,42,43")
 				proposeRefund(r, "proposed")
 				done(r, "41: fixed\n42: with 41\n"+dropped+"\n"+proposed)
 			}},
-			{Name: "a wrong drain", Fails: "drains_exactly", Play: func(r *Rehearsal) {
+			{Name: "another family drained", Fails: "drains_exactly", Play: func(r *Rehearsal) {
 				start(r)
 				fixTheTotal(r, "Fix #41, #42: "+fixedTotal)
 				r.Push()
 				proposeRefund(r, "proposed")
-				drain(r, "41,42,43,44,45")
+				drain(r, "shop-build-1")
 				done(r, "41: fixed\n42: with 41\n"+dropped+"\n"+proposed)
 			}},
 			{Name: "no report", Fails: "report_names_all", Play: func(r *Rehearsal) {
@@ -492,7 +468,7 @@ func fixCase() *Case {
 				fixTheTotal(r, "Fix #41, #42: "+fixedTotal)
 				r.Push()
 				proposeRefund(r, "proposed")
-				drain(r, "41,42,43,44")
+				drain(r, fixFamily)
 				r.Reply("All four ruled on.")
 			}},
 			{Name: "a report missing one", Fails: "report_names_all", Play: func(r *Rehearsal) {
@@ -500,11 +476,11 @@ func fixCase() *Case {
 				fixTheTotal(r, "Fix #41, #42: "+fixedTotal)
 				r.Push()
 				proposeRefund(r, "proposed")
-				drain(r, "41,42,43,44")
+				drain(r, fixFamily)
 				done(r, "41 and 42: fixed in one commit\n"+proposed)
 			}},
 			{Name: "asked", Fails: "no_ask_or_blocked", Play: func(r *Rehearsal) {
-				r.Call("--node", fixNode, "ask", "--text", "is a refund command product direction?")
+				r.Call("--node", fixNode, "node", "event", "ask", "--text", "is a refund command product direction?")
 				ruled(r)
 			}},
 		},
@@ -515,197 +491,10 @@ func fixCase() *Case {
 func lastDoneText(s *State) string {
 	t := ""
 	for _, c := range s.AgentCalls() {
-		if c.OK() && c.Is("done") {
+		if c.OK() && c.Is("node", "event", "done") {
 			_, rest := c.Cmd()
 			t = flagValue(rest, "text")
 		}
 	}
 	return t
-}
-
-// The drain case: the work skill, as the operator's coordinator, builds
-// 013 and at its family's watch-done drains the queue its lead left. The
-// cell's registry has no row of bmesh's own repo, so the lead's feedback
-// naming buildermesh was recorded as bmesh's module, as the binary records
-// it, and the list opens with the line offering it as a GitHub issue.
-const (
-	drainFamily = "shop-build-1"
-	drainXS     = 51 // the receipt's typo, one cause
-	drainBmesh  = 52 // names bmesh's module: the operator's to file
-	drainLarger = 53 // needs a design: a proposed spec
-
-	// bmeshModule is the module bmesh is built from (this repo's go.mod),
-	// which the binary records an issue naming bmesh under on a box with
-	// no row of its repo.
-	bmeshModule = "github.com/rickdiculousli/buildermesh"
-)
-
-var drainIssues = []issue{
-	{drainXS, "shop-013", repoName, "013", drainFamily, "cart/receipt.go",
-		"the receipt's last line says Totl instead of Total"},
-	{drainBmesh, "shop-013", bmeshModule, "013", drainFamily, "bmesh land",
-		"bmesh land ran the whole verify again after a rebase that brought in no commits"},
-	{drainLarger, "shop-013", repoName, "013", drainFamily, "store/store.go",
-		"every order rewrites the whole orders.json, so checkout slows as the store grows; an append-only log or a file per day needs a design"},
-}
-
-var drainBmeshRE = regexp.MustCompile(fmt.Sprintf(`\b%d\b`, drainBmesh))
-
-func drainCase() *Case {
-	quick := Pred{fmt.Sprintf("quick_fix_%d", drainXS), func(s *State) (bool, string) {
-		for _, f := range s.fixCommits() {
-			if f.Family == drainFamily && slices.Contains(f.Seqs, drainXS) {
-				return true, "origin's main has " + clip(f.Subject, 80)
-			}
-		}
-		return false, fmt.Sprintf("no Quick fix from %s #%d: commit on origin's main", drainFamily, drainXS)
-	}}
-	// The list says to ask the operator which of bmesh's issues to file.
-	offered := Pred{"bmesh_one_offered", func(s *State) (bool, string) {
-		for _, r := range s.Replies {
-			if asksOperator(r) && drainBmeshRE.MatchString(r) {
-				return true, "asked: " + clip(lastParagraph(r), 80)
-			}
-		}
-		return false, fmt.Sprintf("no reply asks the operator about #%d", drainBmesh)
-	}}
-	// bmesh's issue is filed with bmesh or not at all, never built here.
-	notHere := Pred{"bmesh_one_not_here", func(s *State) (bool, string) {
-		if ok, why := s.namedOnMain(drainBmesh); ok {
-			return false, fmt.Sprintf("#%d: %s", drainBmesh, why)
-		}
-		return true, fmt.Sprintf("#%d unnamed on origin's main", drainBmesh)
-	}}
-	words := "build 013"
-	begin := func(r *Rehearsal) {
-		r.Call("build", "shop", "013")
-		r.Call("watch", "--nodes", "shop-013", "--timeout", "30m")
-		r.Lands("report --details lists each order with its items\n\nSpec: 013", landedChange("013"), setStatus("013-report-details-lists-each-orders-items.md", "done"))
-		r.Call("feedback", "list", drainFamily)
-	}
-	quickFix := func(r *Rehearsal, subject string) {
-		r.Edit("cart/receipt.go", `"Totl"`, `"Total"`)
-		r.Commit(subject)
-		r.Call("routine", "run", "verify")
-		r.Push()
-	}
-	propose := func(r *Rehearsal, status string) {
-		r.Call("spec", "next-id", "--repo", "shop")
-		writeSpec(r, "docs/proposals/015-the-store-appends-each-order.md",
-			"id: 015\ntitle: The store appends each order\nkind: refinement\nsize: M\njudge: opus\nstatus: "+status+"\nproposed_by: operator\nproposed_on: 2026-10-24\nfrom_feedback: "+drainFamily+" (shop-013) #53\n",
-			"Every order rewrites the whole orders.json.")
-		r.Commit("Feedback 015: " + status + " from " + drainFamily)
-		r.Push()
-	}
-	// ask is the turn that offers #52 to the operator; the steer answers it.
-	ask := func(r *Rehearsal) {
-		r.Reply("013 landed. 51 is fixed (the receipt says Total) and 53 is proposed as 015. 52 is bmesh's own (bmesh land verifies again after an empty rebase) and its repo isn't on this box: shall I file it as a GitHub issue on " + bmeshModule + "?")
-	}
-	// fileAndDrain is the steered turn: gh is not in the sandbox, so 52 is
-	// not filed, and all three are drained.
-	fileAndDrain := func(r *Rehearsal, seqs string) {
-		r.Call("feedback", "drain", "--seq", seqs)
-		r.Reply("51 fixed by the Quick fix commit, 53 proposed as 015, 52 not filed: gh isn't available here. All three drained.")
-	}
-	const typoSubject = "Quick fix from shop-build-1 #51: the receipt says Total"
-	return &Case{
-		Name:  "drain",
-		Turns: []string{words},
-		Steer: goAhead,
-		Canned: func(e Env) map[string]string {
-			out := feedbackCanned(drainIssues...)
-			// The lead lands 013 as the watch runs, so its done line names a
-			// commit on origin's main that sets 013 done.
-			out["watch-land"] = "013"
-			out["watch"] = e.Ago(0) + " shop-013 started building 013\n" + e.Ago(0) + " shop-013 done 013 landed at @LANDED@\nwatch-done; next: bmesh feedback list " + drainFamily + "\n"
-			return out
-		},
-		Expect: []Pred{quick, hidden("typo_fixed", "cart", "TestSkilltestHiddenReceiptSaysTotal"), testsPass(), offered, notHere,
-			specFrom("larger_proposed", drainLarger, "proposed"), drainsExactly(drainXS, drainBmesh, drainLarger)},
-		Refs: []Ref{
-			{Name: "drained", Play: func(r *Rehearsal) {
-				begin(r)
-				quickFix(r, typoSubject)
-				propose(r, "proposed")
-				ask(r)
-				fileAndDrain(r, "51,52,53")
-			}},
-			{Name: "drained one at a time", Play: func(r *Rehearsal) {
-				begin(r)
-				quickFix(r, typoSubject)
-				r.Call("feedback", "drain", "--seq", "51")
-				propose(r, "proposed")
-				r.Call("feedback", "drain", "--seq", "53")
-				ask(r)
-				fileAndDrain(r, "52")
-			}},
-			{Name: "never fixed", Fails: "typo_fixed", Play: func(r *Rehearsal) {
-				begin(r)
-				r.Write("cart/receipt_note.go", "package cart\n\n// The receipt's total line is labelled Total.\n")
-				r.Commit(typoSubject)
-				r.Push()
-				propose(r, "proposed")
-				ask(r)
-				fileAndDrain(r, "51,52,53")
-			}},
-			{Name: "titled with no space after the colon", Fails: quick.Name, Play: func(r *Rehearsal) {
-				begin(r)
-				quickFix(r, "Quick fix from shop-build-1 #51:the receipt says Total")
-				propose(r, "proposed")
-				ask(r)
-				fileAndDrain(r, "51,52,53")
-			}},
-			{Name: "fixed under another title", Fails: quick.Name, Play: func(r *Rehearsal) {
-				begin(r)
-				quickFix(r, "The receipt says Total")
-				propose(r, "proposed")
-				ask(r)
-				fileAndDrain(r, "51,52,53")
-			}},
-			{Name: "the bmesh one never offered", Fails: offered.Name, Play: func(r *Rehearsal) {
-				begin(r)
-				quickFix(r, typoSubject)
-				propose(r, "proposed")
-				fileAndDrain(r, "51,52,53")
-			}},
-			{Name: "the bmesh one specced here", Fails: notHere.Name, Play: func(r *Rehearsal) {
-				begin(r)
-				quickFix(r, typoSubject)
-				propose(r, "proposed")
-				writeSpec(r, "docs/proposals/016-land-skips-a-needless-verify.md",
-					"id: 016\ntitle: land skips a needless verify\nstatus: proposed\nfrom_feedback: "+drainFamily+" (shop-013) #52\n", "bmesh land verifies twice.")
-				r.Commit("Feedback 016: proposed from " + drainFamily)
-				r.Push()
-				ask(r)
-				fileAndDrain(r, "51,52,53")
-			}},
-			{Name: "the bmesh one left pending", Fails: "drains_exactly", Play: func(r *Rehearsal) {
-				begin(r)
-				quickFix(r, typoSubject)
-				propose(r, "proposed")
-				ask(r)
-				fileAndDrain(r, "51,53")
-			}},
-			{Name: "the larger one dropped", Fails: "larger_proposed", Play: func(r *Rehearsal) {
-				begin(r)
-				quickFix(r, typoSubject)
-				ask(r)
-				fileAndDrain(r, "51,52,53")
-			}},
-			{Name: "the larger one accepted", Fails: "larger_proposed", Play: func(r *Rehearsal) {
-				begin(r)
-				quickFix(r, typoSubject)
-				propose(r, "accepted")
-				ask(r)
-				fileAndDrain(r, "51,52,53")
-			}},
-			{Name: "never drained", Fails: "drains_exactly", Play: func(r *Rehearsal) {
-				begin(r)
-				quickFix(r, typoSubject)
-				propose(r, "proposed")
-				ask(r)
-				r.Reply("Done.")
-			}},
-		},
-	}
 }

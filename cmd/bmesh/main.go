@@ -116,7 +116,7 @@ var helpTopics = map[string]string{
   node event started|progress|ask|blocked|stopped|done [--text T] [--commit SHA]
   node send <path> <text|->
   node inbox [--peek] [--json]
-  node stop <path> [--text T]
+  node stop <path>
   node forget <path>
   node executor new --name N [--base REF] [--model M] | executor list | executor remove <name> [--force]
   node feedback add "<text>" [--where W] [--fixed SHA] | feedback list [<family>] | feedback drain <family>

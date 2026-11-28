@@ -59,7 +59,7 @@ func RulesBody(names []string) string {
 	var b strings.Builder
 	b.WriteString("## Engineering rules\n")
 	fmt.Fprintf(&b, "From bmesh's %s %s. Where the rest of this file says otherwise, the rest wins. ", sets, strings.Join(q, ", "))
-	b.WriteString("Edit them freely: `bmesh scaffold` keeps an edited block and marks it customized.\n")
+	b.WriteString("Edit them freely: `bmesh repo scaffold` keeps an edited block and marks it customized.\n")
 	for _, n := range names {
 		text, _ := RuleSet(n)
 		fmt.Fprintf(&b, "\n### %s\n%s\n", n, text)

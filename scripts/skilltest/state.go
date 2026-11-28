@@ -48,7 +48,7 @@ func (c Call) Cmd() (string, []string) {
 }
 
 // Is reports whether the call is the command words name: "build", or a
-// command and its subcommand, "lead start".
+// command and its subcommands, "node event done".
 func (c Call) Is(words ...string) bool {
 	cmd, rest := c.Cmd()
 	if cmd != words[0] {
@@ -87,7 +87,7 @@ func (c Call) String() string {
 var boolFlags = map[string]bool{}
 
 func init() {
-	for _, f := range strings.Fields("accepted force json idea peek here rerun dry-run minor patch all check write cancel apply yes defaults latest worktree wipe secure admin service no-repo restart detach plan walk before-swap notice notes checkouts ignored-ok") {
+	for _, f := range strings.Fields("force json idea peek here rerun dry-run minor patch all check cancel apply sync latest notice write-plugin service no-repo restart detach hub auto-clone ok fail") {
 		boolFlags[f] = true
 	}
 }
@@ -180,7 +180,7 @@ func readCalls(file string) ([]Call, error) {
 
 // hookCall reports whether a call is one the plugin's session hook makes.
 func hookCall(c Call) bool {
-	return c.Is("hosts") && c.Has("here") || c.Is("update") && c.Has("notice")
+	return c.Is("box", "here") || c.Is("update") && c.Has("notice")
 }
 
 //go:embed testdata/hidden

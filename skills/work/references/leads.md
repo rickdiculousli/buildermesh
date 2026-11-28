@@ -1,10 +1,10 @@
 # Starting leads
 
-- `bmesh build <repo> <NNN>...` on the row's `host` (elsewhere over `ssh -o BatchMode=yes <host> "bash -lc '<command>'"`; an unreachable host is said, and nothing starts).
+- `bmesh build <repo> <NNN>...`, from here: a repo hosted on another box is started there through the hub. A box that doesn't answer leaves the build queued for it (exit 5, its job id named): say so; it starts when that box wakes.
 - Their words beyond the pick go in `--context -` through a quoted heredoc.
 - A model named for one spec is that spec's own `build --model <m> --family <F>`, since `--model` on a batch overrides every judge.
 - Specs that edit the same files go one after another in one family.
-- Each `warning:` is reported as printed.
+- Each `warnings` entry is reported as printed.
 - A spec you write for a lead lands first (`bmesh spec next-id`, `bmesh spec template`, `status: proposed`, `Propose NNN: <title>`), written as what can be checked, checked as [`ideate-engineer`'s Check the spec](../../ideate-engineer/SKILL.md#check-the-spec) says, and you name its file before the lead starts, while it's cheap to change.
 
-Then do what `build`'s `next:` lines say: watch, relay asks in their words, and drain the family's feedback when `watch-done` names it. Their words for a lead while it runs: [in-flight.md](in-flight.md). A batch ends, once done and drained, with a release of each repo it landed in that is released by tag: [release.md](release.md).
+Then report each lead's path and box and end your turn: a lead's ask, block or refused landing shows on `bmesh status`'s `needs you:` lines, where you relay it in their words and send their answer with `bmesh node send <path>`. A family's feedback goes to its fixer, which the repo's host starts once the family settles. Their words for a lead while it runs: [in-flight.md](in-flight.md). A batch ends, once its leads are done and its fixer has reported, with a release of each repo it landed in that is released by tag: [release.md](release.md).

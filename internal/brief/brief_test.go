@@ -40,7 +40,7 @@ func TestEngineerBriefCarriesTheRepoFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range []string{"`npm test`", "number yours from 007", "/home/x/repos/pb", "> When it works, finish it: run the repo's verify commands (`npm test`)",
-		"`proposed_by`: `5d0c7a1e-0000-4000-8000-000000000001`", "--node pb-round-1.eng started", "cd /home/x/.bmesh/worktrees/pb/pb-round-1-eng &&",
+		"`proposed_by`: `5d0c7a1e-0000-4000-8000-000000000001`", "--node pb-round-1.eng node event started", "cd /home/x/.bmesh/worktrees/pb/pb-round-1-eng &&",
 		"`buildermesh:ideate-engineer`", "bmesh spec template", "waits on the operator"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("missing %q", s)
@@ -123,7 +123,7 @@ func TestBuildBriefEmbedsSpecAndNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range []string{"## Opportunity", "docs/proposals/012-a.md", "Your node is `pb-012`: every `bmesh` command you run carries `--node pb-012`", "{{nope}}",
-		"You are the lead of spec 012", "`bmesh --node pb-012 started --text", "Follow the `buildermesh:lead` skill", "pushed to `example/pb`",
+		"You are the lead of spec 012", "`bmesh --node pb-012 node event started --text", "Follow the `buildermesh:lead` skill", "pushed to `example/pb`",
 		"`npm test`"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("missing %q", s)
@@ -273,10 +273,10 @@ func TestWithSetupOpensTheBrief(t *testing.T) {
 		t.Fatal("no command, no section")
 	}
 	step := SetupStep("npm ci", "")
-	if !strings.HasPrefix(step, "## First: bmesh setup\n\nBefore anything else, run `bmesh setup`. This repo names a setup command (`npm ci`)") {
+	if !strings.HasPrefix(step, "## First: bmesh node setup\n\nBefore anything else, run `bmesh node setup`. This repo names a setup command (`npm ci`)") {
 		t.Fatalf("step %q", step)
 	}
-	if s := SetupStep("npm ci", "/wt"); !strings.Contains(s, "run `cd /wt && bmesh setup`.") {
+	if s := SetupStep("npm ci", "/wt"); !strings.Contains(s, "run `cd /wt && bmesh node setup`.") {
 		t.Fatalf("with a worktree %q", s)
 	}
 	got := WithSetup("# Title\n\nIntro.\n\n## A\n\nbody\n\n## B\n", step)

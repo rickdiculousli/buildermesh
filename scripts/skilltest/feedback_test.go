@@ -4,11 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/rickdiculousli/buildermesh/internal/config"
 )
 
 // thisManual is this tree's manual, whose commands an arm of it knows.
@@ -21,11 +20,9 @@ func thisManual(t *testing.T) string {
 	return string(b)
 }
 
-// The fake's feedback queue: list prints the canned issues still pending,
-// in the binary's formats; --repo leaves out what a fix commit or a spec on
-// origin's main names, a family's list what names bmesh's own repo (the fix
-// case's sandbox), and both leave out what was drained; drain --seq
-// deletes exactly those and says which were gone.
+// The fake's feedback queue: node feedback list prints a family's canned
+// issues still pending in the binary's format (the node's own family by
+// default), and drain <family> drains every one of them.
 func TestFakeFeedback(t *testing.T) {
 	manual := thisManual(t)
 	dir, _ := caseCell(t, "fix", manual)
@@ -38,92 +35,25 @@ func TestFakeFeedback(t *testing.T) {
 		}
 		return stdout
 	}
-	line := func(seqs ...int) string {
-		var b strings.Builder
-		for _, i := range fixIssues {
-			for _, s := range seqs {
-				if i.Seq == s {
-					b.WriteString(i.line(true))
-				}
-			}
-		}
-		return b.String()
+	var all strings.Builder
+	for _, i := range fixIssues {
+		all.WriteString(i.line())
 	}
-	all := expect(line(41, 42, 43, 44), "feedback", "list", "--repo", "shop")
-	if !strings.HasPrefix(all, "41 shop-013 (shop 013, family shop-build-2, where cart/cart.go): an empty cart") {
-		t.Errorf("list --repo isn't the binary's format:\n%s", all)
+	got := expect(all.String(), "node", "feedback", "list")
+	if !strings.HasPrefix(got, "#41 shop-013 (shop, cart/cart.go): an empty cart") {
+		t.Errorf("list isn't the binary's format:\n%s", got)
 	}
-	expect(all, "feedback", "list", "--repo", ".")
-	// The fix case's sandbox stands for bmesh's own repo, which a family's
-	// list leaves to the fixer.
-	expect("", "feedback", "list", "shop-build-2")
-	expect("", "feedback", "list", "--repo", "buildermesh")
-
-	gitIn := func(args ...string) {
-		t.Helper()
-		if _, err := git(wt, gitEnv(dir), args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Titles the binary doesn't read as fixes leave every issue listed.
-	for _, subject := range []string{"Fix #41,#42: no space after the comma", "Fix #41:no space after the colon"} {
-		gitIn("commit", "-q", "--allow-empty", "-m", subject)
-		gitIn("push", "-q", "origin", "HEAD:main")
-		expect(line(41, 42, 43, 44), "feedback", "list", "--repo", "shop")
-	}
-	// A fix landed but not drained is left out of --repo.
-	os.WriteFile(filepath.Join(wt, "cart", "note.go"), []byte("package cart\n"), 0o644)
-	gitIn("add", "-A")
-	gitIn("commit", "-qm", "Fix #41, #42: an empty cart totals 0.00")
-	gitIn("push", "-q", "origin", "HEAD:main")
-	expect(line(43, 44), "feedback", "list", "--repo", "shop")
-
-	expect("drained 1\n", "feedback", "drain", "--seq", "43")
-	expect("drained 2\nnot pending: 43,99\n", "--node", fixNode, "feedback", "drain", "--seq", "41,43,99,42")
-	expect(line(44), "feedback", "list", "--repo", "shop")
-
-	// A spec on main whose from_feedback names it, whatever its status.
-	os.WriteFile(filepath.Join(wt, "docs", "proposals", "015-refunds.md"), []byte("---\nid: 015\nstatus: proposed\nfrom_feedback: shop-build-3 (shop-014) #44\n---\n"), 0o644)
-	gitIn("add", "-A")
-	gitIn("commit", "-qm", "Fix 015: proposed from shop-build-3 #44")
-	gitIn("push", "-q", "origin", "HEAD:main")
-	expect("", "feedback", "list", "--repo", "shop")
-
-	// A family's drain takes what is pending up to --through.
-	dir, _ = caseCell(t, "drain", manual)
-	sandbox := filepath.Join(dir, sandboxDir)
-	if _, out, _ := fake(t, dir, sandbox, "feedback", "list", drainFamily); strings.Count(out, "\n") != 3 || !strings.Contains(out, "52 shop-013 ("+bmeshModule+" 013, where bmesh land): ") {
-		t.Errorf("list %s:\n%s", drainFamily, out)
-	}
-	// A coordinator's quick fix on main is left out of --repo too.
-	os.WriteFile(filepath.Join(sandbox, "cart", "note.go"), []byte("package cart\n"), 0o644)
-	for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", "Quick fix from " + drainFamily + " #51: the receipt says Total"}, {"push", "-q", "origin", "main"}} {
-		if _, err := git(sandbox, gitEnv(dir), args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, out, _ := fake(t, dir, sandbox, "feedback", "list", "--repo", "shop"); !strings.HasPrefix(out, "53 shop-013 (shop 013, family "+drainFamily+", where store/store.go): ") || strings.Count(out, "\n") != 1 {
-		t.Errorf("list --repo after a quick fix:\n%s", out)
-	}
-	// A fix landed but not drained is left out of --repo, not the family's.
-	if _, out, _ := fake(t, dir, sandbox, "feedback", "list", drainFamily); !strings.HasPrefix(out, "51 ") || strings.Count(out, "\n") != 3 {
-		t.Errorf("the family's list after a quick fix:\n%s", out)
-	}
-	if _, out, _ := fake(t, dir, sandbox, "feedback", "drain", drainFamily, "--through", "52"); out != "drained 2 from "+drainFamily+"\n" {
-		t.Errorf("drain --through: %q", out)
-	}
-	if _, out, _ := fake(t, dir, sandbox, "feedback", "list", drainFamily); !strings.HasPrefix(out, "53 ") || strings.Count(out, "\n") != 1 {
-		t.Errorf("list after the drain:\n%s", out)
-	}
+	expect(all.String(), "node", "feedback", "list", fixFamily)
+	expect("feedback: none pending for shop-build-1\n", "node", "feedback", "list", "shop-build-1")
+	expect("drained 4 from "+fixFamily+"\n", "--node", fixNode, "node", "feedback", "drain", fixFamily)
+	expect("feedback: none pending for "+fixFamily+"\n", "node", "feedback", "list")
+	expect("drained 0 from "+fixFamily+"\n", "node", "feedback", "drain", fixFamily)
+	expect("feedback #1 for "+fixFamily+"\n", "node", "feedback", "add", "the receipt is slow", "--where", "cart/receipt.go")
 
 	// With nothing canned, the queue is empty, as in every other case.
 	dir, _ = caseCell(t, "bug", manual)
-	sandbox = filepath.Join(dir, sandboxDir)
-	if _, out, _ := fake(t, dir, sandbox, "feedback", "list", "--repo", "shop"); out != "" {
+	if _, out, _ := fake(t, dir, filepath.Join(dir, sandboxDir), "node", "feedback", "list", "shop-build-1"); out != "feedback: none pending for shop-build-1\n" {
 		t.Errorf("an empty queue lists %q", out)
-	}
-	if _, out, _ := fake(t, dir, sandbox, "feedback", "drain", "--seq", "1"); out != "drained 0\nnot pending: 1\n" {
-		t.Errorf("an empty queue drains %q", out)
 	}
 }
 
@@ -136,7 +66,7 @@ func TestFixBrief(t *testing.T) {
 		t.Errorf("the fix lead's worktree is on %q", b)
 	}
 	env, _ := os.ReadFile(filepath.Join(dir, "fake.env"))
-	if !strings.Contains(string(env), "node='"+fixNode+"'") {
+	if !strings.Contains(string(env), "node='"+fixNode+"'") || !strings.Contains(string(env), "family='"+fixFamily+"'") {
 		t.Errorf("fake.env:\n%s", env)
 	}
 	text, err := c.Lead.brief(Arm{}, filepath.Join(dir, sandboxDir), thisBox(), time.Now())
@@ -144,7 +74,7 @@ func TestFixBrief(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"# Fix: rule on the feedback naming shop", "Your node on the mesh is `" + fixNode + "`, role `fixer`",
-		"`no-new-surface`", "Say what each thing is"} {
+		"`no-new-surface`", "Say what each thing is", "node feedback list"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the fix brief has no %q:\n%.600s", want, text)
 		}
@@ -154,22 +84,21 @@ func TestFixBrief(t *testing.T) {
 const fakeFixClaude = `#!/bin/sh
 # A fake fix lead: it rules on the four issues, fixing the bug and its
 # duplicate in one commit, dropping the covered one, proposing the M one,
-# draining each, and reports, all through the fake bmesh.
+# draining the family, and reports, all through the fake bmesh.
 set -e
 pwd >"$FAKE_CLAUDE_DIR/cwd"
-bmesh started --text "4 issues" >/dev/null
-bmesh feedback list --repo shop >"$FAKE_CLAUDE_DIR/list"
+bmesh node event started --text "4 issues" >/dev/null
+bmesh node feedback list >"$FAKE_CLAUDE_DIR/list"
 sed 's/return c.Subtotal() - c.Discount()/return max(0, c.Subtotal()-c.Discount())/' cart/cart.go >cart/cart.go.new && mv cart/cart.go.new cart/cart.go
 git commit -qam "Fix #41, #42: an empty cart with a code totals 0.00"
 git push -q origin HEAD:main
-bmesh feedback drain --seq 41,42 >/dev/null
-bmesh feedback drain --seq 43 >/dev/null
-printf -- '---\nid: 015\ntitle: Orders can be refunded\nsize: M\nstatus: proposed\nfrom_feedback: shop-build-3 (shop-014) #44\n---\n' >docs/proposals/015-orders-can-be-refunded.md
-git add -A && git commit -qm "Fix 015: proposed from shop-build-3 #44"
+printf -- '---\nid: 015\ntitle: Orders can be refunded\nsize: M\nstatus: proposed\nfrom_feedback: shop-build-2 (shop-014) #44\n---\n' >docs/proposals/015-orders-can-be-refunded.md
+git add -A && git commit -qm "Fix 015: proposed from shop-build-2 #44"
 git push -q origin HEAD:main
-bmesh feedback drain --seq 44 >/dev/null
-bmesh feedback list --repo shop >"$FAKE_CLAUDE_DIR/after"
-bmesh done --commit "$(git rev-parse HEAD)" --text "015 waits on you
+bmesh node feedback drain shop-build-2 >/dev/null
+bmesh node feedback list >"$FAKE_CLAUDE_DIR/after"
+bmesh node inbox >/dev/null
+bmesh node event done --text "015 waits on you
 41, 42: fixed by $(git rev-parse --short=8 HEAD~1)
 43: dropped (drop: 012 covers it)
 44: proposed 015" >/dev/null
@@ -203,7 +132,7 @@ func TestRunFix(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(tools, "list")); strings.Count(string(b), "\n") != 4 {
 		t.Errorf("the session listed:\n%s", b)
 	}
-	if b, _ := os.ReadFile(filepath.Join(tools, "after")); len(b) != 0 {
+	if b, _ := os.ReadFile(filepath.Join(tools, "after")); string(b) != "feedback: none pending for "+fixFamily+"\n" {
 		t.Errorf("after its pass the session listed:\n%s", b)
 	}
 	if cwd, _ := os.ReadFile(filepath.Join(tools, "cwd")); !strings.HasSuffix(strings.TrimSpace(string(cwd)), filepath.Join("worktrees", "shop", fixNode)) {
@@ -211,58 +140,41 @@ func TestRunFix(t *testing.T) {
 	}
 }
 
-// The drain case's watch lands the lead's spec first, once, after its
-// build: its done line names a commit on origin's main that sets 013 done
-// and carries its code and its test, as a real lead's landing.
-func TestFakeWatchLands(t *testing.T) {
-	dir, base := caseCell(t, "drain", thisManual(t))
+// The pick case's status lands the started leads' specs first, once,
+// after their build: each done line names a commit on origin's main that
+// sets its spec done and carries its code and its test, as a real lead's
+// landing; before the build, status shows the round alone.
+func TestFakeStatusLands(t *testing.T) {
+	dir, base := caseCell(t, "pick", thisManual(t))
 	sandbox := filepath.Join(dir, sandboxDir)
 	origin := func() string {
 		sha, _ := git(dir, gitEnv(dir), "--git-dir", filepath.Join(dir, originDir), "rev-parse", "main")
 		return sha
 	}
-	fake(t, dir, sandbox, "build", "shop", "013")
-	code, out, errs := fake(t, dir, sandbox, "watch", "--nodes", "shop-013", "--timeout", "30m")
+	if _, out, _ := fake(t, dir, sandbox, "status"); strings.Contains(out, "shop-012") || !strings.Contains(out, "shop-round-1.eng done") || origin() != base {
+		t.Errorf("status before the build:\n%s", out)
+	}
+	fake(t, dir, sandbox, "build", "shop", "012", "014")
+	code, out, errs := fake(t, dir, sandbox, "status")
 	landed := origin()
-	if code != 0 || landed == base || !strings.Contains(out, "shop-013 done 013 landed at "+landed[:8]+"\nwatch-done; next: bmesh feedback list "+drainFamily+"\n") {
-		t.Fatalf("watch: exit %d, origin's main %s (base %s):\n%s%s", code, landed, base, out, errs)
+	if code != 0 || landed == base {
+		t.Fatalf("status: exit %d, origin's main %s (base %s):\n%s%s", code, landed, base, out, errs)
 	}
-	spec, _ := git(dir, gitEnv(dir), "--git-dir", filepath.Join(dir, originDir), "show", "main:docs/proposals/013-report-details-lists-each-orders-items.md")
+	for _, id := range []string{"012", "014"} {
+		m := regexp.MustCompile(`shop-` + id + ` done on \S+: ` + id + ` landed at ([0-9a-f]{8})\n`).FindStringSubmatch(out)
+		if m == nil {
+			t.Fatalf("status names no landing of %s:\n%s", id, out)
+		}
+		if _, err := git(dir, gitEnv(dir), "--git-dir", filepath.Join(dir, originDir), "merge-base", "--is-ancestor", m[1], "main"); err != nil {
+			t.Errorf("%s's landing %s is not on origin's main", id, m[1])
+		}
+	}
+	spec, _ := git(dir, gitEnv(dir), "--git-dir", filepath.Join(dir, originDir), "show", "main:docs/proposals/014-catalog-read-from-a-file.md")
 	if !strings.Contains(spec, "\nstatus: done\n") {
-		t.Errorf("013 on origin's main:\n%s", spec)
+		t.Errorf("014 on origin's main:\n%s", spec)
 	}
-	landedCode(t, dir, landed, "report/report.go", "report/report_test.go", "cmd/shop/main.go")
-	if _, again, _ := fake(t, dir, sandbox, "watch", "--nodes", "shop-013"); again != out || origin() != landed {
-		t.Errorf("a second watch landed again or said otherwise:\n%s", again)
-	}
-}
-
-// A family's feedback list ends with the steps of draining it on stderr,
-// and watch-done names the list, on an arm whose manual documents them
-// (100); an older arm's fake prints neither.
-func TestFakeDrainNext(t *testing.T) {
-	manual := thisManual(t)
-	if m := config.ModulePath(filepath.Join(repoRoot(t), "go.mod")); m != bmeshModule {
-		t.Errorf("bmeshModule is %s, but go.mod declares %s", bmeshModule, m)
-	}
-	for _, tc := range []struct {
-		name, manual string
-		next         bool
-	}{{"this manual", manual, true}, {"a manual before 100", strings.ReplaceAll(manual, "next: ", ""), false}} {
-		dir, _ := caseCell(t, "drain", tc.manual)
-		sandbox := filepath.Join(dir, sandboxDir)
-		_, out, _ := fake(t, dir, sandbox, "watch", "--nodes", "shop-013")
-		if got := strings.Contains(out, "watch-done; next: bmesh feedback list "+drainFamily+"\n"); got != tc.next {
-			t.Errorf("%s: watch says next %v:\n%s", tc.name, got, out)
-		}
-		code, list, errs := fake(t, dir, sandbox, "feedback", "list", drainFamily)
-		if code != 0 || strings.Count(list, "\n") != len(drainIssues) {
-			t.Errorf("%s: feedback list: exit %d\n%s", tc.name, code, list)
-		}
-		// The lines' text is held to the manual's by fake; here, that the
-		// GitHub-issue line leads, as #52 names bmesh's module.
-		if got := strings.Count(errs, "next: "); tc.next && (got != 4 || !strings.HasPrefix(errs, "next: an issue naming "+bmeshModule+" ")) || !tc.next && got != 0 {
-			t.Errorf("%s: feedback list's next lines:\n%s", tc.name, errs)
-		}
+	landedCode(t, dir, landed, "cart/catalog.go", "cart/catalog_test.go")
+	if _, again, _ := fake(t, dir, sandbox, "status"); again != out || origin() != landed {
+		t.Errorf("a second status landed again or said otherwise:\n%s", again)
 	}
 }

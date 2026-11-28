@@ -1,18 +1,15 @@
 ---
 name: sync
-description: Levels a registry repo's checkouts across the mesh's boxes with bmesh sync, showing first what each box would do. Use when the operator asks to sync or level repos, push one everywhere, or whether the boxes are level.
+description: Levels a registry repo's checkouts across the mesh's boxes with bmesh repo sync, showing first what each box would do. Use when the operator asks to sync or level repos, push one everywhere, or whether the boxes are level.
 ---
 
 # Sync
 
-`bmesh sync` levels a repo's checkouts: this box's against origin (a fast-forward, or a push when it's ahead and its mode allows), then a `level` to every box with the repo, each judging its own checkout. A box never moves a checkout that's dirty, on another branch or diverged (`refused: <why>`), and a secure box holds a repo its sessions load until the operator approves it there. `sync` has no dry run, so look first.
+`bmesh repo sync` levels this box's checkout of a repo against origin and tells every box, whose daemon then fast-forwards its own. A box never moves a checkout that's dirty, on another branch or diverged, and a secure box holds a repo its sessions load plugins from until the operator approves it there. Every box also levels on its own when a repo lands, when it wakes, and every 15 minutes, so a sync is for now.
 
-1. **Which repos?** "Sync my repos" is `--all`. A named one is matched against `bmesh repos` (its name, or the repo its `remote` points at); ask only when two rows match, or when no repo is named and "all" isn't said.
-2. **What would it do?** If `bmesh hosts` says hosts are off on this box, sync can't run: say so and stop.
-   - This box: in each checkout (`bmesh repos show <repo> --json`, its `path`), `git fetch origin`, then `git status -sb` and `git status --porcelain`. Each is up to date, behind (it fast-forwards), ahead (it pushes if its mode allows and the newest commit is 10 minutes old), or refused (dirty, other branch, diverged).
-   - The other boxes: from `bmesh hosts --json`, those whose `accept` has `level` and whose presence lists the repo, with their state (an asleep box takes it when it wakes, within 24 hours) and the `secure` ones marked.
-   Show one short row per box and repo.
-3. **Run it once:** `bmesh sync --all` or `bmesh sync --repo <repo>`. It prints `<box>: <answer>` per box; a box that answers later is read with `bmesh hosts replies`.
-4. **Report per box:** what moved; what's held (the operator approves at that box: `bmesh hosts approve <repo>`); what was refused and why (a dirty or diverged checkout is the operator's to settle: never stash, reset or merge it here); and which boxes have yet to answer.
+1. **Which repos?** "Sync my repos" is every repo (no name). A named one is matched against `bmesh repo list` (its name, or the repo its `remote` points at); ask only when two rows match, or when no repo is named and "all" isn't said.
+2. **What would it do?** `bmesh repo sync [<repo>] --dry-run` for this box. For the other boxes, `bmesh box list --json`: each box's `ReposJSON` holds every repo as its disk has it (`cloned`, `head`, `branch`, `dirty`), and `Online` says whether it takes the sync now (an asleep box takes it when it wakes). A dirty checkout or one on another branch won't move; mark the `secure` boxes. Show one short row per box and repo.
+3. **Run it once:** `bmesh repo sync` or `bmesh repo sync <repo>`. It prints `<repo>: main <sha8>; every box levels to it` per repo, or why this box's checkout didn't move.
+4. **Report per box**, from `bmesh box list --json` a minute later, and `bmesh status`'s `needs you:` lines: what moved (its head now the synced one); what's held (an `approval <id> on <box>` line: the operator runs `bmesh box approve <id>` on that box); what didn't move and why (a dirty or diverged checkout is the operator's to settle: never stash, reset or merge it here); and which boxes are asleep.
 
-End with one line: how many checkouts moved on how many boxes, and what waits on the operator (holds to approve at a secure box, refusals to settle, boxes asleep), each named in plain words.
+End with one line: how many checkouts moved on how many boxes, and what waits on the operator (approvals at a secure box, checkouts to settle, boxes asleep), each named in plain words.

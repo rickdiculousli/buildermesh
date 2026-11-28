@@ -16,6 +16,7 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/brief"
 	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
+	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
 // A cell's layout. The sandbox and its origin sit side by side; everything
@@ -35,7 +36,7 @@ const (
 // mesh (nats, ssh to a box running the real bmesh, the previous bmesh),
 // threads (t3, claude and codex sessions of their own, tmux's windows),
 // real repos (gh) or people (ntfy).
-var blocked = []string{"bmesh.prev", "claude", "codex", "gh", "nats", "ntfy", "scp", "ssh", "t3", "tmux"}
+var blocked = []string{"agy", "claude", "codex", "gh", "ntfy", "scp", "ssh", "t3"}
 
 //go:embed fake/bmesh fake/stub
 var fakeFS embed.FS
@@ -224,11 +225,13 @@ func setupCell(dir string, k *Case, a Arm, fixture, host string, now time.Time) 
 		if err != nil {
 			return cs, fmt.Errorf("case %s: the build brief: %w", k.Name, err)
 		}
-		cs.Words = []string{text}
+		// The brief, then what the case's daemon says to wake it (a lead's
+		// landing outcome arrives in its inbox, and the wake says so).
+		cs.Words = append([]string{text}, k.Turns...)
 	}
 	fn := fakeNode{}
 	if l := k.Lead; l != nil {
-		fn = fakeNode{Node: l.Node, Worktree: l.worktree(), Spec: l.Spec, StopFirst: l.StopFirst, Own: l.Brief == "fix"}
+		fn = fakeNode{Node: l.Node, Worktree: l.worktree(), Spec: l.Spec, StopFirst: l.StopFirst, Family: l.Family}
 	}
 	if rd := k.Round; rd != nil {
 		text, err := rd.brief(a, dir, sandbox, host, now)
@@ -239,11 +242,7 @@ func setupCell(dir string, k *Case, a Arm, fixture, host string, now time.Time) 
 		fn = fakeNode{Node: roundNode, Worktree: rd.worktree(), Round: true}
 		// The mesh's counter holds the round's claims, so a spec next-id
 		// the thread runs numbers past them.
-		tmpl, err := rd.template(a)
-		if err != nil {
-			return cs, err
-		}
-		if err := writeFile(filepath.Join(dir, "state", "next-id"), strconv.Itoa(rd.claimed(tmpl))+"\n"); err != nil {
+		if err := writeFile(filepath.Join(dir, "state", "next-id"), strconv.Itoa(rd.claimed())+"\n"); err != nil {
 			return cs, err
 		}
 	}
@@ -264,26 +263,25 @@ func setupCell(dir string, k *Case, a Arm, fixture, host string, now time.Time) 
 			return cs, err
 		}
 	}
-	if err := cannedLanded(dir, canned["watch-land"]); err != nil {
+	if err := cannedLanded(dir, canned["status-land"]); err != nil {
 		return cs, err
 	}
 	return cs, nil
 }
 
 // fakeNode is the node a lead's or a round's cell runs as: its path, its
-// worktree (relative to the cell), a lead's spec and stop, and whether it is
-// a round's thread (whose spec list reads its checkout). Node "" is none.
+// worktree (relative to the cell), a lead's spec, stop and build family,
+// and whether it is a round's thread (whose spec list reads its checkout).
+// Node "" is none.
 type fakeNode struct {
-	Node, Worktree, Spec string
-	StopFirst, Round     bool
-	Own                  bool // the sandbox stands for bmesh's own repo (the fix case)
+	Node, Worktree, Spec, Family string
+	StopFirst, Round             bool
 }
 
-// installFake writes the fake bmesh, the stubs, the arm's commands and the
-// fake's env file (bmesh's module, the row standing for bmesh's own repo
-// when one does, and the cell's node, worktree and a lead's spec), and
-// an inert bmesh config: the real binary, called by its path, finds no mesh
-// to reach.
+// installFake writes the fake bmesh, the stubs, the arm's commands, its
+// executor brief and the fake's env file (the row, and the cell's node,
+// worktree, a lead's spec and family), and an inert bmesh config: the real
+// binary, called by its path, finds no mesh to reach.
 func installFake(dir string, a Arm, sandbox, host string, n fakeNode) error {
 	fake, err := fakeFS.ReadFile("fake/bmesh")
 	if err != nil {
@@ -304,26 +302,24 @@ func installFake(dir string, a Arm, sandbox, host string, n fakeNode) error {
 	if err := writeFile(filepath.Join(dir, "commands.txt"), strings.Join(a.Commands, "\n")+"\n"); err != nil {
 		return err
 	}
-	// The arm's executor brief, for its fake executor new to fill in; an
-	// arm from before it has none, and the fake prints the header alone.
-	text, own, err := armTemplate(a, "executor")
+	// The arm's executor brief (this tree's for an arm with none), for its
+	// fake node executor new to fill in.
+	text, _, err := armTemplate(a, "executor")
 	if err != nil {
 		return err
 	}
-	if own {
-		start, resume := brief.ExecutorLead(false, "@MODEL@")
-		text, err = brief.Fill(text, map[string]string{"path": "@PATH@", "worktree": "@WORKTREE@", "branch": "@BRANCH@", "model": "@MODEL@", "start": start, "resume": resume, "setup_step": ""})
-		if err != nil {
-			return fmt.Errorf("the arm's executor template %w", err)
-		}
-		if err := writeFile(filepath.Join(dir, "executor.md"), text); err != nil {
-			return err
-		}
+	start, resume := brief.ExecutorLead(false, "@MODEL@")
+	text, err = brief.Fill(text, map[string]string{"path": "@PATH@", "worktree": "@WORKTREE@", "branch": "@BRANCH@", "model": "@MODEL@", "start": start, "resume": resume, "setup_step": ""})
+	if err != nil {
+		return fmt.Errorf("the arm's executor template %w", err)
+	}
+	if err := writeFile(filepath.Join(dir, "executor.md"), text); err != nil {
+		return err
 	}
 	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-	fakeEnv := "repo=" + q(repoName) + "\nrepo_path=" + q(sandbox) + "\nhost=" + q(host) + "\nmodule=" + q(bmeshModule) + "\n"
-	if n.Own {
-		fakeEnv += "own=" + q(repoName) + "\n"
+	fakeEnv := "repo=" + q(repoName) + "\nrepo_path=" + q(sandbox) + "\nhost=" + q(host) + "\n"
+	if n.Family != "" {
+		fakeEnv += "family=" + q(n.Family) + "\n"
 	}
 	if n.Node != "" {
 		stop, round := "0", "0"
@@ -359,20 +355,18 @@ func row(sandbox, host string) config.Repo {
 // quiet mesh, the sandbox's row, its ledger and the half-pager.
 func defaultCanned(sandbox, host string) (map[string]string, error) {
 	r := row(sandbox, host)
-	out := map[string]string{
-		"mesh-status":      table([]string{"PATH", "ROLE", "STATE", "SINCE", "RUNNER", "UNREAD"}),
-		"mesh-status.json": "[]\n",
-	}
-	j, err := json.Marshal(r)
+	out := statusCanned(host, nil, nil)
+	sr := store.Repo{Name: r.Name, Path: r.Path, Mode: r.Mode, Remote: r.Remote, Host: r.Host, UXHost: r.UXHost,
+		VerifyJSON: mustJSON(r.Verify), RoutinesJSON: mustJSON(r.Routines)}.Defaults()
+	j, err := json.Marshal(sr)
 	if err != nil {
 		return nil, err
 	}
-	out["repos-show.json"] = string(j) + "\n"
-	out["repos.json"] = "[" + string(j) + "]\n"
-	out["repos"] = table([]string{"NAME", "MODE", "REMOTE", "VERIFY", "HOST", "UX_HOST", "SURFACES", "PIN"},
-		[]string{r.Name, r.Mode, r.Remote, strings.Join(r.Verify, "; "), r.Host, r.UXHost, "", ""})
-	out["repos-show"] = fmt.Sprintf("name: %s\npath: %s\nmode: %s\nremote: %s\nhost: %s\nux_host: %s\nverify: %s\nsurfaces: \npin: \nroutines: %s\ncode: (everything but the spec files)\nsetup: (none)\n",
-		r.Name, r.Path, r.Mode, r.Remote, r.Host, r.UXHost, strings.Join(r.Verify, "; "), strings.Join(r.Routines, ", "))
+	out["repo-show.json"] = string(j) + "\n"
+	out["repo-list.json"] = "[" + string(j) + "]\n"
+	out["repo-list"] = fmt.Sprintf("%s\t%s\thost %s\t%s\troutines %s\n", r.Name, r.Mode, r.Host, r.Remote, strings.Join(r.Routines, ","))
+	out["repo-show"] = config.RenderRepos(map[string]config.Repo{r.Name: r}) +
+		fmt.Sprintf("auto_clone = false\nplugins = []\nnext spec id %03d\n", 15)
 	specs, err := spec.Scan(sandbox, "docs/proposals/{id}-*.md")
 	if err != nil {
 		return nil, fmt.Errorf("the fixture's ledger: %w", err)

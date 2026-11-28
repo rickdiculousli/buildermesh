@@ -5,7 +5,7 @@ You are the {{role}} on `{{repo}}` (`{{repo_path}}`) for this proposal round, {{
 ## Where you are
 
 - Your worktree is `{{worktree}}` on branch `{{branch}}`, a bmesh worktree of `{{repo_path}}` made from `main`. Work only there, and start every shell command with `cd {{worktree}} &&` (the working directory and environment do not persist between tool calls).
-- Your node on the mesh is `{{node}}`, the {{role}} of round `{{round}}`; every `bmesh` command carries `--node {{node}}`. Before anything else: `cd {{worktree}} && bmesh --node {{node}} started --text "<one line: what you will look at>"`.
+- Your node on the mesh is `{{node}}`, the {{role}} of round `{{round}}`; every `bmesh` command carries `--node {{node}}`. Before anything else: `cd {{worktree}} && bmesh --node {{node}} node event started --text "<one line: what you will look at>"`.
 - {{round_partner}}
 
 ## The repo's facts
