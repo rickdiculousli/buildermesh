@@ -180,6 +180,34 @@ func Member(path string) (bool, error) {
 	return str(hub, "url") != "" || str(hub, "role") == "leaf" || nats != "" && !loopback(nats) && str(hub, "role") != "hub", nil
 }
 
+// MultiBox is whether configPath and stateDir belong to a multi-box mesh
+// (a v1 hub, a leaf/member, or a roster with more than one box). A
+// single-box v1 install returns false so v1's pre-swap update gates can
+// cross into v2 automatically; a multi-box install returns true so v1
+// refuses and waits for a coordinated cutover.
+func MultiBox(configPath, stateDir string) (bool, error) {
+	raw, err := readTOML(configPath)
+	if err != nil {
+		return false, err
+	}
+	if str(table(raw, "hub"), "role") == "hub" {
+		return true, nil
+	}
+	if m, err := Member(configPath); err != nil || m {
+		return m, err
+	}
+	if stateDir != "" {
+		r, err := readRoster(filepath.Join(stateDir, "roster.json"))
+		if err == nil && len(r.Roster.Hosts) > 1 {
+			return true, nil
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
 // isV1 is whether raw has a v1-only table or key.
 func isV1(raw map[string]any) bool {
 	for _, s := range v1Sections {

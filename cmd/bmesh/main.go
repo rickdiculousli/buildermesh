@@ -235,7 +235,7 @@ func needsNoSetup(cmd string, rest []string) bool {
 	case "box":
 		return len(rest) > 0 && rest[0] == "here"
 	case "update":
-		return slices.Contains(rest, "--notice") || slices.Contains(rest, "--write-plugin")
+		return slices.Contains(rest, "--notice") || slices.Contains(rest, "--write-plugin") || slices.Contains(rest, "--walk")
 	case "node":
 		return len(rest) > 0 && rest[0] == "context"
 	case "serve":
@@ -263,6 +263,11 @@ func (a *app) dispatch(args []string) error {
 		return fail(exitUsage, "")
 	}
 	cmd, rest := rest[0], rest[1:]
+	// Hidden v1->v2 upgrade bridge: v1's daemon auto-updater runs
+	// `bmesh config check` on the new binary before swapping it in.
+	if cmd == "config" && len(rest) == 1 && rest[0] == "check" {
+		return a.checkV1UpgradeGate()
+	}
 	f, ok := commands()[cmd]
 	if !ok {
 		return fail(exitUsage, "unknown command %q (run `bmesh help`)", cmd)

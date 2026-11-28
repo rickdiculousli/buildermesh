@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 
 	"github.com/rickdiculousli/buildermesh/internal/config"
+	"github.com/rickdiculousli/buildermesh/internal/migrate"
 	"github.com/rickdiculousli/buildermesh/internal/plugin"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
 )
@@ -30,6 +32,25 @@ const updateUsage = "usage: bmesh update [--repo R] [--latest] | update --notice
 // --notice prints the daemon's notice and nothing else. --write-plugin is
 // what update runs on the new binary after the swap.
 func (a *app) cmdUpdate(args []string) error {
+	// Hidden v1->v2 upgrade bridge: v1's `bmesh update` invokes
+	// `update --walk --before-swap` before swapping and `update --walk`
+	// after swapping. Single-box v1 installs pass through so v2's
+	// migrate.AutoImport upgrades them on the next serve start; multi-box
+	// installs refuse so they cut over together.
+	if slices.Contains(args, "--walk") {
+		if slices.Contains(args, "--before-swap") {
+			return a.checkV1UpgradeGate()
+		}
+		lines, err := plugin.EnsureEmbedded(context.Background(), plugin.Dir(config.StateDir()), buildVersion().String())
+		for _, l := range lines {
+			fmt.Fprintln(a.stdout, "plugin: "+l)
+		}
+		if err != nil {
+			fmt.Fprintf(a.stderr, "bmesh: plugin: %v\n", err)
+		}
+		fmt.Fprintln(a.stdout, "v2 installed: restart bmesh serve to import your v1 config and repos automatically")
+		return nil
+	}
 	fs := a.flags("update")
 	repoFlag := fs.String("repo", "", "registry name of the repo to build from (default [update] repo)")
 	latest := fs.Bool("latest", false, "go to main's code head this once, whatever [update] track says")
@@ -170,6 +191,20 @@ type updateSrc struct {
 	ref    string // main there
 	module string // set when dir is the module's upstream
 	code   []string
+}
+
+// checkV1UpgradeGate lets a single-box v1 install cross into v2 through
+// v1's `bmesh update` or daemon auto-update, while refusing a multi-box
+// mesh so its boxes cut over together.
+func (a *app) checkV1UpgradeGate() error {
+	multi, err := migrate.MultiBox(a.configFile(), stateDir())
+	if err != nil {
+		return fail(exitConfig, "config check failed: %v", err)
+	}
+	if multi {
+		return fail(exitRefused, "v1 -> v2 on a multi-box mesh needs a coordinated cutover (stop every box, swap binaries, start the hub first); keeping the v1 binary")
+	}
+	return nil
 }
 
 // updateSource is where update reads main: repo's registry row (default

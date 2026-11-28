@@ -526,3 +526,45 @@ func TestDoneSizesTheWholeLandedBranch(t *testing.T) {
 		t.Fatalf("a landing with every required routine: %v", err)
 	}
 }
+
+// V1's upgrade gates (`config check` from v1 daemon auto-update, and
+// `update --walk --before-swap` / post-swap `update --walk` from v1
+// `bmesh update`) allow a single-box v1 install to cross into v2 while
+// refusing a multi-box mesh so its boxes cut over together.
+func TestV1UpgradeBridge(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.toml")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("HOME", dir)
+	t.Setenv("BMESH_CONFIG", cfg)
+	t.Setenv("BMESH_ANTIGRAVITY_SETTINGS", filepath.Join(dir, "agy", "plugins.json"))
+
+	// Single-box v1 config (e.g. a Windows 1-box install).
+	must(t, os.WriteFile(cfg, []byte("[mesh]\nnats = \"nats://127.0.0.1:4222\"\n"), 0o600))
+	if _, errs, code := runCLI(t, nil, "--config", cfg, "config", "check"); code != 0 {
+		t.Fatalf("single-box config check: %d %q", code, errs)
+	}
+	if _, errs, code := runCLI(t, nil, "--config", cfg, "update", "--walk", "--from", "v1", "--to", "v2", "--dir", dir, "--before-swap"); code != 0 {
+		t.Fatalf("single-box --walk --before-swap: %d %q", code, errs)
+	}
+	if out, errs, code := runCLI(t, nil, "--config", cfg, "update", "--walk", "--from", "v1", "--to", "v2", "--dir", dir); code != 0 || !strings.Contains(out, "v2 installed") {
+		t.Fatalf("single-box post-swap --walk: %d out=%q err=%q", code, out, errs)
+	}
+	// Multi-box v1 hub and leaf must be refused so they cut over together.
+	for name, body := range map[string]string{
+		"hub":  "[hub]\nrole = \"hub\"\nlisten = \"100.64.0.1:4222\"\n",
+		"leaf": "[hub]\nrole = \"leaf\"\nremote = \"nats://100.64.0.1:7422\"\n",
+	} {
+		must(t, os.WriteFile(cfg, []byte(body), 0o600))
+		if _, errs, code := runCLI(t, nil, "--config", cfg, "config", "check"); code != exitRefused || !strings.Contains(errs, "coordinated cutover") {
+			t.Fatalf("%s config check: %d %q", name, code, errs)
+		}
+		if _, errs, code := runCLI(t, nil, "--config", cfg, "update", "--walk", "--before-swap"); code != exitRefused || !strings.Contains(errs, "coordinated cutover") {
+			t.Fatalf("%s --walk --before-swap: %d %q", name, code, errs)
+		}
+	}
+	// Other `config` subcommands remain unknown.
+	if _, errs, code := runCLI(t, nil, "config", "nope"); code != exitUsage || !strings.Contains(errs, `unknown command "config"`) {
+		t.Fatalf("config nope: %d %q", code, errs)
+	}
+}
