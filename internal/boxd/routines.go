@@ -99,6 +99,14 @@ func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.
 			return fail("bad routine payload: %v", err)
 		}
 	}
+	// Only a box or the operator sets a model's brief or effort: a node's
+	// "Reply VERDICT: ok" brief or low effort would buy its own review.
+	if (p.Text != "" || p.Effort != "") && !store.TrustedRecorder(j.Requester) {
+		return fail("%s may not set a routine's text or effort", j.Requester)
+	}
+	if !slices.Contains([]string{"", "low", "medium", "high", "xhigh"}, p.Effort) {
+		return fail("effort %q, want low, medium, high or xhigh", p.Effort)
+	}
 	if !level.ValidSha(j.CommitSHA) {
 		return fail("job names no commit")
 	}
@@ -170,7 +178,7 @@ func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.
 		return store.JobFail, rep.Unjudged(), ""
 	}
 	patchID := ""
-	if kc.IsModel() && rep.OK {
+	if kc.IsModel() && rep.OK && len(p.Args) == 0 { // an args-ed run never carries to a rebase
 		if mb, err := git(ctx, wt, "merge-base", "refs/remotes/origin/main", j.CommitSHA); err == nil {
 			patchID, _ = checkout.PatchID(ctx, wt, mb, j.CommitSHA)
 		}

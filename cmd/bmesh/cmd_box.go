@@ -225,6 +225,15 @@ func (a *app) signed(title string, details []string, write func(*hubclient.Clien
 	return write(ac)
 }
 
+// refuseNotAdmin refuses what only the admin box does here, before any
+// approval-key prompt.
+func (a *app) refuseNotAdmin(what string) error {
+	if a.cfg.Box.Role != auth.BoxAdmin {
+		return fail(exitRefused, "refused: %s is a %s box; only the admin box may %s boxes", a.cfg.BoxName(), a.cfg.Box.Role, what)
+	}
+	return nil
+}
+
 func (a *app) boxInvite(args []string) error {
 	fs := a.flags("box invite")
 	role := fs.String("role", auth.BoxWorker, "worker, secure or admin")
@@ -237,6 +246,9 @@ func (a *app) boxInvite(args []string) error {
 		return fail(exitUsage, "box name %q", pos[0])
 	}
 	if err := a.loadConfig(); err != nil {
+		return err
+	}
+	if err := a.refuseNotAdmin("invite"); err != nil {
 		return err
 	}
 	ctx, cancel := cmdCtx()
@@ -263,6 +275,9 @@ func (a *app) boxRevoke(args []string) error {
 		return cmpErr(err, fail(exitUsage, "usage: bmesh box revoke <name>"))
 	}
 	if err := a.loadConfig(); err != nil {
+		return err
+	}
+	if err := a.refuseNotAdmin("revoke"); err != nil {
 		return err
 	}
 	ctx, cancel := cmdCtx()
@@ -324,6 +339,10 @@ func (a *app) boxApprove(args []string) error {
 	}
 	for _, ap := range todo {
 		details := []string{ap.Summary}
+		var edit hub.RepoEdit
+		if ap.Kind == "repo_edit" && json.Unmarshal([]byte(ap.PayloadJSON), &edit) == nil && edit.Repo != nil {
+			details = append(details, repoDetails(*edit.Repo))
+		}
 		if ap.Kind == "level" {
 			var lp hub.LevelApproval
 			json.Unmarshal([]byte(ap.PayloadJSON), &lp)

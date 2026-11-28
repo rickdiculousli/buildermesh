@@ -271,7 +271,7 @@ One always-on box runs the hub; the other boxes reach it over a tailnet such as 
 | [`bmesh spec verified`](docs/manual.md#bmesh-spec-verified) | `[--commit C]` |
 | [`bmesh spec rulings`](docs/manual.md#bmesh-spec-rulings) | |
 | [`bmesh build <repo> <NNN>...`](docs/manual.md#bmesh-build) | `[--model M] [--effort E] [--family F] [--hold land\|now] [--context <text\|->] [--force] [--wait D]` |
-| [`bmesh land`](docs/manual.md#bmesh-land) | `[--text "<done line>"] [--cancel] \| --sync [--spec NNN] [--size XS\|S\|M\|L] [--wait D]` |
+| [`bmesh land`](docs/manual.md#bmesh-land) | `[--text "<done line>"] [--cancel] \| --sync [--spec NNN] [--size XS\|S\|M\|L\|XL] [--wait D]` |
 | [`bmesh hold <path>`](docs/manual.md#bmesh-hold) | `[--gate land\|now] --text T` |
 | [`bmesh release <path>`](docs/manual.md#bmesh-release) | `[--text T]` |
 | [`bmesh fix`](docs/manual.md#bmesh-fix) | `[--repo R] [--family F] [--model M] [--effort E]` |

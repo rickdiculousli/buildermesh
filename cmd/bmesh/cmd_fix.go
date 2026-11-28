@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
@@ -31,7 +33,7 @@ var fixerRE = regexp.MustCompile(`^(.*)-fix-(\d+)$`)
 func (a *app) cmdFix(args []string) error {
 	fs := a.flags("fix")
 	repoName := fs.String("repo", "", "the repo whose feedback the fixer rules on")
-	family := fs.String("family", "", "the build family whose feedback started it (the daemon's start)")
+	family := fs.String("family", "", "the build family whose feedback it clears (default the repo's one family with feedback pending)")
 	model := fs.String("model", "", "model the fixer runs on (default Opus)")
 	effort := fs.String("effort", "", "the fixer's effort (default [models] lead_effort)")
 	here := fs.Bool("here", false, "start it on this box, whatever the repo's host")
@@ -64,6 +66,11 @@ func (a *app) cmdFix(args []string) error {
 	}
 	if row.Mode != "ship" {
 		return fail(exitRefused, "refused: %s is %s; fixes are for ship repos only", row.Name, row.Mode)
+	}
+	if *family == "" {
+		if *family, err = a.pendingFamily(ctx, row.Name); err != nil {
+			return err
+		}
 	}
 	if host := cmpOr(row.Host, a.cfg.BoxName()); host != a.cfg.BoxName() && !*here {
 		b, _ := json.Marshal(rpcArgsT{Model: *model, Effort: *effort})
@@ -113,7 +120,7 @@ func (a *app) cmdFix(args []string) error {
 		return err
 	}
 	text = brief.WithSetup(text, brief.SetupStep(rc.Setup.Command, ""))
-	ss, err := a.startSession(ctx, c, sessionSpec{Path: path, Role: auth.RoleFixer, Family: cmpOr(*family, path), Repo: row, RepoPath: repoPath,
+	ss, err := a.startSession(ctx, c, sessionSpec{Path: path, Role: auth.RoleFixer, Family: *family, Repo: row, RepoPath: repoPath,
 		Model: *model, Effort: cmpOr(*effort, a.cfg.Models.LeadEffort), Title: fmt.Sprintf("[fix] %s: feedback", row.Name), Brief: text})
 	if err != nil {
 		return err
@@ -123,6 +130,36 @@ func (a *app) cmdFix(args []string) error {
 	}
 	fmt.Fprintf(a.stdout, "fix: %s started (thread %s, %s, on %s)\n", path, ss.Thread, *model, a.cfg.BoxName())
 	return nil
+}
+
+// pendingFamily is the one build family of repo with feedback pending, the
+// docket a fixer started with no --family clears.
+func (a *app) pendingFamily(ctx context.Context, repo string) (string, error) {
+	nodes, err := a.hc.ListNodes(ctx, store.NodeFilter{Repo: repo})
+	if err != nil {
+		return "", err
+	}
+	var fams []string
+	for _, n := range nodes {
+		if n.Role != auth.RoleLead || n.Family == "" || slices.Contains(fams, n.Family) {
+			continue
+		}
+		fb, err := a.hc.ListFeedback(ctx, n.Family, true)
+		if err != nil {
+			return "", err
+		}
+		if len(fb) > 0 {
+			fams = append(fams, n.Family)
+		}
+	}
+	switch len(fams) {
+	case 0:
+		return "", fail(exitRefused, "refused: no build family of %s has feedback pending", repo)
+	case 1:
+		return fams[0], nil
+	}
+	slices.Sort(fams)
+	return "", fail(exitRefused, "refused: families %s have feedback pending; pass --family", strings.Join(fams, ", "))
 }
 
 // ownRepo is the registry row whose checkout's go.mod declares the module

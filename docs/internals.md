@@ -37,7 +37,7 @@ A rebase onto `main` that conflicts is refused with its next step; bmesh has no 
 
 [Manual: One box or several](manual.md#one-box-or-several)
 
-`bmesh serve` on the hub box opens `<state dir>/hub.db` with `journal_mode=WAL`, `busy_timeout=5000`, one writer connection and a pool of readers, runs the migrations, and serves the API. One `serve` per state dir: `serve.lock` is held with `flock` on Unix and `LockFileEx` on Windows.
+`bmesh serve` on the hub box (and `init` on a single box, registering its repo) opens `<state dir>/hub.db`, making the dir `0700` and the file `0600`, with `journal_mode=WAL`, `busy_timeout=5000`, one writer connection and a pool of readers, runs the migrations, and serves the API. One `serve` per state dir: `serve.lock` is held with `flock` on Unix and `LockFileEx` on Windows.
 
 ### Tables
 
@@ -111,13 +111,15 @@ The hub authenticates each request as one principal, tried in order:
 - **Registry.** The operator and the admin box write it; another box gets `needs approval`, and may file the edit as a `repo_edit` approval; a node never may. An edit that changes what a box runs (`verify`, `setup`, `routines`, `plugins`) on an admin box with an approval key needs that key.
 - **Boxes.** Invite, revoke and edit: the operator and the admin box, with the approval key where it has one.
 - **Approvals.** Resolved only by the box they belong to (or the operator acting on it); a `level` approval only with a signature the secure box will check.
-- **Jobs.** A node queues routine jobs; only a fixer queues a box job, and only a non-forced `build` for its own repo under its own path as the family.
+- **Jobs.** A node queues routine jobs; only a fixer queues a box job, and only while it is live on its own box: a `build` for its own repo under its own path as the family, with no `force` and no operator `context`. The build itself takes only `accepted` specs under a fixer's family.
 
 ### Invites
 
 `POST /v1/boxes/invite` (admin, approval key) makes an invite held only in the hub's memory: an 8-hex-character id, a 128-bit secret (base32), the box name, the role and an expiry. The code is `<id>-<secret>`. The joining box sends its name, box key and approval key with a MAC under `HKDF-SHA256(secret, salt=id)`; the secret itself never crosses the wire. The hub registers the box and returns its own key and the role. Three requests failing the MAC burn the invite. An admin or secure invite refuses a join that carries no approval key.
 
 ### Approvals
+
+**Admin is secure.** `auth.IsSecure` holds for a `secure` and an `admin` box alike: the leveler holds either one's plugin-bearing checkouts for a signed `level` approval, the plugin sync waits for the HEAD it approved, and the session line reads `secure: yes`. A fixer never runs on a secure box, nor on an admin box of a multi-box mesh.
 
 A `level` approval names the box, its id, the repo and the commit. `bmesh box approve` signs exactly `(box, id, repo, sha)` under the tag of level approvals with the box's approval key; the secure box's leveler verifies that signature against its own `approval.pub` before it moves, so neither the hub nor another box can forge the human's say-so.
 
@@ -158,7 +160,11 @@ A box command is a job on queue `box.<name>` whose payload is `{op, repo, node, 
 
 ### Fixers
 
-The sessions controller keeps the families of its repos' leads. A family whose leads are all settled, with no live fixer, feedback pending and its repo hosted here, gets `fix --family <F>` once; new feedback lets it get another. Never on a secure box.
+The sessions controller keeps the families of its repos' leads. A family whose leads are all settled, with no live fixer, feedback pending and its repo hosted here, gets `fix --family <F>` once; new feedback lets it get another. Never on a secure box, nor on an admin box of a multi-box mesh. `fix` with no `--family` takes the repo's one family with feedback pending. The fixer node's `family` is the family it clears; its M fixes build under its own path, and the build family gate passes the family it clears (whose feedback it drains last). When a lead under a fixer's family lands, the lander also tells that fixer, if it is a session on this box, `<lead> landed: <done line>`.
+
+### Routine jobs
+
+A `routine.<kind>` job's payload is `RoutinePayload{Args, Model, Effort, Text}`: the kind's args, the model of a model kind (default its first), and the effort and text the model gets (a landing's review sets `Effort` by size and `Text` to `base: <sha>` and `spec: <path>`). A job whose requester is not a box or the operator (`store.TrustedRecorder`) and sets `Text` or `Effort` fails, as does an effort other than `low`, `medium`, `high` or `xhigh`. The worker runs the kind as `refs/remotes/origin/main` has it. A model kind's passing run with no args also records the change's patch-id (from its merge-base with `refs/remotes/origin/main`), and only such a result (key ending `:`, recorded by a box or the operator) carries to a rebased tree with the same diff.
 
 ### Self-update
 
@@ -178,7 +184,7 @@ The embedded plugin is stamped `<digest12> <version>` (a digest of its files and
 
 [Manual: The console](manual.md#the-console)
 
-`internal/webv2` serves `GET /` (one HTML page, its CSS and JS embedded), `GET /api/overview` (the four sections as JSON), `GET /api/lead/{path}` (a lead's drawer: its tree, spec, unread inbox, recent events) and `GET /api/stream`, all `GET`, read straight from the hub's store behind the `Host` allowlist, with headers that keep the page from framing or loading anything but its own files. The page builds its DOM with `textContent`, never `innerHTML`.
+`internal/webv2` serves `GET /` (one HTML page), `GET /app.css` and `GET /app.js` (its CSS and JS, embedded), `GET /api/overview` (the four sections as JSON), `GET /api/lead/{path}` (a lead's drawer: its tree, spec, unread inbox, recent events) and `GET /api/stream`, all `GET`, read straight from the hub's store behind the `Host` allowlist, with headers that keep the page from framing or loading anything but its own files. The page builds its DOM with `textContent`, never `innerHTML`.
 
 `/api/stream` sends a `hello` frame, then one `change` frame per new event (its seq, kind and node, no text), with pings between; the page refetches what it shows on each. It starts at the log's tail, found without reading the log: it doubles `x` while an event after `x` exists, then bisects, each step one primary-key lookup.
 

@@ -244,17 +244,7 @@ func checkSpecDone(ctx context.Context, rs spec.Results, n store.Node, row store
 	if len(entries) == 0 {
 		return fail(exitRefused, "not done: verified is empty")
 	}
-	specSize := ""
-	if specs, err := spec.ScanRef(dir, specGlob, commit); err == nil {
-		if s, ok := spec.Find(specs, n.SpecID); ok {
-			specSize = s.Fields["size"]
-		}
-	}
-	if specs, err := spec.ScanRef(dir, specGlob, commit+"~1"); err == nil {
-		if s, ok := spec.Find(specs, n.SpecID); ok {
-			specSize = maxSize(s.Fields["size"], specSize)
-		}
-	}
+	specSize := landedSize(ctx, dir, specGlob, commit, n.SpecID)
 	seen := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		switch {
@@ -283,6 +273,25 @@ func checkSpecDone(ctx context.Context, rs spec.Results, n store.Node, row store
 		}
 	}
 	return nil
+}
+
+// landedSize is the largest size spec id has at commit and at each
+// first-parent commit back to the landing before it (a Verified trailer),
+// so no commit of a landed branch shrinks it past review; at least M when a
+// ledger doesn't read.
+func landedSize(ctx context.Context, dir, glob, commit string, id int) string {
+	revs, err := gitOut(ctx, dir, "rev-list", "--first-parent", "--max-count=100", "--end-of-options", commit)
+	if err != nil {
+		return "M"
+	}
+	size := ""
+	for i, rev := range strings.Fields(revs) {
+		size = maxSize(size, sizeAt(dir, glob, rev, id))
+		if l, err := spec.ReadLanded(ctx, dir, rev); i > 0 && err == nil && l.Verified != "" {
+			break
+		}
+	}
+	return size
 }
 
 // recorded is whether a trusted result backs entry e of commit (at tree):

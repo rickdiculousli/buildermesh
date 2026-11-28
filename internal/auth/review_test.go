@@ -99,4 +99,19 @@ func TestJoinRequestCarriesTheApprovalKey(t *testing.T) {
 	if err := inv2.VerifyJoinRequest(same, time.Now()); err == nil {
 		t.Fatal("approval key equal to the daemon key accepted")
 	}
+	// A malformed approval key is refused before the invite is spent.
+	bad := JoinRequest{Box: "k16", PubKey: req.PubKey, ApprovalPubKey: "ABC"}
+	if err := AuthenticateJoinRequest(inv2.Code(), &bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := inv2.VerifyJoinRequest(bad, time.Now()); err == nil || errors.Is(err, ErrInviteUsed) {
+		t.Fatalf("malformed approval key: %v", err)
+	}
+	good := JoinRequest{Box: "k16", PubKey: req.PubKey, ApprovalPubKey: hex.EncodeToString(human.pub)}
+	if err := AuthenticateJoinRequest(inv2.Code(), &good); err != nil {
+		t.Fatal(err)
+	}
+	if err := inv2.VerifyJoinRequest(good, time.Now()); err != nil {
+		t.Fatalf("the invite after a malformed key: %v", err)
+	}
 }

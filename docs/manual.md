@@ -40,7 +40,7 @@ bmesh [--config FILE] [--node PATH] [--json] <command> [args]
 - **The box**, from a terminal: signed with the box key, or on a single box with the loopback secret `serve` writes. A command that only the box runs refuses inside a session: `refused: <what> runs as the box, and this is node <path>'s session (BMESH_NODE or BMESH_TOKEN is set); run it from a terminal on the box`. `ideate`, `fix`, `land --sync`, `repo sync` and every read of the approval key refuse this way.
 - **The human**, signed with the box's approval key, for the writes the hub keeps for a person's say-so (see [The three approval gates](#the-three-approval-gates)). Every read of the key first shows a `bmesh:` dialog naming what it signs.
 
-A node that resolves from none of these is `no node for this directory; pass --node or set BMESH_NODE` (exit 2); a node another box started is `node <path> is no session this box started; run it on its own box`.
+A node that resolves from none of these is `no node for this directory; pass --node or set BMESH_NODE` (exit 2); a `BMESH_TOKEN` that doesn't read as a node token, with no `BMESH_NODE`, is `refused: BMESH_TOKEN is invalid and BMESH_NODE is unset`; a node another box started is `node <path> is no session this box started; run it on its own box`.
 
 **Environment.**
 
@@ -98,7 +98,7 @@ What it does, in order, one line each:
 
 A unit that is already the same bytes is `unchanged`; one that differs is `kept`, with the new body beside it as `<file>.new`, unless `--force`. On Windows a binary or config path holding one of `" % & ^ | < >` is refused, as is a task command longer than the 261 characters `schtasks /TR` takes.
 
-**Refusals.** The usage line when `--hub` and `--invite` don't come together; `--role "<r>": want admin, worker or secure`; `--runner "<r>": want t3 or claude`; `box name "<n>": pass --name`; `join <hub>: <why>` (exit 3) for a code that is wrong, used, expired or burned, or a box name the hub has; `joined as <role>, but <config> says role "<r>" and could not be rewritten (<why>): set [box] role = "<role>" there`.
+**Refusals.** The usage line when `--hub` and `--invite` don't come together; `--role "<r>": want admin, worker or secure`; `--runner "<r>": want t3 or claude`; `box name "<n>": pass --name`; `join <hub>: <why>` (exit 3) for a code that is wrong, used, expired or burned, or a box name the hub has (a `config.toml` this run wrote is removed again, so running `init` again needs no `--force`); `joined as <role>, but <config> says role "<r>" and could not be rewritten (<why>): set [box] role = "<role>" there`.
 
 ### `bmesh serve`
 
@@ -123,7 +123,7 @@ Runs this box: its daemon, and the hub when this box is the hub. One `bmesh serv
 
 **First start.** On its first start `serve` imports a v1 box (see [Upgrading from v1](#upgrading-from-v1)).
 
-**Refusals.** `refused: another bmesh serve runs in <state dir> (it holds serve.lock); stop it first` (exit 3); `config check failed: <why>` (exit 78) for a config it can't run with, a box name that isn't one (`box name "<n>": set [box] name`), a console off loopback (`the console listens on loopback only, not <addr>`) and a hub address off loopback and the tailnet without TLS (`[hub] listen: <why>`).
+**Refusals.** `refused: another bmesh serve runs in <state dir> (it holds serve.lock); stop it first` (exit 78, so its service doesn't restart into the same refusal); `config check failed: <why>` (exit 78) for a config it can't run with, a box name that isn't one (`box name "<n>": set [box] name`), a console off loopback (`the console listens on loopback only, not <addr>`) and a hub address off loopback and the tailnet without TLS (`[hub] listen: <why>`).
 
 **Stopping and restarting.** SIGTERM or Ctrl-C stops it. When a new binary is swapped in (by the daemon's self-update, or `bmesh update`), the daemon drains and `serve` restarts onto it: `bmesh serve: restarting as <path>` (a re-exec on Unix; a clean exit the supervisor or service restarts on Windows). Under `--restart` on Windows, the supervisor and the child write `serve.log` in the state dir, rotated.
 
@@ -302,7 +302,7 @@ Starts a lead per spec on the repo's `host`. Picking a spec is building it: noth
 | `--force` | start past another family still running, past its pending feedback, and past a red `main` |
 | `--wait D` | how long to wait for another box to start them (default 2m) |
 
-**Where.** A repo whose `host` is another box is sent there as a box command (see [Box commands](#box-commands)); `bmesh: build on <host>: job <id>` on stderr, then that box's answer. From a session, `build` always goes through the hub this way (a fixer may queue a build for its own repo and family, never `--force`).
+**Where.** A repo whose `host` is another box is sent there as a box command (see [Box commands](#box-commands)); `bmesh: build on <host>: job <id>` on stderr, then that box's answer. From a session, `build` always goes through the hub this way. A fixer may queue one only while it is live on its own box, for its own repo under `--family <its path>`, with no `--force` and no `--context` (`fixer <path> may only queue non-forced build (without operator context) for repo <repo> under family <path>`), and only of `accepted` specs; its build passes the pending feedback of the family it clears, which it drains at its end.
 
 **What it checks**, before any lead starts: the repo is `ship`; `main` levels with origin; each id is a spec on `main`; another family of the repo is neither running nor waiting on its fixer (the build family gate, see [Build families](#build-families-and-the-fixer)); and `verify` passes at `main`'s code head, from its recorded result or run now in a fresh worktree (stderr: `verify main <sha8>: ok t:<tree8> (recorded|ran)`, `verify main <sha8>: running at t:<tree8>`, `verify: <repo> defines none`). `--force` notes each check it passes: `--force: past <what>`.
 
@@ -310,12 +310,12 @@ Starts a lead per spec on the repo's `host`. Picking a spec is building it: noth
 
 **Output.** One spec started prints its JSON, `{"path","thread","branch","worktree","model","spec","family"[,"hold"][,"warnings"]}`; `warnings` names commands its spec shares with others. Several print a line each: `started NNN <title>: <path> on <model> (thread <id>, family <F>)`, or `building|not started|waits NNN <title>: <why>` (`waits` on a lower spec, `on NNN (<status>)`, or on the cap, `N leads working on <repo>`). `--json` prints them as an array.
 
-**Refusals.** `refused: <repo> is <mode>; builds are for ship repos only`; `no spec NNN on main in <path>`; `refused: spec NNN is done`; `refused: spec NNN was declined[: <reason>]`; `refused: spec NNN is building: <path> (<state>)`; `refused: spec NNN has no judge; pass --model`; `held: family <F> still runs <path> (<state>) (pass --force to build past it)`; `held: family <F> has N feedback pending for its fixer (pass --force to build past it)`; `main is red at <sha8>: verify fail t:<tree8> (<how>); build its fix with --force`; `refused: N leads already working on <box> ([runner] max_leads)`; `refused: node <path> is taken (<state>)`; `build on <host>: job <id> is queued; it runs when <host>'s daemon claims it (bmesh routine wait <id>)` (exit 5) when that box doesn't answer within `--wait`.
+**Refusals.** `refused: <repo> is <mode>; builds are for ship repos only`; `no spec NNN on main in <path>`; `refused: spec NNN is done`; `refused: spec NNN was declined[: <reason>]`; `refused: spec NNN is building: <path> (<state>)`; `refused: spec NNN has no judge; pass --model`; `refused: spec NNN is <status>; a fixer builds only accepted specs`; `held: family <F> still runs <path> (<state>) (pass --force to build past it)`; `held: family <F> has N feedback pending for its fixer (pass --force to build past it)`; `main is red at <sha8>: verify fail t:<tree8> (<how>); build its fix with --force`; `refused: N leads already working on <box> ([runner] max_leads)`; `refused: node <path> is taken (<state>)`; `build on <host>: job <id> is queued; it runs when <host>'s daemon claims it (bmesh routine wait <id>)` (exit 5) when that box doesn't answer within `--wait`.
 
 ### `bmesh land`
 
 ```
-bmesh land [--sync] [--cancel] [--spec NNN] [--size XS|S|M|L] [--text "<done line>"] [--wait D]
+bmesh land [--sync] [--cancel] [--spec NNN] [--size XS|S|M|L|XL] [--text "<done line>"] [--wait D]
 ```
 
 A lead hands its landing to its box's daemon: `land queued <path>: this box's daemon lands it and tells you how it went`. The worktree must have no changes not committed. The daemon lands it (below) and puts a message in the lead's inbox and its session: `landed: <done line>`, or `landing refused: <why>`, the lead's state back to `working`. A lead held at `land` is moved to `held` instead. `--cancel` withdraws a queued landing (`land cancelled <path>`); one the daemon is landing stops before its push.
@@ -326,20 +326,20 @@ A lead hands its landing to its box's daemon: `land queued <path>: this box's da
 | `--cancel` | withdraw a queued landing |
 | `--sync` | land this worktree's branch here and now, as the box (never from a session) |
 | `--spec NNN` | with `--sync`: the spec it lands (default the node's) |
-| `--size S` | with `--sync`: the size as built (default the spec's `size`); `XS` and `S` land on verify alone |
+| `--size S` | with `--sync`: raise the size as built; the review is sized by the largest of the spec's `size` on `main`, on the branch, and `--size`, so it never lowers it; `XS` and `S` land on verify alone |
 | `--wait D` | with `--sync`: how long to wait for the lease and the review (default 30m) |
 
 **A landing**, by the daemon or `--sync`, under the `land.<repo>` lease (one landing of a repo at a time, across boxes), prints a line per step:
 
 1. `fetch origin/main <sha8>`, then `rebase onto <sha8>` when the branch is behind. A conflict is put back: `refused: the rebase onto <sha8> conflicts; nothing is pushed: rebase onto origin/main yourself, resolve, commit and land again`.
 2. The spec must read `done` in the branch: `refused: spec NNN reads <status> on <branch>; a spec lands with its code reading done: bmesh spec set --id NNN --status done, commit it, then land again`.
-3. A result for every routine the row lists, for the landed tree: a recorded one (`<kind> ok t:<tree8> (recorded)`), a model kind's carried from an earlier tree with the same diff (`<kind> ok (carried from t:<tree8>: the diff is unchanged)`), an `inline` kind run here (`<kind> ok t:<tree8> (ran here)`), or a fresh one queued and waited for (`<kind>: queued <job> on t:<tree8>`, the branch pushed first so another box can fetch it). `review` is skipped for size `XS` or `S`: `review: none (size S)`. Only results a box or the operator recorded count.
+3. A result for every routine the row lists, for the landed tree, each kind loaded from `origin/main` (`main` with no origin), never the branch: a recorded one (`<kind> ok t:<tree8> (recorded)`), a model kind's carried from an earlier tree with the same diff (`<kind> ok (carried from t:<tree8>: the diff is unchanged)`), an `inline` kind run here (`<kind> ok t:<tree8> (ran here)`), or a fresh one queued and waited for (`<kind>: queued <job> on t:<tree8>`, the branch pushed first so another box can fetch it). `review` is skipped for size `XS` or `S`: `review: none (size S)`. The size is the largest of the spec's `size` on `main` (`M` when `main`'s ledger doesn't read), on the branch, and `--size`. A queued `review` job carries its text, `base: <merge-base sha>` and `spec: <spec path>`, and its effort, `medium` (for `M` or no size) or `high` (for `L` or larger), both set by bmesh. Only results a box or the operator recorded count. A queued routine is run by a box that fetches the repo from its origin, so a repo with no origin lands only on `inline` kinds and recorded results.
 4. `verified: <entries>`, then `trailers <sha8>: Spec NNN, Verified`: HEAD reworded to carry `Spec: NNN` and `Verified: <entries>` (see [The verified line](#the-verified-line)).
 5. The lead's hold, checked again right before the push.
 6. `push origin main <sha8>`; the repo's main checkout on this box fast-forwards, and every box levels to it (`repo.landed`). A push `main` refused because it moved starts again from the fetch (`main moved; again from the fetch`), three times at most.
 7. `landed <sha8>` (`--sync`); the lead's node goes `done` with the done line, its landing `landed`.
 
-**Refusals.** `refused: <worktree> has changes not committed; commit them, then run bmesh land again`; `refused: land runs on a lead's branch, not "main"`; `refused: <worktree> is on <branch>, not the lead's branch <branch>`; `refused: nothing to land: HEAD is on origin/main`; `refused: no spec NNN in <worktree>; a spec lands with its code: commit it on this branch, then land again`; `refused: <repo> runs routine <kind>, but this branch has no .bmesh/routines/<kind>.toml; nothing is pushed: restore it from main (git checkout origin/main -- .bmesh/routines/<kind>.toml), or add it, commit and land again`; `refused: <kind> has no result for t:<tree8>; run it (bmesh routine run <kind>), then land again`; `refused: <kind> fails at t:<tree8>; fix it, commit and land again`; `refused: <kind> fail|cancelled at t:<tree8>:` and the job's last lines; `refused: held: <text>; nothing is pushed: end your turn, and land again once released`; `land needs --spec NNN`; `lease land.<repo> is still held; nothing is pushed: run bmesh land again` (exit 5); `main kept moving; nothing is pushed: land again` (exit 5); `refused: lease lost: <why>; land stopped: run bmesh land again`.
+**Refusals.** `refused: <worktree> has changes not committed; commit them, then run bmesh land again`; `refused: land runs on a lead's branch, not "main"`; `refused: <worktree> is on <branch>, not the lead's branch <branch>`; `refused: nothing to land: HEAD is on origin/main`; `refused: no spec NNN in <worktree>; a spec lands with its code: commit it on this branch, then land again`; `refused: <repo> runs routine <kind>, but origin/main has no .bmesh/routines/<kind>.toml; nothing is pushed` (`main` with no origin); `--size "<s>", want XS, S, M, L or XL` (exit 2); `refused: <kind> has no result for t:<tree8>; run it (bmesh routine run <kind>), then land again`; `refused: <kind> fails at t:<tree8>; fix it, commit and land again`; `refused: <kind> fail|cancelled at t:<tree8>:` and the job's last lines; `refused: held: <text>; nothing is pushed: end your turn, and land again once released`; `land needs --spec NNN`; `lease land.<repo> is still held; nothing is pushed: run bmesh land again` (exit 5); `main kept moving; nothing is pushed: land again` (exit 5); `refused: lease lost: <why>; land stopped: run bmesh land again`.
 
 ### `bmesh hold`
 
@@ -363,9 +363,9 @@ Lifts a lead's hold and wakes it with a `release` message, `released[: <text>]`.
 bmesh fix [--repo R] [--family F] [--model M] [--effort E]
 ```
 
-Starts the fixer on a repo's pending feedback: node `<repo>-fix-<N>`, role `fixer`, on the row's `host` (another box's through the hub), on Opus unless `--model`. Its brief is the embedded `fix` template, which carries the rulings; it follows the `fix` skill. The repo is `--repo`, else the one bmesh is built from, else this directory's. `--family` is the build family whose feedback it rules on (the daemon's start passes it); without it the fixer's family is its own path. The daemon starts one on its own (see [The fixer](#the-fixer)). Prints `fix: <path> started (thread <id>, <model>, on <box>)`.
+Starts the fixer on a repo's pending feedback: node `<repo>-fix-<N>`, role `fixer`, on the row's `host` (another box's through the hub), on Opus unless `--model`. Its brief is the embedded `fix` template, which carries the rulings; it follows the `fix` skill. The repo is `--repo`, else the one bmesh is built from, else this directory's. `--family` is the build family whose feedback it rules on (the daemon's start passes it); without it, the repo's one build family with feedback pending. The daemon starts one on its own (see [The fixer](#the-fixer)). Prints `fix: <path> started (thread <id>, <model>, on <box>)`.
 
-**Refusals.** `refused: <repo> is <mode>; fixes are for ship repos only`; `refused: <box> is a secure box; a fixer never runs on one`; `refused: fixer <path> is <state>; one fixer writes the queue`.
+**Refusals.** `refused: <repo> is <mode>; fixes are for ship repos only`; `refused: no build family of <repo> has feedback pending`; `refused: families <F>, <F> have feedback pending; pass --family`; `refused: <box> is a secure box; a fixer never runs on one`; `refused: <box> is an admin box on a multi-box mesh; a fixer never runs on one`; `refused: fixer <path> is <state>; one fixer writes the queue`.
 
 ## Fleet
 
@@ -391,7 +391,7 @@ The hub's repo registry, the one list of repos every box reads (see [The registr
 bmesh repo add <name> --path P [--mode M] [--remote U] [--host B] [--key value]...
 ```
 
-Adds a row: `added <name>`. `refused: <name> is in the registry; bmesh repo edit <name>`.
+Adds a row: `added <name>`, or only the `proposed:` line below when the admin box must approve it. `refused: <name> is in the registry; bmesh repo edit <name>`; `--setup-timeout needs --setup: <name> has no setup command` (exit 2).
 
 | Flag | Row field |
 |---|---|
@@ -578,7 +578,7 @@ each other box `<box> (awake|asleep <age>[, secure|admin])`, or `no other box` a
 bmesh box invite <name> [--role worker|secure|admin] [--ttl D]
 ```
 
-On the admin box: a one-time invite for a new box, good for `--ttl` (default 1h), signed with the approval key behind a dialog (gate 1, see [The three approval gates](#the-three-approval-gates)). Prints
+On the admin box (another box refuses before any key prompt: `refused: <box> is a <role> box; only the admin box may invite boxes`): a one-time invite for a new box, good for `--ttl` (default 1h), signed with the approval key behind a dialog (gate 1, see [The three approval gates](#the-three-approval-gates)). Prints
 
 ```
 invite for <box> (<role>), good until HH:MM:
@@ -590,15 +590,15 @@ The code is held in the hub's memory only; three join attempts with a wrong secr
 
 #### `bmesh box approve`
 
-`bmesh box approve [<id>]`: approves this box's pending approvals, or the one named (by id or by its repo): `approved <id>: <summary>`, or `approvals: none pending`. A `level` approval (a secure box's checkout move) is signed with this box's approval key over exactly the box, approval, repo and commit, behind a dialog listing the commits it moves through; the secure box checks that signature itself before it moves. A `repo_edit` (another box's proposed registry edit, on the admin box) is applied. It runs in a terminal on the box the approval belongs to; a session can't (the approval key refuses). `refused: <box> has no approval key to sign level <id> with (bmesh init made none)`.
+`bmesh box approve [<id>]`: approves this box's pending approvals, or the one named (by id or by its repo): `approved <id>: <summary>`, or `approvals: none pending`. A `level` approval (a secure box's checkout move) is signed with this box's approval key over exactly the box, approval, repo and commit, behind a dialog listing the commits it moves through; the secure box checks that signature itself before it moves. A `repo_edit` (another box's proposed registry edit, on the admin box) is applied, behind a dialog naming the row's `verify`, `setup`, `routines`, `plugins` and `auto_clone`. It runs in a terminal on the box the approval belongs to; a session can't (the approval key refuses). `refused: <box> has no approval key to sign level <id> with (bmesh init made none)`.
 
 #### `bmesh box deny`
 
-`bmesh box deny [<id>]`: denies one pending approval (`denied <id>`); with several pending, name one (`N approvals pending; name one (bmesh box deny <id>)`).
+`bmesh box deny [<id>]`: denies one pending approval (`denied <id>`), signed with the approval key behind a dialog when this box has one; with several pending, name one (`N approvals pending; name one (bmesh box deny <id>)`).
 
 #### `bmesh box revoke`
 
-`bmesh box revoke <name>`: removes a box from the mesh, signed with the approval key behind a dialog (gate 1): its key and every node token it minted stop working, and its streams end at their next ping. Prints `revoked <name>`.
+`bmesh box revoke <name>`: on the admin box (`refused: <box> is a <role> box; only the admin box may revoke boxes`), removes a box from the mesh, signed with the approval key behind a dialog (gate 1): its key and every node token it minted stop working, and its streams end at their next ping. Prints `revoked <name>`.
 
 ## Agent plumbing
 
@@ -622,9 +622,9 @@ bmesh node event started|progress|ask|blocked|stopped|done [--text T] [--commit 
 
 Reports what happened, moving the node's state (see [Nodes and their states](#nodes-and-their-states)): `started` to `working` (from `working` it is a progress line), `progress` keeps the state with a new line of text, `ask` to `asking`, `blocked` to `blocked`, `stopped` to `stopped`, `done` to `done`. Prints the event and the node, `started <path>`, `progress <path>`, `ask <path>`, `blocked <path>`, `stopped <path>` or `done <path>`, and `done <path> <sha8>` for a done with a commit.
 
-A lead's `done` names its landing, `--commit` a commit on `main` (a landing by the daemon or `land --sync` marks the lead done itself): that commit must carry the lead's spec in its `Spec` trailer and a `Verified` trailer every entry of which passes, is for that commit's tree (or carried from an earlier tree by the same diff) and is backed by a result a box or the operator recorded.
+A lead's `done` names its landing, `--commit` a commit on `main` (a landing by the daemon or `land --sync` marks the lead done itself): that commit must carry the lead's spec in its `Spec` trailer and a `Verified` trailer every entry of which passes, is for that commit's tree (or carried from an earlier tree by the same diff) and is backed by a result a box or the operator recorded, and that names every routine of the repo's registry row (`review` left out only when the spec's `size` is `XS` or `S` at that commit and at every commit back to the landing before it).
 
-**Refusals.** `event "<e>": want started, progress, ask, blocked, stopped or done`; `a lead's done names its landing: --commit SHA (land does it for you)`; `refused: <sha8> is not on origin/main; land it first (bmesh land)`; `not done: <sha8> has no Spec trailer; pass --commit the commit bmesh land printed as landed` and the other `not done: <why>; pass --commit the commit bmesh land printed as landed` lines; `refused: <path> is <state>: <why>` for a move the state machine doesn't allow (nothing leaves `done`).
+**Refusals.** `event "<e>": want started, progress, ask, blocked, stopped or done`; `a lead's done names its landing: --commit SHA (land does it for you)`; `refused: <sha8> is not on origin/main; land it first (bmesh land)`; `not done: <sha8> has no Spec trailer; pass --commit the commit bmesh land printed as landed`; `not done: <sha8>'s Verified trailer is missing required routine <kind>; pass --commit the commit bmesh land printed as landed` and the other `not done: <why>; pass --commit the commit bmesh land printed as landed` lines; `refused: <path> is <state>: <why>` for a move the state machine doesn't allow (nothing leaves `done`).
 
 #### `bmesh node send`
 
@@ -759,6 +759,7 @@ A member that loses the hub (a laptop asleep, a network drop) carries on with wh
 - **The box key.** Every box has an Ed25519 key, `host.key` beside its config (`0600`). Every request a box's CLI or daemon makes is signed with it over the method, path, body hash, a timestamp and a nonce; the hub checks the signature against the key it registered at the box's join, refuses a timestamp more than two minutes off its clock, and refuses a nonce it has seen. On a single box the CLI may instead carry the loopback secret `serve` writes.
 - **Node tokens.** A session never holds the box key's authority. When the daemon starts a lead, engineer, fixer or executor, it mints a token for that one node (`bmt2.<payload>.<signature>`, signed by the box key, good for at most 24 hours) and passes it to the session as `BMESH_TOKEN`, with `BMESH_NODE`. The hub scopes it: a node writes only its own state, events and landing request, creates executors only under its own path on its own box, sends inbox messages only as itself, reads only its own tree's inbox and events, and never touches the registry, boxes, approvals or another box's nodes. A token near its end is minted again from the box key.
 - **The approval key.** An `admin` or `secure` box also has an approval key, the human's: in the macOS Keychain on a Mac (each read behind a `bmesh:` dialog naming what it signs, then Keychain's own prompt), else in a file sealed with a passphrase (`[box] key_store`, see [config.toml](#configtoml)). Its public half is `approval.pub` beside the config and registered on the hub. The daemon never reads it; only a command at a terminal does.
+- **Admin is secure.** An `admin` box is held as a `secure` one is: its plugin-bearing checkouts move only on a signed `level` approval (gate 2), its session line says `secure: yes`, and on a mesh of more than one box it starts no fixer.
 
 #### The three approval gates
 
@@ -766,7 +767,7 @@ The hub asks for the human's say-so, a request signed with the approval key, at 
 
 1. **Inviting or revoking a box** ([`bmesh box invite`](#bmesh-box-invite), [`bmesh box revoke`](#bmesh-box-revoke)), on the admin box.
 2. **Moving a plugin-bearing checkout on a secure box.** A secure box moves a checkout its sessions load plugins from (a Claude Code marketplace, a Codex install, an Antigravity config pointing into it), or one whose row declares `plugins`, only once the human approved that exact commit: its leveler files a `level` approval (`<repo> waits for your approval`), the session line and `bmesh status` say so, and [`bmesh box approve`](#bmesh-box-approve) on that box signs it. The box checks the signature itself before it moves. A move made only of commits this box pushed itself needs none. When it can't tell whether sessions load from a checkout, it holds.
-3. **Editing the registry from a box that isn't the admin**, and the admin's own edits of what a box runs (a row's `verify`, `setup`, `routines` or `plugins`): another box's edit is filed as a `repo_edit` approval the admin box approves; the admin's is signed with its approval key behind a dialog.
+3. **Editing the registry from a box that isn't the admin**, and the admin's own edits of what a box runs (a row's `verify`, `setup`, `routines` or `plugins`): another box's edit is filed as a `repo_edit` approval the admin box approves, its dialog naming the row's `verify`, `setup`, `routines`, `plugins` and `auto_clone`; the admin's is signed with its approval key behind the same dialog.
 
 Everything else (dispatch, landing, routines, levelling a worker box) runs without a prompt.
 
@@ -809,7 +810,7 @@ Every lead belongs to a **build family**, the batch it was built in (`<repo>-bui
 
 #### The fixer
 
-The fixer rules on a family's feedback. When a family's leads are all `done`, `blocked` or `stopped`, the family has feedback pending and no live fixer, the daemon of the repo's `host` starts one (`bmesh fix --family <F>`), never on a secure box. The fixer follows the `fix` skill: one ruling per issue, citing the rulings below by slug; an XS or S fix it makes and lands itself; an M fix it lands as a spec and builds with `build --family <its own path>`; what the rulings send to the operator it lands as a `proposed` spec; then it drains the family and reports. [`bmesh spec rulings`](#bmesh-spec-rulings) prints the rulings:
+The fixer rules on a family's feedback. When a family's leads are all `done`, `blocked` or `stopped`, the family has feedback pending and no live fixer, the daemon of the repo's `host` starts one (`bmesh fix --family <F>`), never on a secure box. The fixer follows the `fix` skill: one ruling per issue, citing the rulings below by slug; an XS or S fix it makes and lands itself; an M fix it lands as an `accepted` spec and builds with `build --family <its own path>` (its daemon tells it `<lead> landed: <done line>` when that lead lands); what the rulings send to the operator it lands as a `proposed` spec; then it drains the family and its own (its fix leads' feedback) and reports. [`bmesh spec rulings`](#bmesh-spec-rulings) prints the rulings:
 
 1. `root`: fix the first wrong decision, not the place it showed. Then fix every other place with the same fault. A guard is a fix only when the state it handles is legitimate.
 2. `failing-first`: name what fails before the fix and passes after: a test through the real command or package, or a run with its output. A rate or timing the fix rests on carries its run count. An issue that can't be made to fail is dropped, saying what was tried.
@@ -828,7 +829,7 @@ A repo's specs live in `docs/proposals/NNN-slug.md` (`[spec] glob`): a flat `key
 
 ### Landing
 
-A lead lands its own spec: the spec reads `done` in the tree that lands, every routine its row lists has a passing result recorded for that tree, and the landed commit carries the proof (see [`bmesh land`](#bmesh-land)). The review is sized by the change as built: none for `XS` or `S`, else the repo's `review` kind (Opus in a fresh session, at medium effort for `M` and high for `L` or larger, by the repo's own kind file).
+A lead lands its own spec: the spec reads `done` in the tree that lands, every routine its row lists has a passing result recorded for that tree, and the landed commit carries the proof (see [`bmesh land`](#bmesh-land)). The review is sized by the change as built: none for `XS` or `S`, else the repo's `review` kind (Opus in a fresh session, at medium effort for `M` and high for `L` or larger, an effort bmesh sets on the job). The size is the largest of the spec's on `main`, on the branch, and `land --size`, so a branch never shrinks its review away.
 
 #### The verified line
 
@@ -855,7 +856,7 @@ A **routine kind** is a check a repo records results for, one file each in `.bme
 | `slots` | the leases (`.bmesh/config.toml [slots]`) a run takes |
 | `pool` | how many runs of the kind a box runs at once (default 1) |
 
-A result is recorded under `<kind>:<tree hash>:<args hash>`, so it belongs to a commit's tree, never its branch or message. A model kind's reply ends `VERDICT: ok` or `VERDICT: fail`. A box runs `fresh` jobs when `[routines] enabled` (on by default, off on a secure box): it fetches the repo only when a job arrives, runs the kind as committed on `origin/main` (never the job's commit's copy), and hands a job it can't run (no checkout, another OS) back to the queue. Results are kept `[routines] keep_results`.
+A result is recorded under `<kind>:<tree hash>:<args hash>`, so it belongs to a commit's tree, never its branch or message. A kind's command runs with `BMESH_JOB`, `BMESH_KIND`, `BMESH_COMMIT`, `BMESH_TREE`, `BMESH_FROM` (the box running it) and `BMESH_REPLY` (who queued it) set, and none of the daemon's other `BMESH_*` variables. A job's text and effort, which a model kind hands its model, are a box's or the operator's to set: a node's job carrying either fails. A model kind's reply ends `VERDICT: ok` or `VERDICT: fail`. A box runs `fresh` jobs when `[routines] enabled` (on by default, off on a secure box): it fetches the repo only when a job arrives, runs the kind as committed on `origin/main` (never the job's commit's copy), and hands a job it can't run (no checkout, another OS) back to the queue. Results are kept `[routines] keep_results`.
 
 #### Setup
 
@@ -997,7 +998,7 @@ routines = ["verify", "review"]
 
 The **config dir** holds `config.toml`, `.setup-complete` (`init` ran), `host.key`, `approval.pub`, `hub.pub`, `t3-token.json`, `notes.md` (this box's notes) and, with the file key store, the sealed approval key.
 
-The **state dir** (`$XDG_STATE_HOME/bmesh`, else `~/Library/Application Support/bmesh/state` on macOS and `~/.local/state/bmesh` elsewhere) holds `hub.db` (the hub's, with its WAL), `serve.lock`, `local-token` (a single box's loopback secret), `tokens/` (each session's node token), `local-nodes/` (the sessions this box started), `local-pushes.json` and its lock, `plugin/` (the plugin this binary carries), `plugin-sync.json`, `this-box.txt` (the session line), `update.txt` (the update notice), `level-approvals.json`, `boxd-scaffold.json`, `stream-seq.json`, `v2-migrated`, `serve.log` (Windows) and `addons/`.
+The **state dir** (`$XDG_STATE_HOME/bmesh`, else `~/Library/Application Support/bmesh/state` on macOS and `~/.local/state/bmesh` elsewhere, made `0700`) holds `hub.db` (the hub's, `0600`, with its WAL), `serve.lock`, `local-token` (a single box's loopback secret), `tokens/` (each session's node token), `local-nodes/` (the sessions this box started), `local-pushes.json` and its lock, `plugin/` (the plugin this binary carries), `plugin-sync.json`, `this-box.txt` (the session line), `update.txt` (the update notice), `level-approvals.json`, `boxd-scaffold.json`, `stream-seq.json`, `v2-migrated`, `serve.log` (Windows) and `addons/`.
 
 ### Add-ons
 
@@ -1032,7 +1033,7 @@ Upgrade the hub box first: land or stop its leads, install this version, run `bm
 | 2 | a usage error |
 | 3 | refused: a check said no, and the line says what would let it |
 | 5 | timed out waiting (a job, a lease, a sign-in) |
-| 78 | `serve` refused this box's config; its service doesn't restart on it |
+| 78 | `serve` refused this box's config, or another `serve` holds `serve.lock`; its service doesn't restart on it |
 
 `lease run` exits with its command's code.
 

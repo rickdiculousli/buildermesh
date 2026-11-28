@@ -426,9 +426,15 @@ func nextFamily(nodes []store.Node, repo string) string {
 
 // familyGate is the build family gate: another family of the repo whose
 // leads still run, or whose feedback is still pending for its fixer;
-// "" when there is none.
+// "" when there is none. A fixer's own build (family the fixer's path)
+// passes the family it clears, whose feedback it drains only at its end.
 func (a *app) familyGate(ctx context.Context, c *hubclient.Client, repo, family string, nodes []store.Node) (string, error) {
 	seen := map[string]bool{}
+	for _, n := range nodes {
+		if family != "" && n.Path == family && n.Role == auth.RoleFixer {
+			seen[n.Family] = true
+		}
+	}
 	for _, n := range nodes {
 		if n.Family == "" || n.Family == family || n.Role != auth.RoleLead || seen[n.Family] {
 			continue

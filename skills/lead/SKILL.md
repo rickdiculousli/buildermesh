@@ -11,7 +11,7 @@ The spec is the record: build what it puts in and nothing it puts out. No agent 
 
 ## Start, and shape the work
 
-`bmesh node event started --text "<what you will build>"` before anything else. Work by the repo's `AGENTS.md`. Read the spec, the other specs in `docs/proposals/` that touch the same area, then the code it touches. For a spec sized L or larger, run `method:writing-plans` on it when that skill is listed; otherwise plan the pieces yourself, each with its files and how you'll know it's done.
+`bmesh node event started --text "<what you will build>"` before anything else. Work by the repo's `AGENTS.md`. Read the spec, the other specs in `docs/proposals/` that touch the same area, then the code it touches. For a spec sized L or larger, plan the pieces before you build, each with its files and how you'll know it's done.
 
 Before building, answer in one paragraph:
 - What are the two or three ways to cut this change, and which wins, why?
@@ -36,7 +36,7 @@ While executors or routines run and you have nothing else to do, end your turn: 
 
 When your brief opens with a setup command, run `bmesh node setup` first, and again after you change dependencies. While building, run the one test that covers what you changed, by name; its package when a piece is done; the whole suite is the verify routine's, once the code is final. Once the code is final, commit and `bmesh routine run verify`: that run is the verify. Add what the spec's Verification asks for, and one `surface` job per UI surface you touched where the repo has that kind.
 
-Size the review by the change as built: none for XS or S, Opus at medium effort for M and high for L or larger, in a fresh session; landing queues it, sized by the spec's `size`. A change whose scope grew is reviewed at the size it grew to: set `size` to it in the commit that sets the spec done (`--field size=<M|L>` on that `spec set`). One reviewer, one pass: fix its findings and land; a second pass only after a rebase changed the code; a taste finding goes in your final message. With no `review` kind, an Opus subagent at that effort gets the spec and `git diff main...HEAD`, and you record its verdict with `bmesh routine result record review --ok|--fail --model <its model>`. To read the findings before landing, fill `## Shown` (see Land), commit it, `bmesh routine queue review` (it pushes your branch) and `bmesh routine wait <job id>` in your harness's background, then end your turn: its end wakes you, and landing reuses the recorded result.
+Size the review by the change as built: none for XS or S, Opus at medium effort for M and high for L or larger, in a fresh session; landing queues it, sized by the spec's `size`. A change whose scope grew is reviewed at the size it grew to: set `size` to it in the commit that sets the spec done (`--field size=<M|L>` on that `spec set`). One reviewer, one pass: fix its findings and land; a second pass only after a rebase changed the code; a taste finding goes in your final message. Landing writes the review's brief (the base and your spec) and effort itself; a failing review refuses the landing with its last lines.
 
 ## Land
 

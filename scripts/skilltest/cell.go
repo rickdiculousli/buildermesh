@@ -362,6 +362,7 @@ func defaultCanned(sandbox, host string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	out["spec-rulings"] = brief.Rulings + "\n"
 	out["repo-show.json"] = string(j) + "\n"
 	out["repo-list.json"] = "[" + string(j) + "]\n"
 	out["repo-list"] = fmt.Sprintf("%s\t%s\thost %s\t%s\troutines %s\n", r.Name, r.Mode, r.Host, r.Remote, strings.Join(r.Routines, ","))

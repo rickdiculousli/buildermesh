@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -193,6 +194,27 @@ func TestInitMakesAnApprovalKey(t *testing.T) {
 	}
 }
 
+// A fresh box's first init registers the repo it runs in, making the
+// hub's state dir (0700) and database (0600) on the way.
+func TestFreshInitRegistersTheRepo(t *testing.T) {
+	newEnv(t, true) // no state dir yet
+	repo := filepath.Join(t.TempDir(), "solo-repo")
+	testutil.Git(t, filepath.Dir(repo), "init", "-q", "-b", "main", repo)
+	testutil.CommitFiles(t, repo, map[string]string{"a.txt": "a\n"})
+	t.Chdir(repo)
+	if out := e2(t, "--config", filepath.Join(t.TempDir(), "config.toml"), "init", "--name", "solo", "--runner", "claude"); !strings.Contains(out, "repo: registered solo-repo") {
+		t.Fatalf("init %q", out)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	for p, want := range map[string]os.FileMode{stateDir(): 0o700, filepath.Join(stateDir(), "hub.db"): 0o600} {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
+			t.Fatalf("%s: %v, want %v", p, err, want)
+		}
+	}
+}
+
 func e2(t *testing.T, args ...string) string {
 	t.Helper()
 	out, errs, code := runCLI(t, nil, args...)
@@ -211,7 +233,7 @@ func TestJoinTakesTheInvitesRole(t *testing.T) {
 	must(t, json.Unmarshal([]byte(out), &inv))
 	cfg := filepath.Join(e.root, "lap", "config.toml")
 	join := func(role string) (string, string, int) {
-		args := []string{"--config", cfg, "init", "--hub", e.ts.URL, "--invite", inv.Code, "--name", "lap", "--runner", "claude", "--no-repo", "--force"}
+		args := []string{"--config", cfg, "init", "--hub", e.ts.URL, "--invite", inv.Code, "--name", "lap", "--runner", "claude", "--no-repo"} // a failed join takes its fresh config back
 		if role != "" {
 			args = append(args, "--role", role)
 		}
@@ -419,7 +441,11 @@ func TestLandQueuesReviewWithBaseBriefAndEffort(t *testing.T) {
 	})
 	t.Chdir(ln.Worktree)
 	// Wait briefly so land enqueues the review job and times out cleanly.
-	_, _, _ = runCLI(t, nil, "land", "--sync", "--spec", "001", "--wait", "200ms")
+	if _, errs, code := runCLI(t, nil, "land", "--sync", "--spec", "001", "--size", "m"); code != exitUsage || !strings.Contains(errs, "want XS, S, M, L or XL") {
+		t.Fatalf("--size m: %d %q", code, errs)
+	}
+	// --size only raises: XS on an M spec still queues its review.
+	_, _, _ = runCLI(t, nil, "land", "--sync", "--spec", "001", "--size", "XS", "--wait", "200ms")
 	jobs, err := e.st.ListJobs(bg, store.JobFilter{Queue: "routine.review", Repo: "demo"})
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("review jobs: %+v %v", jobs, err)
@@ -433,5 +459,70 @@ func TestLandQueuesReviewWithBaseBriefAndEffort(t *testing.T) {
 	}
 	if !strings.Contains(p.Text, "base: "+baseSHA) || !strings.Contains(p.Text, "spec: docs/proposals/001-one.md") {
 		t.Fatalf("review brief missing base/spec:\n%s", p.Text)
+	}
+}
+
+// A spec's size at a ref whose ledger doesn't read is M, so a broken main
+// never lets a branch's XS skip review.
+func TestSizeAtFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	testutil.Git(t, dir, "init", "-q", "-b", "main")
+	testutil.CommitFiles(t, dir, map[string]string{"docs/proposals/001-one.md": strings.Replace(specM, "size: M", "size: XS", 1)})
+	glob := "docs/proposals/*.md"
+	if got := sizeAt(dir, glob, "main", 1); got != "XS" {
+		t.Fatalf("size %q", got)
+	}
+	if got := sizeAt(dir, glob, "main", 2); got != "" {
+		t.Fatalf("no spec: size %q", got)
+	}
+	testutil.CommitFiles(t, dir, map[string]string{"docs/proposals/002-bad.md": "not a spec\n"})
+	if got := sizeAt(dir, glob, "main", 1); got != "M" {
+		t.Fatalf("a broken ledger: size %q, want M", got)
+	}
+	if got := maxSize(maxSize("", "XS"), "L"); got != "L" || reviewEffort(got) != "high" || reviewEffort("") != "medium" || reviewEffort("M") != "medium" {
+		t.Fatalf("maxSize %q, efforts %q %q", got, reviewEffort(""), reviewEffort("M"))
+	}
+}
+
+// boxResults backs every verify entry with a box's passing result.
+type boxResults struct{}
+
+func (boxResults) FindResult(_ context.Context, kind, tree, _ string) (store.Result, bool, error) {
+	return store.Result{Kind: kind, TreeHash: tree, OK: true, RecordedBy: "box:k16"}, kind == "verify", nil
+}
+func (boxResults) FindResultByPatch(context.Context, string, string, string, string) (store.Result, bool, error) {
+	return store.Result{}, false, nil
+}
+
+// A done refuses a landing whose Verified trailer drops a routine the
+// registry runs, and an M spec whose landed branch shrank it to XS in an
+// earlier commit still needs its review.
+func TestDoneSizesTheWholeLandedBranch(t *testing.T) {
+	dir := t.TempDir()
+	testutil.Git(t, dir, "init", "-q", "-b", "main")
+	path := "docs/proposals/001-one.md"
+	testutil.CommitFiles(t, dir, map[string]string{path: strings.Replace(specM, "status: done", "status: accepted", 1)})
+	landing := func(spec string) string {
+		os.WriteFile(filepath.Join(dir, path), []byte(spec), 0o644)
+		testutil.Git(t, dir, "add", "-A")
+		tree := testutil.Git(t, dir, "write-tree")
+		testutil.Git(t, dir, "commit", "-q", "-m", "land\n\nSpec: 001\nVerified: verify ok t:"+tree[:8])
+		return testutil.Git(t, dir, "rev-parse", "HEAD")
+	}
+	n := store.Node{Path: "demo-001", Repo: "demo", SpecID: 1}
+	row := store.Repo{Name: "demo", RoutinesJSON: `["verify","review"]`}
+	glob := "docs/proposals/*.md"
+	if err := checkSpecDone(bg, boxResults{}, n, row, glob, dir, landing(specM)); err == nil || !strings.Contains(err.Error(), "missing required routine review") {
+		t.Fatalf("an M landing without its review: %v", err)
+	}
+	// Commit 1 shrinks the spec to XS; commit 2 lands it.
+	xs := strings.Replace(strings.Replace(specM, "status: done", "status: accepted", 1), "size: M", "size: XS", 1)
+	testutil.CommitFiles(t, dir, map[string]string{path: strings.Replace(specM, "size: M", "size: L", 1)}) // main grows it after that landing
+	testutil.CommitFiles(t, dir, map[string]string{path: xs})
+	if err := checkSpecDone(bg, boxResults{}, n, row, glob, dir, landing(strings.Replace(xs, "status: accepted", "status: done", 1))); err == nil || !strings.Contains(err.Error(), "missing required routine review") {
+		t.Fatalf("a branch that shrank its spec skipped review: %v", err)
+	}
+	if err := checkSpecDone(bg, boxResults{}, n, store.Repo{Name: "demo", RoutinesJSON: `["verify"]`}, glob, dir, "HEAD"); err != nil {
+		t.Fatalf("a landing with every required routine: %v", err)
 	}
 }

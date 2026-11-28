@@ -336,6 +336,7 @@ fake_spec() {
 		fi
 		;;
 	template) out spec-template ;;
+	rulings) out spec-rulings ;;
 	set)
 		ids=$(opt id "$@" | tr ',' ' ')
 		st=$(opt status "$@")
@@ -431,6 +432,16 @@ spectitle() {
 		return
 	fi
 	grep "^$1 " "$canned/spec-list" 2>/dev/null | cut -c39-
+}
+
+# mainstatus ID: the spec's status on origin's main, else the ledger's.
+mainstatus() {
+	f=$(git -C "$repo_path" ls-tree --name-only origin/main -- docs/proposals/ 2>/dev/null | grep "/$1-[^/]*\.md$" | sed -n 1p)
+	if [ -n "$f" ]; then
+		git -C "$repo_path" show "origin/main:$f" | sed -n 's/^status: *//p' | sed -n 1p
+		return
+	fi
+	grep "^$1 " "$canned/spec-list" 2>/dev/null | awk '{ print $2 }'
 }
 
 # drained SEQ: whether the sequence was drained.
@@ -730,6 +741,21 @@ fake_build() {
 	fi
 	fam=$(opt family "$@") || fam=$r-build-$(next family)
 	model=$(opt model "$@") || model=claude-opus-5-5
+	# A fixer's build (its own path as the family) takes only accepted specs.
+	case $node in
+	*-fix-[0-9]*)
+		if [ "$fam" = "$node" ]; then
+			for id in $ids; do
+				id=$(pad "$id")
+				st=$(mainstatus "$id")
+				if [ "$st" != accepted ]; then
+					echo "bmesh: refused: spec $id is ${st:-missing}; a fixer builds only accepted specs" >&2
+					exit 3
+				fi
+			done
+		fi
+		;;
+	esac
 	objs=
 	for id in $ids; do
 		id=$(pad "$id")

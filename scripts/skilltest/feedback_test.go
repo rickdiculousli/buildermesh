@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rickdiculousli/buildermesh/internal/brief"
 )
 
 // thisManual is this tree's manual, whose commands an arm of it knows.
@@ -49,6 +51,11 @@ func TestFakeFeedback(t *testing.T) {
 	expect("feedback: none pending for "+fixFamily+"\n", "node", "feedback", "list")
 	expect("drained 0 from "+fixFamily+"\n", "node", "feedback", "drain", fixFamily)
 	expect("feedback #1 for "+fixFamily+"\n", "node", "feedback", "add", "the receipt is slow", "--where", "cart/receipt.go")
+	expect(brief.Rulings+"\n", "spec", "rulings")
+	// The fixer's own build takes only accepted specs.
+	if code, _, errs := fake(t, dir, wt, "build", "shop", "012", "--family", fixNode); code != 3 || !strings.Contains(errs, "refused: spec 012 is proposed; a fixer builds only accepted specs") {
+		t.Errorf("a fixer's build of a proposed spec: exit %d, %q", code, errs)
+	}
 
 	// With nothing canned, the queue is empty, as in every other case.
 	dir, _ = caseCell(t, "bug", manual)

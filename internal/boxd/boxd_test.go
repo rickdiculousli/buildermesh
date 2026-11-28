@@ -322,10 +322,14 @@ func TestLanderRechecksHoldThenLands(t *testing.T) {
 		}
 		return LandResult{SHA: "abc1234def", Text: "landed spec 42"}, nil
 	}
-	_, err := e.box.CreateNode(bg, store.Node{Path: "lead1", Role: "lead", Repo: "app", RunnerKind: "t3", RunnerThread: "lead1-thread", State: store.Working})
+	_, err := e.box.CreateNode(bg, store.Node{Path: "lead1", Role: "lead", Repo: "app", Family: "app-fix-1", RunnerKind: "t3", RunnerThread: "lead1-thread", State: store.Working})
 	must(t, err)
-	must(t, LocalNodes{Dir: filepath.Join(cfg.StateDir, "local-nodes")}.Save(LocalNode{Path: "lead1", Role: "lead", Repo: "app",
+	_, err = e.box.CreateNode(bg, store.Node{Path: "app-fix-1", Role: "fixer", Repo: "app", Family: "app-build-1", RunnerKind: "t3", RunnerThread: "fix-thread", State: store.Working})
+	must(t, err)
+	must(t, LocalNodes{Dir: filepath.Join(cfg.StateDir, "local-nodes")}.Save(LocalNode{Path: "lead1", Role: "lead", Repo: "app", Family: "app-fix-1",
 		Worktree: wt, Branch: "lead1", RunnerKind: "t3", RunnerThread: "lead1-thread"}))
+	must(t, LocalNodes{Dir: filepath.Join(cfg.StateDir, "local-nodes")}.Save(LocalNode{Path: "app-fix-1", Role: "fixer", Repo: "app", Family: "app-build-1",
+		RunnerKind: "t3", RunnerThread: "fix-thread"}))
 	e.start(cfg)
 	must(t, e.box.SetReady(bg, "lead1", "queued", ""))
 	node := func() store.Node { n, err := e.op.GetNode(bg, "lead1"); must(t, err); return n }
@@ -340,6 +344,7 @@ func TestLanderRechecksHoldThenLands(t *testing.T) {
 		t.Fatalf("repo.landed events %+v", evs)
 	}
 	eventually(t, "the lead told", func() bool { return fr.has("send lead1-thread landed: landed spec 42") })
+	eventually(t, "its fixer told", func() bool { return fr.has("send fix-thread lead1 landed: landed spec 42") })
 	if !slices.ContainsFunc(fr.Keys(), func(k string) bool { return strings.HasPrefix(k, "lead1-thread tell:lead1:") }) {
 		t.Fatalf("tell sent unkeyed: keys %v", fr.Keys())
 	}

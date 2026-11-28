@@ -262,14 +262,15 @@ func (s *Store) FindResult(ctx context.Context, kind, treeHash, argsHash string)
 }
 
 // FindResultByPatch is the newest kind result for repo with this patch id and
-// model that a box or the operator recorded (TrustedRecorder), so a rebase
-// that keeps the diff keeps its review and a session's never stands in.
+// model that a box or the operator recorded (TrustedRecorder) with no args
+// (its key ends in ":"), so a rebase that keeps the diff keeps its review and
+// neither a session's nor an args-ed run ever stands in.
 func (s *Store) FindResultByPatch(ctx context.Context, kind, repo, patchID, model string) (Result, bool, error) {
 	if patchID == "" {
 		return Result{}, false, nil
 	}
 	return found(one(ctx, s.r, scanResult, "result", `SELECT `+resultCols+` FROM results
-		WHERE kind = ? AND repo = ? AND patch_id = ? AND model = ? AND (recorded_by = 'operator' OR recorded_by LIKE 'box:%')
+		WHERE kind = ? AND repo = ? AND patch_id = ? AND model = ? AND key LIKE '%:' AND (recorded_by = 'operator' OR recorded_by LIKE 'box:%')
 		ORDER BY recorded_at DESC, rowid DESC LIMIT 1`, kind, repo, patchID, model))
 }
 

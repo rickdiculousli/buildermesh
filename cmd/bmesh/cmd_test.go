@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rickdiculousli/buildermesh/internal/boxd"
+	"github.com/rickdiculousli/buildermesh/internal/hosts"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 	"github.com/rickdiculousli/buildermesh/internal/testutil"
@@ -341,6 +345,13 @@ func TestLease(t *testing.T) {
 // another box, which then lists the mesh with its own key.
 func TestInviteAndJoin(t *testing.T) {
 	e := newEnv(t, true)
+	// The admin box has an approval key, so its approvals show a dialog.
+	ks, err := hosts.NewStore("file", e.config, nil, func(string, bool) ([]byte, error) { return []byte("test passphrase"), nil })
+	must(t, err)
+	appPub, appPriv, _ := ed25519.GenerateKey(rand.Reader)
+	must(t, ks.Put(hosts.KeyApprove, appPriv))
+	must(t, os.WriteFile(filepath.Join(e.config, "approval.pub"), []byte(hosts.KeyHex(appPub)+"\n"), 0o600))
+	must(t, e.st.UpsertBox(bg, store.Box{Name: testHost, Pubkey: e.key.Public().(ed25519.PublicKey), ApprovalPubkey: appPub, Role: "admin", ReposJSON: "{}"}))
 	out := e.ok("box", "invite", "mac", "--role", "worker", "--json")
 	var inv struct{ Code string }
 	must(t, json.Unmarshal([]byte(out), &inv))
@@ -355,17 +366,36 @@ func TestInviteAndJoin(t *testing.T) {
 	if err != nil || b.Role != "worker" {
 		t.Fatalf("%+v %v", b, err)
 	}
+	// Only the admin box invites or revokes, refused before any key prompt.
+	for _, args := range [][]string{{"box", "invite", "pi"}, {"box", "revoke", "k16"}} {
+		if _, errs, code := runCLI(t, nil, append([]string{"--config", cfg}, args...)...); code != exitRefused || !strings.Contains(errs, "only the admin box may") || strings.Contains(errs, "signs ") {
+			t.Fatalf("a worker's %v: %d %q", args, code, errs)
+		}
+	}
+	if b, err = e.st.GetBox(bg, "mac"); err != nil {
+		t.Fatalf("%+v %v", b, err)
+	}
 	if out := e.ok("--config", cfg, "box", "list"); !strings.Contains(out, "k16\tadmin") || !strings.Contains(out, "mac\tworker") {
 		t.Fatalf("list %q", out)
 	}
 	// A worker's registry edit is proposed to the admin box.
-	if out := e.ok("--config", cfg, "repo", "add", "app", "--path", "~/repos/app"); !strings.Contains(out, "proposed: approval ") {
+	if out := e.ok("--config", cfg, "repo", "add", "app", "--path", "~/repos/app"); !strings.Contains(out, "proposed: approval ") || strings.Contains(out, "added") {
 		t.Fatalf("propose %q", out)
 	}
-	e.ok("box", "approve")
+	// The dialog names what the proposed row has every box run.
+	if out, errs, code := runCLI(t, nil, "box", "approve"); code != 0 || !strings.Contains(errs, "auto_clone false") || !strings.Contains(errs, "routines ") {
+		t.Fatalf("approve: %d %q %q", code, out, errs)
+	}
 	if _, err := e.st.GetRepo(bg, "app"); err != nil {
 		t.Fatal(err)
 	}
+	if out := e.ok("--config", cfg, "repo", "edit", "app", "--verify", "go test ./..."); !strings.Contains(out, "proposed: approval ") || strings.Contains(out, "edited") {
+		t.Fatalf("propose an edit %q", out)
+	}
+	if _, errs, code := runCLI(t, nil, "--config", cfg, "repo", "edit", "app", "--setup-timeout", "5m"); code != exitUsage || !strings.Contains(errs, "--setup-timeout needs --setup") {
+		t.Fatalf("a setup timeout with no setup: %d %q", code, errs)
+	}
+	e.ok("box", "approve")
 	e.ok("box", "revoke", "mac")
 	if _, _, code := runCLI(t, nil, "--config", cfg, "box", "list"); code == 0 {
 		t.Fatal("a revoked box still reads the hub")
@@ -453,4 +483,72 @@ func TestServeImportsV1AndServes(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("serve did not stop")
 	}
+}
+
+// A fixer's M fix builds past the pending feedback of the family it clears
+// (drained only at its end), while a build of any other family is still
+// held by it, and a fixer builds only accepted specs.
+func TestFixerBuildsPastItsOwnFamilysFeedback(t *testing.T) {
+	e := setup(t)
+	accepted := strings.Replace(strings.ReplaceAll(specOne, "001", "003"), "status: proposed", "status: accepted", 1)
+	e.repo("demo", map[string]string{"docs/proposals/001-one.md": specOne, "docs/proposals/002-two.md": strings.ReplaceAll(specOne, "001", "002"),
+		"docs/proposals/003-three.md": accepted})
+	for _, n := range []store.Node{
+		{Path: "demo-001", Role: "lead", Repo: "demo", Family: "demo-build-1", Host: testHost, State: store.Done},
+		{Path: "demo-fix-1", Role: "fixer", Repo: "demo", Family: "demo-build-1", Host: testHost, State: store.Working},
+	} {
+		_, err := e.st.CreateNode(bg, n)
+		must(t, err)
+	}
+	_, err := e.st.AddFeedback(bg, store.Feedback{Family: "demo-build-1", Repo: "demo", FromNode: "demo-001", Text: "a flag is gone"})
+	must(t, err)
+	if _, errs, code := runCLI(t, nil, "build", "demo", "003"); code != exitRefused || !strings.Contains(errs, "family demo-build-1 has 1 feedback pending") {
+		t.Fatalf("another family past the feedback: %d %q", code, errs)
+	}
+	if _, errs, code := runCLI(t, nil, "build", "demo", "002", "--family", "demo-fix-1"); code != exitRefused || !strings.Contains(errs, "a fixer builds only accepted specs") {
+		t.Fatalf("a fixer's unaccepted spec: %d %q", code, errs)
+	}
+	if out := e.ok("build", "demo", "003", "--family", "demo-fix-1"); !strings.Contains(out, "demo-003") {
+		t.Fatalf("a fixer's M fix: %q", out)
+	}
+	waitTurn(t, e.root) // the lead's detached first turn, before TempDir's cleanup
+}
+
+// waitTurn waits for a detached session turn under root to write its output.
+func waitTurn(t *testing.T, root string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		done := false
+		filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Name() == "turn-1.json" {
+				if fi, err := d.Info(); err == nil && fi.Size() > 0 {
+					done = true
+				}
+			}
+			return nil
+		})
+		if done {
+			return
+		}
+	}
+	t.Fatal("no session turn finished")
+}
+
+// bmesh fix with no --family clears the repo's one family with feedback
+// pending, so its node's family is that docket, and refuses with none.
+func TestFixPicksThePendingFamily(t *testing.T) {
+	e := setup(t)
+	e.repo("demo", map[string]string{"docs/proposals/001-one.md": specOne})
+	if _, errs, code := runCLI(t, nil, "fix", "--repo", "demo"); code != exitRefused || !strings.Contains(errs, "no build family of demo has feedback pending") {
+		t.Fatalf("no docket: %d %q", code, errs)
+	}
+	_, err := e.st.CreateNode(bg, store.Node{Path: "demo-001", Role: "lead", Repo: "demo", Family: "demo-build-1", Host: testHost, State: store.Done})
+	must(t, err)
+	_, err = e.st.AddFeedback(bg, store.Feedback{Family: "demo-build-1", Repo: "demo", FromNode: "demo-001", Text: "a flag is gone"})
+	must(t, err)
+	e.ok("fix", "--repo", "demo")
+	if n, err := e.st.GetNode(bg, "demo-fix-1"); err != nil || n.Role != "fixer" || n.Family != "demo-build-1" {
+		t.Fatalf("fixer %+v %v", n, err)
+	}
+	waitTurn(t, e.root)
 }

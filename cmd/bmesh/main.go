@@ -35,7 +35,7 @@ const usageText = `usage: bmesh [--config FILE] [--node PATH] [--json] <command>
 --config, --node and --json are accepted before or after the command; --version is version.
 
 setup and run:
-  init [--hub URL --invite CODE] [--role admin|worker|secure] [--runner t3|claude] [--service] [--force] [--no-repo]
+  init [--hub URL --invite CODE] [--role admin|worker|secure] [--name N] [--runner t3|claude] [--service] [--force] [--no-repo]
                                   set this box up: config.toml, its box key, and the repo it runs in on the
                                   registry; with --hub, join that hub with a one-time invite code (an approval
                                   key in the Keychain on an admin or secure box); --service writes the unit
@@ -60,7 +60,7 @@ visibility:
 workflow:
   ideate <repo> [--idea] [--model M] [--effort E] [--context T|-] [--force]
                                   run a proposal round on the repo's host (another box's through the hub)
-  spec list|next-id|set|template|steps|verified ...
+  spec list|next-id|set|template|steps|verified|rulings ...
                                   the repo's specs (see bmesh help spec)
   build <repo> <NNN>... [--model M] [--effort E] [--family F] [--hold land|now] [--context T|-] [--force]
                                   start a lead per spec on the repo's host (another box's through the hub)
@@ -96,6 +96,7 @@ var helpTopics = map[string]string{
   spec template [--repo R]
   spec steps [NNN] [--repo R] [--tick N,N [--note W]]
   spec verified [--commit C]
+  spec rulings
 `,
 	"repo": `  repo list [--json] | repo show <name> [--json]
   repo add <name> --path P [--mode M] [--remote U] [--host B] [--key value]...

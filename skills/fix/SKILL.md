@@ -32,7 +32,7 @@ Never check out, switch, reset or stash in the repo's checkout.
 
 ## 4. Build the M fixes, one at a time
 
-`bmesh build <repo> NNN --family <your path>` (never `--force`). A fix lead reports to you, never the operator: its ask, block or done is its state line, `bmesh status <its path>`, read when its build's turn ends and before you go on.
+`bmesh build <repo> NNN --family <your path>` (never `--force`). While it builds and nothing else is left, end your turn: its landing wakes you (`<its path> landed: <its done line>`). Its ask or block reaches you only as its state line, `bmesh status <its path>`: read it each time you wake and before you go on.
 
 - an ask the rulings settle: answer it, `bmesh node send <its path> "<answer>"`, citing the ruling; anything else, relay it with `bmesh node event ask --text "<its question>"` and carry on with the rest;
 - blocked: it waits on the operator; report it (once settled, the same `build` starts it again);
@@ -42,7 +42,7 @@ A `main is red` refusal: `node event ask` with its line; never `--force`.
 
 ## 5. Drain, release and report
 
-Once every issue is ruled and landed and no fix lead of yours runs, drain your family's queue: `bmesh node feedback drain <your family>`. Then release a repo that has a `v*` tag: the steps its `AGENTS.md` names before a release, `bmesh repo release <repo> --dry-run`, then `bmesh repo release <repo>`. A `held` line means another family still runs, and the next release cuts it: report the line.
+Once every issue is ruled and landed and no fix lead of yours runs, drain both queues: `bmesh node feedback drain <your family>` (the build family that started you) and `bmesh node feedback drain <your path>` (your fix leads'). Then release a repo that has a `v*` tag: the steps its `AGENTS.md` names before a release, `bmesh repo release <repo> --dry-run`, then `bmesh repo release <repo>`. A `held` line means another family still runs, and the next release cuts it: report the line.
 
 An issue your fix leads left that names another repo is not yours to rule on: report it as waiting on the operator. Then `bmesh node inbox` and `bmesh node event done --text "<report>"`. Keep the report's line forms: what waits on the operator first, then one line per issue:
 

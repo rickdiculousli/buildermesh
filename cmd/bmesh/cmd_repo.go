@@ -66,33 +66,38 @@ func (a *app) repoShow(args []string) error {
 
 // putRepo writes r to the registry: directly from the operator or the
 // admin box, with the approval key when it changes what a box runs on a
-// box that has one; from another box it becomes the admin's approval.
-func (a *app) putRepo(ctx context.Context, r store.Repo) error {
+// box that has one; from another box it becomes the admin's approval
+// (pending true).
+func (a *app) putRepo(ctx context.Context, r store.Repo) (pending bool, err error) {
 	c, err := a.hub()
 	if err != nil {
-		return err
+		return false, err
 	}
-	return a.approved(ctx, "Set repo "+r.Name+" in the registry", func(c *hubclient.Client) (string, error) { return c.PutRepo(ctx, r) }, c,
-		"repo "+r.Name+": verify "+r.VerifyJSON+", setup "+dash(r.SetupCmd)+", routines "+r.RoutinesJSON+", plugins "+r.PluginsJSON)
+	return a.approved(ctx, "Set repo "+r.Name+" in the registry", func(c *hubclient.Client) (string, error) { return c.PutRepo(ctx, r) }, c, repoDetails(r))
+}
+
+// repoDetails is what a row has a box run, as the approval dialog shows it.
+func repoDetails(r store.Repo) string {
+	return fmt.Sprintf("repo %s: verify %s, setup %s, routines %s, plugins %s, auto_clone %v", r.Name, r.VerifyJSON, dash(r.SetupCmd), r.RoutinesJSON, r.PluginsJSON, r.AutoClone)
 }
 
 // approved runs write as this box, again signed with the approval key
 // when the hub asks for the human's say-so; an edit proposed to the admin
-// box prints its approval.
-func (a *app) approved(ctx context.Context, title string, write func(*hubclient.Client) (string, error), c *hubclient.Client, details ...string) error {
+// box prints its approval and is pending: not yet made.
+func (a *app) approved(ctx context.Context, title string, write func(*hubclient.Client) (string, error), c *hubclient.Client, details ...string) (pending bool, err error) {
 	id, err := write(c)
 	if errors.Is(err, hubclient.ErrNeedsApproval) && id != "" {
 		fmt.Fprintf(a.stdout, "proposed: approval %s waits on the admin box (bmesh box approve %s there)\n", id, id)
-		return nil
+		return true, nil
 	}
 	if errors.Is(err, hubclient.ErrForbidden) && a.approvalPub() != nil {
 		ac, _, kerr := a.approvalHub(title, details...)
 		if kerr != nil {
-			return kerr
+			return false, kerr
 		}
 		_, err = write(ac)
 	}
-	return err
+	return false, err
 }
 
 // repoFlags are the registry row's fields as flags.
@@ -153,6 +158,15 @@ func (f *repoFlags) apply(r *store.Repo, set map[string]bool) {
 	}
 }
 
+// check refuses a setup timeout on a row with no setup command, as
+// repos.toml does.
+func (f *repoFlags) check(r store.Repo, set map[string]bool) error {
+	if set["setup-timeout"] && r.SetupCmd == "" {
+		return fail(exitUsage, "--setup-timeout needs --setup: %s has no setup command", r.Name)
+	}
+	return nil
+}
+
 // given is the flags args names.
 func given(args []string) map[string]bool {
 	out := map[string]bool{}
@@ -187,8 +201,11 @@ func (a *app) repoAdd(args []string) error {
 	}
 	r := store.Repo{Name: pos[0], Mode: "ship"}
 	f.apply(&r, given(args))
+	if err := f.check(r, given(args)); err != nil {
+		return err
+	}
 	r = r.Defaults()
-	if err := a.putRepo(ctx, r); err != nil {
+	if pending, err := a.putRepo(ctx, r); err != nil || pending {
 		return err
 	}
 	fmt.Fprintf(a.stdout, "added %s\n", r.Name)
@@ -208,7 +225,10 @@ func (a *app) repoEdit(args []string) error {
 		return err
 	}
 	f.apply(&r, given(args))
-	if err := a.putRepo(ctx, r); err != nil {
+	if err := f.check(r, given(args)); err != nil {
+		return err
+	}
+	if pending, err := a.putRepo(ctx, r); err != nil || pending {
 		return err
 	}
 	fmt.Fprintf(a.stdout, "edited %s\n", r.Name)
@@ -226,7 +246,7 @@ func (a *app) repoRemove(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := a.approved(ctx, "Remove repo "+pos[0]+" from the registry", func(c *hubclient.Client) (string, error) { return c.DeleteRepo(ctx, pos[0]) }, c); err != nil {
+	if pending, err := a.approved(ctx, "Remove repo "+pos[0]+" from the registry", func(c *hubclient.Client) (string, error) { return c.DeleteRepo(ctx, pos[0]) }, c); err != nil || pending {
 		return err
 	}
 	fmt.Fprintf(a.stdout, "removed %s from the registry (its checkouts stay)\n", pos[0])
@@ -247,8 +267,10 @@ func (a *app) repoImport(args []string) error {
 	defer cancel()
 	for _, name := range sortedKeys(rows) {
 		was, _ := a.repo(ctx, name)
-		if err := a.putRepo(ctx, storeRepo(rows[name], was)); err != nil {
+		if pending, err := a.putRepo(ctx, storeRepo(rows[name], was)); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
+		} else if pending {
+			continue
 		}
 		fmt.Fprintf(a.stdout, "imported %s\n", name)
 	}

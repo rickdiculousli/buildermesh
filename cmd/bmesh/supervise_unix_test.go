@@ -174,7 +174,7 @@ func TestSuperviseStopsOnConfigExit(t *testing.T) {
 	if n := len(runs(t, log)); n != 1 {
 		t.Fatalf("%d runs, want 1", n)
 	}
-	if o := out.String(); !strings.Contains(o, "serve exited 78 (config check failed); not restarting: fix the config and start it again") ||
+	if o := out.String(); !strings.Contains(o, "serve exited 78 (config check failed or another serve holds serve.lock); not restarting: fix the config and start it again") ||
 		strings.Contains(o, "starting again") {
 		t.Fatalf("output:\n%s", o)
 	}

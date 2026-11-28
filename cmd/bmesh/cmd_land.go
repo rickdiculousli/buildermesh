@@ -23,7 +23,7 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
-const landUsage = "usage: bmesh land [--sync] [--cancel] [--spec NNN] [--size XS|S|M|L] [--text \"<done line>\"] [--wait D]"
+const landUsage = "usage: bmesh land [--sync] [--cancel] [--spec NNN] [--size XS|S|M|L|XL] [--text \"<done line>\"] [--wait D]"
 
 // landTries is how many times a landing starts again from the fetch when
 // main moved under its push.
@@ -40,7 +40,7 @@ func (a *app) cmdLand(args []string) error {
 	sync := fs.Bool("sync", false, "land here and now: rebase, verify, review, trailers, push")
 	cancel := fs.Bool("cancel", false, "withdraw a queued landing")
 	specFlag := fs.String("spec", "", "the spec this lands (default the node's)")
-	size := fs.String("size", "", "the size as built (default the spec's): XS or S lands on verify alone")
+	size := fs.String("size", "", "raise the size as built (never below the spec's on main or the branch): XS or S lands on verify alone")
 	text := fs.String("text", "", "the done line the operator reads")
 	wait := fs.Duration("wait", 30*time.Minute, "with --sync: how long to wait for the lease and the review")
 	pos, err := parse(fs, args)
@@ -49,6 +49,9 @@ func (a *app) cmdLand(args []string) error {
 	}
 	if len(pos) != 0 || *sync && *cancel {
 		return fail(exitUsage, landUsage)
+	}
+	if *size != "" && sizeRank[*size] == 0 {
+		return fail(exitUsage, "--size %q, want XS, S, M, L or XL", *size)
 	}
 	if err := a.loadConfig(); err != nil {
 		return err
@@ -396,26 +399,38 @@ func (l *lander) spec() (*spec.Spec, error) {
 	return s, nil
 }
 
+var sizeRank = map[string]int{"XS": 1, "S": 2, "M": 3, "L": 4, "XL": 5}
+
 // maxSize returns the larger of two spec sizes (XS < S < M < L < XL), so a
 // branch may grow a spec's size to require review, never shrink it to skip one.
 func maxSize(a, b string) string {
-	rank := map[string]int{"XS": 1, "S": 2, "M": 3, "L": 4, "XL": 5}
-	if rank[a] > rank[b] {
+	if sizeRank[a] > sizeRank[b] {
 		return a
 	}
 	return cmpOr(b, a)
 }
 
-// reviewEffort is the model effort for a review of size: medium for M, high
-// for L or larger.
-func reviewEffort(size string) string {
-	if size == "M" {
-		return "medium"
+// sizeAt is spec id's size at ref, "" when ref has no such spec, and M
+// when ref's ledger doesn't read, so a broken main never lets a branch
+// shrink past review.
+func sizeAt(repo, glob, ref string, id int) string {
+	specs, err := spec.ScanRef(repo, glob, ref)
+	if err != nil {
+		return "M"
 	}
-	if prefix, ok := strings.CutSuffix(size, "L"); ok && strings.Trim(prefix, "X") == "" {
-		return "high"
+	if s, ok := spec.Find(specs, id); ok {
+		return s.Fields["size"]
 	}
 	return ""
+}
+
+// reviewEffort is the model effort for a review of size: high for L or
+// larger, else medium (M, or a spec with no size).
+func reviewEffort(size string) string {
+	if sizeRank[size] >= sizeRank["L"] {
+		return "high"
+	}
+	return "medium"
 }
 
 // results gets every result the landed tree needs and returns the kinds
@@ -429,17 +444,12 @@ func (l *lander) results(ctx context.Context, head, tree string, s *spec.Spec) (
 	if gitwork.HasOrigin(ctx, l.top) {
 		base = "origin/main"
 	}
-	mainSize := ""
-	if ms, err := spec.ScanRef(l.top, l.a.cfg.Spec.Glob, base); err == nil {
-		if orig, ok := spec.Find(ms, l.id); ok {
-			mainSize = orig.Fields["size"]
-		}
-	}
+	mainSize := sizeAt(l.top, l.a.cfg.Spec.Glob, base, l.id)
 	var wants []spec.Want
 	for _, name := range jsonList(l.repo.RoutinesJSON) {
 		size := ""
 		if name == reviewKind {
-			size = maxSize(mainSize, cmpOr(l.size, s.Fields["size"]))
+			size = maxSize(maxSize(mainSize, s.Fields["size"]), l.size)
 			if size == "XS" || size == "S" {
 				fmt.Fprintf(l.out, "review: none (size %s)\n", size)
 				continue

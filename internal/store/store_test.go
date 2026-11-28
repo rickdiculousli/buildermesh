@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -70,9 +72,16 @@ func wantErr(t testing.TB, err, want error) {
 
 func TestOpenWALAndMigrationsIdempotent(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(t.TempDir(), "hub.db")
+	path := filepath.Join(t.TempDir(), "state", "bmesh", "hub.db") // its dirs made, private
 	s, err := Open(path)
 	must(t, err)
+	if runtime.GOOS != "windows" {
+		for p, want := range map[string]os.FileMode{filepath.Dir(path): 0o700, path: 0o600} {
+			if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
+				t.Fatalf("%s: %v %v, want %v", p, fi.Mode().Perm(), err, want)
+			}
+		}
+	}
 	var mode string
 	must(t, s.w.QueryRow(`PRAGMA journal_mode`).Scan(&mode))
 	if mode != "wal" {
@@ -585,18 +594,21 @@ func TestResults(t *testing.T) {
 	}
 
 	review := func(tree string, ok bool) {
-		must(t, s.PutResult(ctx, Result{Key: ResultKey("review", tree, "m"), Kind: "review", Repo: "bm", TreeHash: tree, PatchID: "p1", Model: "opus", OK: ok, RecordedBy: "box:k16"}))
+		must(t, s.PutResult(ctx, Result{Key: ResultKey("review", tree, ""), Kind: "review", Repo: "bm", TreeHash: tree, PatchID: "p1", Model: "opus", OK: ok, RecordedBy: "box:k16"}))
 	}
 	review("t1", false)
 	c.Add(time.Second)
 	review("t2", true) // same diff rebased onto a newer main
+	// An args-ed run of the same diff never stands in for the plain review.
+	c.Add(time.Second)
+	must(t, s.PutResult(ctx, Result{Key: ResultKey("review", "t4", "ab12"), Kind: "review", Repo: "bm", TreeHash: "t4", PatchID: "p1", Model: "opus", OK: true, RecordedBy: "box:k16"}))
 	r, ok, _ = s.FindResultByPatch(ctx, "review", "bm", "p1", "opus")
 	if !ok || r.TreeHash != "t2" || !r.OK {
 		t.Fatalf("by patch: %+v %v", r, ok)
 	}
 	// A session's newer result of the same diff never stands in for a box's.
 	c.Add(time.Second)
-	must(t, s.PutResult(ctx, Result{Key: ResultKey("review", "t3", "m"), Kind: "review", Repo: "bm", TreeHash: "t3", PatchID: "p1", Model: "opus", OK: true, RecordedBy: "demo-001"}))
+	must(t, s.PutResult(ctx, Result{Key: ResultKey("review", "t3", ""), Kind: "review", Repo: "bm", TreeHash: "t3", PatchID: "p1", Model: "opus", OK: true, RecordedBy: "demo-001"}))
 	if r, ok, _ = s.FindResultByPatch(ctx, "review", "bm", "p1", "opus"); !ok || r.TreeHash != "t2" {
 		t.Fatalf("by patch past a session's: %+v %v", r, ok)
 	}

@@ -75,7 +75,9 @@ func (a *app) cmdInit(args []string) error {
 	if !auth.ValidBoxName(name) {
 		return fail(exitUsage, "box name %q: pass --name", name)
 	}
-	if _, err := os.Stat(cfgPath); err == nil && !*force {
+	_, statErr := os.Stat(cfgPath)
+	fresh := errors.Is(statErr, os.ErrNotExist) // made by this run: a failed join takes it back
+	if statErr == nil && !*force {
 		fmt.Fprintf(a.stdout, "config: kept %s (--force rewrites it)\n", cfgPath)
 	} else {
 		body := fmt.Sprintf("# bmesh v2 config (bmesh init)\n[box]\nname = %q\nrole = %q\n\n[runner]\nkind = %q\n", name, *role, *runnerKind)
@@ -113,6 +115,9 @@ func (a *app) cmdInit(args []string) error {
 		jc.HTTP = httpClient
 		res, err := jc.JoinWithApprovalKey(ctx, strings.TrimSpace(*invite), cfg.BoxName(), key.Public().(ed25519.PublicKey), approvalPub)
 		if err != nil {
+			if fresh {
+				os.Remove(cfgPath)
+			}
 			return fail(exitRefused, "join %s: %v", *hubURL, err)
 		}
 		os.WriteFile(filepath.Join(cfg.ConfigDir(), "hub.pub"), []byte(hosts.KeyHex(res.HubKey)+"\n"), 0o600)
@@ -259,7 +264,7 @@ func (a *app) registerCwdRepo(ctx context.Context) error {
 			fmt.Fprintf(a.stdout, "repo: %s is registered\n", name)
 			return nil
 		}
-		if err := a.approved(ctx, "Register repo "+name, func(c *hubclient.Client) (string, error) { return c.PutRepo(ctx, r) }, c); err != nil {
+		if pending, err := a.approved(ctx, "Register repo "+name, func(c *hubclient.Client) (string, error) { return c.PutRepo(ctx, r) }, c); err != nil || pending {
 			return err
 		}
 	}

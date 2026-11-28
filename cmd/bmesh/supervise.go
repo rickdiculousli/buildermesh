@@ -66,7 +66,7 @@ func (s *supervisor) run(ctx context.Context) error {
 			case err := <-done:
 				s.logf("serve exited (%s)", exitText(err, cmd.ProcessState))
 				if st := cmd.ProcessState; st != nil && st.Exited() && st.ExitCode() == exitConfig {
-					s.logf("serve exited %d (config check failed); not restarting: fix the config and start it again", exitConfig)
+					s.logf("serve exited %d (config check failed or another serve holds serve.lock); not restarting: fix the config and start it again", exitConfig)
 					return fail(exitConfig, "")
 				}
 			case <-ctx.Done():
