@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
 	"github.com/rickdiculousli/buildermesh/internal/boxd"
+	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 	"github.com/rickdiculousli/buildermesh/internal/plugin"
+	"github.com/rickdiculousli/buildermesh/internal/spec"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
@@ -24,6 +27,7 @@ type statusOut struct {
 	Approvals []store.Approval `json:"approvals"`
 	Uncloned  []string         `json:"uncloned"`
 	Drift     []string         `json:"drift"`
+	Steps     []string         `json:"steps"`
 }
 
 func (a *app) cmdStatus(args []string) error {
@@ -99,6 +103,16 @@ func (a *app) cmdStatus(args []string) error {
 			out.Drift = append(out.Drift, fmt.Sprintf("%s runs %s, this box %s", b.Name, b.Version, buildVersion()))
 		}
 	}
+	recs := boxd.ReadScaffoldRecords(stateDir())
+	for _, name := range sortedKeys(recs) {
+		switch r := recs[name]; {
+		case r.Failed != "":
+			out.Drift = append(out.Drift, fmt.Sprintf("scaffold of %s failed on %s: %s", name, a.cfg.BoxName(), cut(r.Failed, 120)))
+		case r.Customized:
+			out.Drift = append(out.Drift, fmt.Sprintf("%s's rules block is hand-customized, kept as it is (bmesh repo scaffold %s --check)", name, name))
+		}
+	}
+	out.Steps = a.openSteps(ctx, c, repos, out.Boxes)
 	if !*all {
 		out.Nodes = recent(out.Nodes, now)
 	}
@@ -129,7 +143,45 @@ func (a *app) cmdStatus(args []string) error {
 	for _, l := range out.Drift {
 		fmt.Fprintf(w, "drift: %s\n", l)
 	}
+	for _, l := range out.Steps {
+		fmt.Fprintf(w, "steps: %s\n", l)
+	}
 	return nil
+}
+
+// openSteps is a line per landed spec with steps the operator has yet to
+// tick, from each registry repo's main checkout on this box.
+func (a *app) openSteps(ctx context.Context, c *hubclient.Client, repos []store.Repo, boxes []store.Box) []string {
+	names := map[string]bool{}
+	for _, b := range boxes {
+		names[b.Name] = true
+	}
+	isBox := func(n string) bool { return names[n] }
+	var out []string
+	for _, r := range repos {
+		dir := repoDir(r)
+		if r.Mode == "dormant" || dir == "" {
+			continue
+		}
+		specs, err := spec.ScanRef(dir, a.cfg.Spec.Glob, "main")
+		if err != nil {
+			continue
+		}
+		for _, s := range specs {
+			steps, err := s.OperatorSteps(isBox)
+			if err != nil || len(steps) == 0 || s.Status() != "done" {
+				continue
+			}
+			ticks, err := c.ListSteps(ctx, r.Name, s.ID)
+			if err != nil {
+				continue
+			}
+			if n := spec.Open(spec.Ticked(steps, ticks)); n > 0 {
+				out = append(out, fmt.Sprintf("%s %s %s: %d open (bmesh spec steps %s --repo %s)", r.Name, s.IDString(), cut(s.Title(), 60), n, s.IDString(), r.Name))
+			}
+		}
+	}
+	return out
 }
 
 // recent is nodes less the done ones settled longer than keepDone.
@@ -201,8 +253,9 @@ func (a *app) nodeStatus(path string) error {
 	}
 	msgs, _ := c.Inbox(ctx, path, true, 20)
 	kids, _ := c.ListNodes(ctx, store.NodeFilter{Parent: path})
+	evs, _ := c.RecentEvents(ctx, path, "", 10)
 	if a.json {
-		return a.printJSON(map[string]any{"node": n, "unread": msgs, "children": kids})
+		return a.printJSON(map[string]any{"node": n, "unread": msgs, "children": kids, "events": evs})
 	}
 	fmt.Fprintf(a.stdout, "%s: %s (%s, %s ago)%s\n", n.Path, n.State, n.Role, time.Since(n.StateAt).Round(time.Second), prefixed(": ", n.StateText))
 	fmt.Fprintf(a.stdout, "repo %s, spec %03d, host %s, branch %s, runner %s %s, model %s\n", dash(n.Repo), n.SpecID, n.Host, dash(n.Branch), dash(n.RunnerKind), dash(n.RunnerThread), dash(n.Model))
@@ -218,6 +271,12 @@ func (a *app) nodeStatus(path string) error {
 	}
 	for _, k := range kids {
 		fmt.Fprintf(a.stdout, "child %s: %s%s\n", k.Path, k.State, prefixed(": ", k.StateText))
+	}
+	if len(evs) > 0 {
+		fmt.Fprintln(a.stdout, "events:")
+	}
+	for _, e := range evs {
+		fmt.Fprintf(a.stdout, "  %s %s by %s%s\n", e.At.UTC().Format(time.RFC3339), e.Kind, e.From, prefixed(": ", cut(strings.ReplaceAll(e.Text, "\n", " "), 100)))
 	}
 	return nil
 }

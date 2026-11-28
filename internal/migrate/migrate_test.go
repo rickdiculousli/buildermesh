@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,8 +183,48 @@ func TestMember(t *testing.T) {
 	} {
 		p := filepath.Join(t.TempDir(), "config.toml")
 		os.WriteFile(p, []byte(body), 0o600)
-		if got := Member(p); got != want {
-			t.Errorf("%q: %v, want %v", body, got, want)
+		if got, err := Member(p); got != want || err != nil {
+			t.Errorf("%q: %v %v, want %v", body, got, err, want)
 		}
+	}
+	// A broken config is an error, never a hub of its own.
+	p := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(p, []byte("[hub\nurl = \"http://k16:3774\"\n"), 0o600)
+	if got, err := Member(p); got || err == nil {
+		t.Errorf("a broken config: %v %v, want an error", got, err)
+	}
+}
+
+// A roster.json that doesn't parse stops the import, unmarked, so the
+// next start tries again once it is fixed.
+func TestCorruptRosterStopsTheImport(t *testing.T) {
+	b := newV1(t, "[mesh]\nlisten = \"127.0.0.1:4222\"\n[host]\nname = \"k16\"\n")
+	os.WriteFile(filepath.Join(b.state, "roster.json"), []byte("{not json"), 0o600)
+	if _, err := AutoImport(context.Background(), b.opts()); err == nil || !strings.Contains(err.Error(), "roster.json") {
+		t.Fatalf("import: %v", err)
+	}
+	if exists(Marker(b.state)) {
+		t.Fatal("marked done past a broken roster")
+	}
+}
+
+// A v1 hub on a wildcard listen is imported on loopback, loudly: the other
+// boxes reach it only once the operator sets its tailnet address; the
+// retired JetStream store says what it held.
+func TestWildcardHubListenWarns(t *testing.T) {
+	b := newV1(t, "[hub]\nrole = \"hub\"\nlisten = \"0.0.0.0:4222\"\n[host]\nname = \"k16\"\n")
+	os.MkdirAll(filepath.Join(b.cache, "bmesh", "jetstream", "jetstream"), 0o700)
+	var log []string
+	o := b.opts()
+	o.Logf = func(f string, v ...any) { log = append(log, fmt.Sprintf(f, v...)) }
+	if _, err := AutoImport(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(log, "\n")
+	if !strings.Contains(all, "WARNING: [hub] listen is now 127.0.0.1:3774") || !strings.Contains(all, "<this box's tailnet IP>:3774") {
+		t.Fatalf("no listen warning:\n%s", all)
+	}
+	if !strings.Contains(all, "usage history and in-flight jobs are not imported") {
+		t.Fatalf("the JetStream store's loss unsaid:\n%s", all)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -37,10 +38,18 @@ type ScaffoldRecord struct {
 
 // ScaffoldRecords is what this box last scaffolded each repo for.
 func (d *Daemon) ScaffoldRecords() map[string]ScaffoldRecord {
-	var m map[string]ScaffoldRecord
 	d.fileMu.Lock()
-	_ = d.readJSON(scaffoldFile, &m)
-	d.fileMu.Unlock()
+	defer d.fileMu.Unlock()
+	return ReadScaffoldRecords(d.cfg.StateDir)
+}
+
+// ReadScaffoldRecords is what the daemon whose state dir is stateDir last
+// scaffolded each repo for (written whole, so read without its lock).
+func ReadScaffoldRecords(stateDir string) map[string]ScaffoldRecord {
+	var m map[string]ScaffoldRecord
+	if b, err := os.ReadFile(filepath.Join(stateDir, scaffoldFile)); err == nil {
+		json.Unmarshal(b, &m)
+	}
 	return m
 }
 

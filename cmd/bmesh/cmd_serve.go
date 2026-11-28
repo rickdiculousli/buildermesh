@@ -30,6 +30,7 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 	"github.com/rickdiculousli/buildermesh/internal/migrate"
 	"github.com/rickdiculousli/buildermesh/internal/runner"
+	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
 	"github.com/rickdiculousli/buildermesh/internal/session"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 	"github.com/rickdiculousli/buildermesh/internal/usage"
@@ -146,6 +147,15 @@ type serveOpts struct {
 // hub and the console when this box is the hub (a single box, or --hub),
 // the daemon, the usage pass and the add-ons.
 func (a *app) serve(ctx context.Context, o serveOpts) error {
+	// One serve per state dir: a second would run every controller twice.
+	unlock, ok, err := selfupdate.TryLock(filepath.Join(stateDir(), "serve"))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fail(exitRefused, "refused: another bmesh serve runs in %s (it holds serve.lock); stop it first", stateDir())
+	}
+	defer unlock()
 	if err := a.importV1(ctx); err != nil {
 		return err
 	}
@@ -169,11 +179,13 @@ func (a *app) serve(ctx context.Context, o serveOpts) error {
 	listen := cmpOr(o.listen, cfg.Hub.Listen)
 	hubHere := !cfg.Member()
 	multi := o.hub || hubHere && !loopbackAddr(listen)
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	// Every goroutine serve starts is done before it returns.
+	// Every goroutine serve starts is done before it returns; the deferred
+	// cancel runs first (defers run last-in first), so a return on an
+	// error after they started never waits on them forever.
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	spawn := func(f func()) { wg.Add(1); go func() { defer wg.Done(); f() }() }
 	errc := make(chan error, 4)
 	hubURL := cfg.HubURL()
@@ -186,6 +198,14 @@ func (a *app) serve(ctx context.Context, o serveOpts) error {
 		if err := a.registerSelf(ctx, st, key, approvalPub); err != nil {
 			return err
 		}
+		// A hub holding other boxes (an imported v1 mesh's) serves them, so
+		// it is the mesh's; the hub refuses the local token there, which
+		// the CLI would otherwise send.
+		boxes, err := st.ListBoxes(ctx)
+		if err != nil {
+			return err
+		}
+		multi = multi || len(boxes) > 1
 		localToken := ""
 		if multi {
 			os.Remove(localTokenPath())
@@ -259,15 +279,18 @@ func (a *app) importV1(ctx context.Context) error {
 		return nil
 	}
 	var st *store.Store
-	if !migrate.Member(a.configFile()) {
-		var err error
+	member, err := migrate.Member(a.configFile())
+	if err != nil {
+		return fail(exitConfig, "config check failed: %v", err)
+	}
+	if !member {
 		if st, err = store.Open(filepath.Join(stateDir(), "hub.db")); err != nil {
 			return err
 		}
 		defer st.Close()
 	}
 	cache, _ := config.CacheDir()
-	_, err := migrate.AutoImport(ctx, migrate.Options{ConfigPath: a.configFile(), StateDir: stateDir(), CacheDir: cache, Store: st,
+	_, err = migrate.AutoImport(ctx, migrate.Options{ConfigPath: a.configFile(), StateDir: stateDir(), CacheDir: cache, Store: st,
 		Logf: func(f string, v ...any) { fmt.Fprintf(a.stderr, "bmesh serve: "+f+"\n", v...) }})
 	return err
 }
@@ -446,7 +469,7 @@ func (a *app) daemon(c *hubclient.Client, key ed25519.PrivateKey, approvalPub ed
 	dc := boxd.Config{
 		Hub: c, BoxName: cfg.BoxName(), BoxRole: cfg.Box.Role, ApprovalPubKey: approvalPub,
 		StateDir: stateDir(), WorktreesRoot: cfg.Expand(cfg.Runner.Worktrees), CheckoutsRoot: cfg.Expand(cfg.Runner.Checkouts),
-		ExePath: exe, VersionLabel: v.String(), Revision: v.Revision, T3TokenPath: t3Token,
+		ExePath: exe, VersionLabel: v.String(), Revision: v.Revision, T3TokenPath: t3Token, ConfigDir: cfg.ConfigDir(),
 		Runner: r, RoutinesEnabled: cfg.RoutinesOn(), AutoCloneBox: cfg.Box.AutoClone,
 		Grace: cfg.Liveness.Grace, PollEvery: cfg.Liveness.PollEvery, PruneAfter: cfg.Prune.After,
 		UpdateEvery: cfg.Update.CheckEvery, Logger: log, ClaudeBin: claudeCommand(cfg),
@@ -573,7 +596,7 @@ func (a *app) execRPC(ctx context.Context, req boxd.RPCRequest) (string, error) 
 		args = append([]string{"--config", a.configPath}, args...)
 	}
 	var out, errb bytes.Buffer
-	code := run(args, strings.NewReader(""), &out, &errb)
+	code := runCtx(ctx, args, strings.NewReader(""), &out, &errb)
 	text := strings.TrimSpace(out.String() + "\n" + errb.String())
 	if code != exitOK {
 		return text, fmt.Errorf("bmesh %s exited %d", req.Op, code)

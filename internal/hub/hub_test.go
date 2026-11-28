@@ -43,6 +43,8 @@ type mesh struct {
 	clk *clock
 	ts  *httptest.Server
 	op  *hubclient.Client
+	// approval is each admin or secure box's approval key, from join.
+	approval map[string]ed25519.PrivateKey
 }
 
 const localSecret = "local-secret"
@@ -68,7 +70,7 @@ func newMesh(t *testing.T) *mesh {
 	go func() { srv.Run(runCtx); close(done) }()
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(func() { ts.Close(); cancel(); <-done })
-	m := &mesh{t: t, st: st, clk: clk, ts: ts}
+	m := &mesh{t: t, st: st, clk: clk, ts: ts, approval: map[string]ed25519.PrivateKey{}}
 	m.op = m.client(hubclient.LocalTokenAuth(localSecret))
 	return m
 }
@@ -86,7 +88,11 @@ func (m *mesh) join(box, role string) (*hubclient.Client, ed25519.PrivateKey) {
 	inv, err := m.op.Invite(ctx, box, role, 0)
 	must(m.t, err)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	res, err := m.client(nil).Join(ctx, inv.Code, box, pub)
+	var approvalPub ed25519.PublicKey
+	if role != auth.BoxWorker { // an admin or secure invite needs one
+		approvalPub, m.approval[box], _ = ed25519.GenerateKey(rand.Reader)
+	}
+	res, err := m.client(nil).JoinWithApprovalKey(ctx, inv.Code, box, pub, approvalPub)
 	must(m.t, err)
 	if res.Box != box || res.Role != role || len(res.HubKey) != ed25519.PublicKeySize {
 		m.t.Fatalf("join result %+v", res)
@@ -339,7 +345,7 @@ func TestNodeTokenBoundaries(t *testing.T) {
 	wantErr(t, err, hubclient.ErrUnauthenticated, "expired token")
 	_, err = m.op.ListBoxes(ctx)
 	wantErr(t, err, hubclient.ErrUnauthenticated, "the loopback secret on a hub with two boxes")
-	must(t, mac.DeleteBox(ctx, "k16"))
+	must(t, m.client(hubclient.ApprovalAuth("mac", m.approval["mac"])).DeleteBox(ctx, "k16"))
 	_, err = lead.GetNode(ctx, "k16-1")
 	wantErr(t, err, hubclient.ErrUnauthenticated, "token of a revoked box")
 	_, err = k16.ListBoxes(ctx)
@@ -369,9 +375,11 @@ func TestRepoEditApproval(t *testing.T) {
 	_, err = k16.CreateApproval(ctx, store.Approval{Box: "k16", Kind: "repo_edit", Target: "tools"})
 	wantErr(t, err, hubclient.ErrForbidden, "self-made repo_edit approval")
 
-	must(t, mac.ResolveApproval(ctx, id, store.ApprovalApproved))
-	must(t, mac.ResolveApproval(ctx, id, store.ApprovalApproved))
-	wantErr(t, mac.ResolveApproval(ctx, id, store.ApprovalDenied), hubclient.ErrConflict, "denying an approved edit")
+	wantErr(t, mac.ResolveApproval(ctx, id, store.ApprovalApproved), hubclient.ErrForbidden, "the admin box's daemon key resolving an edit")
+	macApproved := m.client(hubclient.ApprovalAuth("mac", m.approval["mac"]))
+	must(t, macApproved.ResolveApproval(ctx, id, store.ApprovalApproved))
+	must(t, macApproved.ResolveApproval(ctx, id, store.ApprovalApproved))
+	wantErr(t, macApproved.ResolveApproval(ctx, id, store.ApprovalDenied), hubclient.ErrConflict, "denying an approved edit")
 	got, err := k16.GetRepo(ctx, "tools")
 	must(t, err)
 	if got.Path != repo.Path || got.Host != "k16" {
@@ -392,7 +400,7 @@ func TestRepoEditApproval(t *testing.T) {
 	must(t, err)
 	id, err = k16.DeleteRepo(ctx, "tools")
 	wantErr(t, err, hubclient.ErrNeedsApproval, "worker repo delete")
-	must(t, mac.ResolveApproval(ctx, id, store.ApprovalDenied))
+	must(t, macApproved.ResolveApproval(ctx, id, store.ApprovalDenied))
 	got, err = k16.GetRepo(ctx, "tools")
 	must(t, err)
 	if got.Pin != "v1" {

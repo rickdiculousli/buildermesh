@@ -133,7 +133,7 @@ func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.
 	args := ArgsHash(p.Args)
 	key := store.ResultKey(k, tree, args)
 	if kc.Deterministic {
-		if res, ok, err := d.hub.FindResult(ctx, k, tree, args); err == nil && ok && trusted(res.RecordedBy) {
+		if res, ok, err := d.hub.FindResult(ctx, k, tree, args); err == nil && ok && store.TrustedRecorder(res.RecordedBy) {
 			return status(res.OK), "recorded by " + res.RecordedBy + ":\n" + res.Output, key
 		}
 	}
@@ -181,6 +181,3 @@ func status(ok bool) store.JobStatus {
 	}
 	return store.JobFail
 }
-
-// trusted: a result a box or the operator recorded, never a session's.
-func trusted(by string) bool { return by == "operator" || strings.HasPrefix(by, "box:") }

@@ -48,7 +48,7 @@ func (a *app) cmdFix(args []string) error {
 	if err := a.loadConfig(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(a.baseCtx(), 10*time.Minute)
 	defer cancel()
 	c, err := a.boxHub()
 	if err != nil {

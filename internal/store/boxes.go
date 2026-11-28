@@ -42,6 +42,7 @@ type Heartbeat struct {
 	T3ExpiresAt time.Time
 	ReposJSON   string
 	Metrics     *BoxMetrics
+	Notes       *string // nil keeps the box's notes
 }
 
 const boxCols = `name, pubkey, approval_pubkey, role, os, version, online, last_seen, t3_expires_at, notes, repos_json`
@@ -114,8 +115,8 @@ func (s *Store) HeartbeatBox(ctx context.Context, hb Heartbeat) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		n, err := affected(tx.ExecContext(ctx, `UPDATE boxes SET online = 1, last_seen = ?,
 			version = coalesce(nullif(?, ''), version), os = coalesce(nullif(?, ''), os),
-			t3_expires_at = coalesce(?, t3_expires_at), repos_json = coalesce(nullif(?, ''), repos_json)
-			WHERE name = ?`, now, hb.Version, hb.OS, nullTime(hb.T3ExpiresAt), hb.ReposJSON, hb.Box))
+			t3_expires_at = coalesce(?, t3_expires_at), repos_json = coalesce(nullif(?, ''), repos_json), notes = coalesce(?, notes)
+			WHERE name = ?`, now, hb.Version, hb.OS, nullTime(hb.T3ExpiresAt), hb.ReposJSON, hb.Notes, hb.Box))
 		if err != nil {
 			return err
 		}

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
 	"github.com/rickdiculousli/buildermesh/internal/store"
@@ -133,10 +134,19 @@ func (s *Server) patchNode(w http.ResponseWriter, r *http.Request, p auth.Princi
 	return s.getNode(w, r, p)
 }
 
+// deleteNode deletes a node: as CanWriteNode lets p write it, or a lead
+// its own executor (<lead>.<name>) on its box.
 func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
-	n, err := s.nodeFor(r, p, "path")
+	n, err := s.st.GetNode(r.Context(), r.PathValue("path"))
 	if err != nil {
 		return err
+	}
+	ownExecutor := p.Kind == auth.KindNode && p.NodeRole == auth.RoleLead && n.Role == auth.RoleExecutor &&
+		n.Parent == p.NodePath && n.Host == p.Box && strings.HasPrefix(n.Path, p.NodePath+".")
+	if !ownExecutor {
+		if err := auth.CanWriteNode(p, auth.NodeWrite{Path: n.Path, Host: n.Host, Fields: []string{"path"}}); err != nil {
+			return err
+		}
 	}
 	if err := s.st.DeleteNode(r.Context(), n.Path); err != nil {
 		return err

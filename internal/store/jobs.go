@@ -233,9 +233,10 @@ func scanResult(r scanner) (Result, error) {
 	return x, err
 }
 
-// trustedRecorder is whether a result's recorder is a box daemon or the
-// operator, whose results a session's may never replace.
-func trustedRecorder(by string) bool { return by == "operator" || strings.HasPrefix(by, "box:") }
+// TrustedRecorder is whether a result's recorder is a box daemon or the
+// operator, whose results a session's may never replace and the only ones
+// a landing or a done counts.
+func TrustedRecorder(by string) bool { return by == "operator" || strings.HasPrefix(by, "box:") }
 
 // PutResult records r at now, replacing any result under the same key,
 // except that a result a box or the operator recorded is never replaced by
@@ -248,7 +249,7 @@ func (s *Store) PutResult(ctx context.Context, r Result) error {
 		ON CONFLICT(key) DO UPDATE SET kind=excluded.kind, repo=excluded.repo, tree_hash=excluded.tree_hash, patch_id=excluded.patch_id,
 			model=excluded.model, ok=excluded.ok, output=excluded.output, recorded_by=excluded.recorded_by, recorded_at=excluded.recorded_at
 		WHERE ? OR NOT (results.recorded_by = 'operator' OR results.recorded_by LIKE 'box:%')`,
-		r.Key, r.Kind, r.Repo, r.TreeHash, r.PatchID, r.Model, boolInt(r.OK), r.Output, r.RecordedBy, s.now().Unix(), trustedRecorder(r.RecordedBy)))
+		r.Key, r.Kind, r.Repo, r.TreeHash, r.PatchID, r.Model, boolInt(r.OK), r.Output, r.RecordedBy, s.now().Unix(), TrustedRecorder(r.RecordedBy)))
 	if err == nil && n == 0 {
 		err = fmt.Errorf("result %s was recorded by a box or the operator; %s may not replace it: %w", r.Key, r.RecordedBy, auth.ErrForbidden)
 	}
@@ -261,13 +262,15 @@ func (s *Store) FindResult(ctx context.Context, kind, treeHash, argsHash string)
 }
 
 // FindResultByPatch is the newest kind result for repo with this patch id and
-// model, so a rebase that keeps the diff keeps its review.
+// model that a box or the operator recorded (TrustedRecorder), so a rebase
+// that keeps the diff keeps its review and a session's never stands in.
 func (s *Store) FindResultByPatch(ctx context.Context, kind, repo, patchID, model string) (Result, bool, error) {
 	if patchID == "" {
 		return Result{}, false, nil
 	}
 	return found(one(ctx, s.r, scanResult, "result", `SELECT `+resultCols+` FROM results
-		WHERE kind = ? AND repo = ? AND patch_id = ? AND model = ? ORDER BY recorded_at DESC, rowid DESC LIMIT 1`, kind, repo, patchID, model))
+		WHERE kind = ? AND repo = ? AND patch_id = ? AND model = ? AND (recorded_by = 'operator' OR recorded_by LIKE 'box:%')
+		ORDER BY recorded_at DESC, rowid DESC LIMIT 1`, kind, repo, patchID, model))
 }
 
 // found turns ErrNotFound into ok false.

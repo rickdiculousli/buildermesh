@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -128,6 +129,20 @@ func (s *Store) ListEvents(ctx context.Context, afterSeq int64, limit int, f Eve
 		where, args = append(where, c), append(args, a...)
 	}
 	return list(ctx, s.r, scanEvent, `SELECT `+eventCols+` FROM events WHERE `+strings.Join(where, " AND ")+` ORDER BY seq LIMIT ?`, append(args, limit)...)
+}
+
+// RecentEvents is the newest limit events (limit <= 0 is 50), oldest of
+// them first: with node, only those about it (its payload's node, as every
+// node write and transition records) or from it; with kind, only that kind.
+func (s *Store) RecentEvents(ctx context.Context, node, kind string, limit int) ([]Event, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	evs, err := list(ctx, s.r, scanEvent, `SELECT `+eventCols+` FROM events
+		WHERE (? = '' OR from_actor = ? OR to_actor = ? OR json_extract(payload_json, '$.node') = ?) AND (? = '' OR kind = ?)
+		ORDER BY seq DESC LIMIT ?`, node, node, node, node, kind, kind, limit)
+	slices.Reverse(evs)
+	return evs, err
 }
 
 // LastEventSeq is the highest seq the log ever handed out (0 for a new

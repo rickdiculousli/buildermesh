@@ -488,7 +488,7 @@ func TestUpdaterRestarts(t *testing.T) {
 	t.Parallel()
 	t.Run("swap-in", func(t *testing.T) {
 		e := newEnv(t, "secure")
-		e.join(false)
+		e.join(true)
 		exe := filepath.Join(e.root, "bin", "bmesh")
 		must(t, os.MkdirAll(filepath.Dir(exe), 0o755))
 		must(t, os.WriteFile(exe, []byte("v1"), 0o755))
@@ -534,7 +534,7 @@ func TestUpdaterRestarts(t *testing.T) {
 	})
 	t.Run("notice", func(t *testing.T) {
 		e := newEnv(t, "secure")
-		e.join(false)
+		e.join(true)
 		fu := &fakeUpdater{target: "cccccccc2222", notice: "bmesh: v9.9.9 is out; run bmesh update"}
 		cfg := e.config()
 		cfg.Updater = fu

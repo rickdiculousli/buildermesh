@@ -5,6 +5,7 @@ package selfupdate
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -25,6 +26,15 @@ func LockUpdate(stateDir string) (unlock func(), err error) {
 	}
 	unlock, _, err = flock(UpdateLockPath(stateDir), true)
 	return unlock, err
+}
+
+// TryLock takes the lock <path>.lock without waiting; ok is false while
+// another process holds it.
+func TryLock(path string) (unlock func(), ok bool, err error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, false, err
+	}
+	return flock(path+".lock", false)
 }
 
 // TryLockUpdate takes <state dir>/update.lock without waiting; ok is false

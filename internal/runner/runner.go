@@ -25,6 +25,10 @@ var ErrRunning = errors.New("runner: thread is running, nothing sent")
 // runs in (its branch is Branch): no runner makes one then.
 type StartSpec struct {
 	RepoPath, Model, Effort, Title, BriefPath, ThreadID, Branch, Worktree string
+	// Env is KEY=value pairs every turn of the session gets over the
+	// caller's environment (BMESH_NODE, BMESH_TOKEN, BMESH_CONFIG). The
+	// claude runner keeps them for every resumed turn; t3 cannot pass them.
+	Env []string
 }
 
 // Started is the session a runner started.

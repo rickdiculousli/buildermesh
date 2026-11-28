@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/rickdiculousli/buildermesh/internal/hosts"
 	"github.com/rickdiculousli/buildermesh/internal/hub"
 	"github.com/rickdiculousli/buildermesh/internal/runner/t3mcp"
 )
@@ -33,13 +34,22 @@ func (d *Daemon) diskStatus(ctx context.Context, dir string) RepoStatus {
 }
 
 // presencePass sends the heartbeat: version, OS, the T3 sign-in's expiry,
-// every registry repo's disk state and the box's CPU, memory and disk.
+// every registry repo's disk state, the box's CPU, memory and disk, and
+// its notes.md (cut to hosts.NotesMax), so `bmesh box notes` on any box
+// reads it.
 func (d *Daemon) presencePass(ctx context.Context, _ bool, _ []string) {
 	repos := map[string]RepoStatus{}
 	for _, r := range d.cache.Repos() {
 		repos[r.Name] = d.diskStatus(ctx, d.repoPath(r))
 	}
 	hb := hub.HeartbeatRequest{Version: d.cfg.VersionLabel, OS: d.cfg.OS, T3ExpiresAt: d.t3Expiry(), ReposJSON: mustJSON(repos)}
+	if d.cfg.ConfigDir != "" {
+		if notes, _, err := hosts.ReadNotes(d.cfg.ConfigDir); err == nil {
+			hb.Notes = &notes
+		} else {
+			d.log.Warn("presence: notes", "err", err)
+		}
+	}
 	if s, err := d.cfg.Sampler.Sample(ctx); err == nil {
 		hb.Metrics = &s
 	} else {

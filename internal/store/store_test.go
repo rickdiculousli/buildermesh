@@ -585,7 +585,7 @@ func TestResults(t *testing.T) {
 	}
 
 	review := func(tree string, ok bool) {
-		must(t, s.PutResult(ctx, Result{Key: ResultKey("review", tree, "m"), Kind: "review", Repo: "bm", TreeHash: tree, PatchID: "p1", Model: "opus", OK: ok, RecordedBy: "k16"}))
+		must(t, s.PutResult(ctx, Result{Key: ResultKey("review", tree, "m"), Kind: "review", Repo: "bm", TreeHash: tree, PatchID: "p1", Model: "opus", OK: ok, RecordedBy: "box:k16"}))
 	}
 	review("t1", false)
 	c.Add(time.Second)
@@ -593,6 +593,12 @@ func TestResults(t *testing.T) {
 	r, ok, _ = s.FindResultByPatch(ctx, "review", "bm", "p1", "opus")
 	if !ok || r.TreeHash != "t2" || !r.OK {
 		t.Fatalf("by patch: %+v %v", r, ok)
+	}
+	// A session's newer result of the same diff never stands in for a box's.
+	c.Add(time.Second)
+	must(t, s.PutResult(ctx, Result{Key: ResultKey("review", "t3", "m"), Kind: "review", Repo: "bm", TreeHash: "t3", PatchID: "p1", Model: "opus", OK: true, RecordedBy: "demo-001"}))
+	if r, ok, _ = s.FindResultByPatch(ctx, "review", "bm", "p1", "opus"); !ok || r.TreeHash != "t2" {
+		t.Fatalf("by patch past a session's: %+v %v", r, ok)
 	}
 	if _, ok, _ := s.FindResultByPatch(ctx, "review", "bm", "p1", "sonnet"); ok {
 		t.Fatal("matched another model")

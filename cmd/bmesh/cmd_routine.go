@@ -29,21 +29,6 @@ func (a *app) cmdRoutine(args []string) error {
 	})
 }
 
-// routineHub is the hub as this command's node when it runs in one, else
-// as this box.
-func (a *app) routineHub() (*hubclient.Client, string, error) {
-	if c, ln, err := a.nodeHub(); err == nil {
-		return c, ln.Path, nil
-	} else if !errors.Is(err, errNoNode) {
-		return nil, "", err
-	}
-	c, err := a.hub()
-	if err != nil {
-		return nil, "", err
-	}
-	return c, "box:" + a.cfg.BoxName(), nil
-}
-
 // here is this worktree's top, its registry repo and its kinds.
 func (a *app) here(ctx context.Context) (top string, r store.Repo, kinds []kind.Kind, err error) {
 	if top, err = gitOut(ctx, ".", "rev-parse", "--show-toplevel"); err != nil {
@@ -182,7 +167,7 @@ func (a *app) routineRun(args []string) error {
 	if k.IsModel() && *model == "" {
 		*model = k.ModelsList()[0]
 	}
-	c, _, cerr := a.routineHub()
+	c, cerr := a.hub()
 	repo := ""
 	if cerr == nil {
 		if r, err := a.repoAt(ctx, top); err == nil {
@@ -308,7 +293,7 @@ func (a *app) routineQueue(args []string) error {
 		return fail(exitUsage, "--commit %s: %v", *commit, err)
 	}
 	tree, _ := gitOut(ctx, top, "rev-parse", sha+"^{tree}")
-	c, _, err := a.routineHub()
+	c, err := a.hub()
 	if err != nil {
 		return err
 	}
@@ -350,7 +335,7 @@ func (a *app) routineWait(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout+time.Minute)
 	defer cancel()
-	c, _, err := a.routineHub()
+	c, err := a.hub()
 	if err != nil {
 		return err
 	}
@@ -379,6 +364,9 @@ func (a *app) routineResult(args []string) error {
 	if len(pos) < 1 {
 		return fail(exitUsage, "usage: bmesh routine result %s <kind> [--commit C] [--model M] [-- args...]", args[0])
 	}
+	if err := checkModel(*model); err != nil {
+		return err
+	}
 	if err := a.loadConfig(); err != nil {
 		return err
 	}
@@ -392,7 +380,7 @@ func (a *app) routineResult(args []string) error {
 	if err != nil {
 		return fail(exitUsage, "--commit %s: %v", *commit, err)
 	}
-	c, _, err := a.routineHub()
+	c, err := a.hub()
 	if err != nil {
 		return err
 	}
@@ -443,6 +431,15 @@ func (a *app) routineResult(args []string) error {
 		return err
 	}
 	fmt.Fprintf(a.stdout, "recorded %s %s t:%s\n", name, okWord(*okF), tree[:8])
+	return nil
+}
+
+// checkModel refuses a --model value that is not a model id (it would
+// break a verified line's m:<model>).
+func checkModel(model string) error {
+	if model != "" && !kind.ModelRE.MatchString(model) {
+		return fail(exitUsage, "model %q: want no spaces or \";\"", model)
+	}
 	return nil
 }
 

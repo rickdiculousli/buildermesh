@@ -185,7 +185,7 @@ func (a *app) cmdBuild(args []string) error {
 	if err := a.loadConfig(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(a.baseCtx(), 15*time.Minute)
 	defer cancel()
 	c, err := a.boxHub()
 	if err != nil {
@@ -545,17 +545,19 @@ func (a *app) startSession(ctx context.Context, c *hubclient.Client, s sessionSp
 		return sessionStarted{}, err
 	}
 	tokenPath := filepath.Join(tokenDir(), s.Path+".token")
-	if _, err := a.mintToken(s.Path, s.Role, tokenPath); err != nil {
+	tok, err := a.mintToken(s.Path, s.Role, tokenPath)
+	if err != nil {
+		c.DeleteNode(context.WithoutCancel(ctx), s.Path)
 		return sessionStarted{}, err
 	}
-	if a.configPath != "" {
-		// The session's bmesh must read the config this one was told about.
-		if abs, err := filepath.Abs(a.configPath); err == nil {
-			os.Setenv("BMESH_CONFIG", abs)
-		}
+	// The session speaks as its node, and its bmesh reads this one's config.
+	cfgFile, err := filepath.Abs(a.configFile())
+	if err != nil {
+		return sessionStarted{}, err
 	}
 	started, err := r.Start(context.WithoutCancel(ctx), runner.StartSpec{RepoPath: s.RepoPath, Model: s.Model, Effort: s.Effort,
-		Title: s.Title, BriefPath: briefPath, ThreadID: thread, Branch: s.Branch, Worktree: s.Worktree})
+		Title: s.Title, BriefPath: briefPath, ThreadID: thread, Branch: s.Branch, Worktree: s.Worktree,
+		Env: []string{"BMESH_NODE=" + s.Path, "BMESH_TOKEN=" + tok, "BMESH_CONFIG=" + cfgFile}})
 	if err != nil {
 		c.DeleteNode(context.WithoutCancel(ctx), s.Path)
 		var se *runner.SignInError

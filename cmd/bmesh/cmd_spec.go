@@ -143,7 +143,7 @@ func (a *app) specNextID(args []string) error {
 	if err != nil {
 		return err
 	}
-	c, err := a.actorHub()
+	c, err := a.hub()
 	if err != nil {
 		fmt.Fprintf(a.stderr, "next-id: no hub, so %s is not claimed: another writer may take it\n", ids(floor))
 		fmt.Fprintln(a.stdout, ids(floor))
@@ -323,7 +323,7 @@ func (a *app) specSteps(args []string) error {
 	if err != nil {
 		return err
 	}
-	c, err := a.actorHub()
+	c, err := a.hub()
 	if err != nil {
 		return err
 	}
@@ -411,7 +411,7 @@ func (a *app) specVerified(args []string) error {
 	if err != nil {
 		return err
 	}
-	c, err := a.actorHub()
+	c, err := a.hub()
 	if err != nil {
 		return err
 	}

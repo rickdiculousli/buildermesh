@@ -3,6 +3,7 @@ package boxd
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 	"github.com/rickdiculousli/buildermesh/internal/prune"
@@ -25,12 +26,17 @@ func (d *Daemon) prunePass(ctx context.Context, _ bool, _ []string) {
 // done (past PruneAfter unless now) or gone from the hub, then forgets it
 // here and on the hub. Only clean, merged worktrees inside WorktreesRoot of
 // registry checkouts go; anything else is kept and named. only, when set,
-// is the one session to look at. A session gone from the hub (its database
-// recreated, or the node forgotten) goes only once its runner says no turn
-// is running, and never on now unless only names it.
+// is the one session to look at; named so on now (bmesh node forget), a
+// stopped or blocked one goes too, and a node of this box's it never
+// started (no local record) is forgotten on the hub. A session gone from
+// the hub (its database recreated, or the node forgotten) goes only once
+// its runner says no turn is running, and never on now unless only names
+// it.
 func (d *Daemon) prune(ctx context.Context, now bool, only string) ([]string, error) {
 	locals, err := d.local.List()
 	allowed := d.repoPaths()
+	named := func(path string) bool { return now && only == path }
+	settled := func(s store.State) bool { return s == store.Done || s == store.Stopped || s == store.Blocked }
 	var lines []string
 	for _, ln := range locals {
 		if ctx.Err() != nil || only != "" && ln.Path != only {
@@ -41,7 +47,7 @@ func (d *Daemon) prune(ctx context.Context, now bool, only string) ([]string, er
 		switch {
 		case gerr != nil && !gone:
 			continue
-		case !gone && (n.Host != d.cfg.BoxName || n.State != store.Done):
+		case !gone && (n.Host != d.cfg.BoxName || n.State != store.Done && !(named(ln.Path) && settled(n.State))):
 			continue
 		case gone && (now && only != ln.Path || d.sessionLive(ctx, ln)):
 			continue
@@ -71,6 +77,14 @@ func (d *Daemon) prune(ctx context.Context, now bool, only string) ([]string, er
 		}
 		d.forgetSession(ln)
 		lines = append(lines, "forgot "+ln.Path)
+	}
+	if err == nil && only != "" && now && !slices.ContainsFunc(locals, func(l LocalNode) bool { return l.Path == only }) {
+		if n, gerr := d.hub.GetNode(ctx, only); gerr == nil && n.Host == d.cfg.BoxName && settled(n.State) {
+			if err := d.hub.DeleteNode(ctx, only); err != nil {
+				return lines, err
+			}
+			lines = append(lines, "forgot "+only+" (no session here)")
+		}
 	}
 	return lines, err
 }

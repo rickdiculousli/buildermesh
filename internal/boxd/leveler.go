@@ -3,6 +3,7 @@ package boxd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -245,24 +246,44 @@ type localPush struct {
 }
 
 // recordLocalPush notes that this box moved repo's main from base to sha.
-// A push with no known base is never recorded, so it needs an approval.
 func (d *Daemon) recordLocalPush(repo, base, sha string) {
-	if base == "" || sha == "" {
-		return
-	}
-	err := updateJSON(d, localPushesFile, func(m *map[string][]localPush) {
-		if *m == nil {
-			*m = map[string][]localPush{}
-		}
-		l := append((*m)[repo], localPush{Base: base, SHA: sha})
-		if len(l) > 100 {
-			l = l[len(l)-100:]
-		}
-		(*m)[repo] = l
-	})
-	if err != nil {
+	if err := RecordLocalPush(d.cfg.StateDir, repo, base, sha); err != nil {
 		d.log.Warn("level: record local push", "err", err)
 	}
+}
+
+// RecordLocalPush notes in stateDir's local-pushes.json that this box
+// moved repo's main from base to sha, under local-pushes.lock, which the
+// daemon and a `bmesh land --sync` share. A push with no known base is
+// never recorded, so it needs an approval.
+func RecordLocalPush(stateDir, repo, base, sha string) error {
+	if base == "" || sha == "" {
+		return nil
+	}
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return err
+	}
+	unlock, err := selfupdate.Lock(filepath.Join(stateDir, "local-pushes"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	p := filepath.Join(stateDir, localPushesFile)
+	m := map[string][]localPush{}
+	if b, err := os.ReadFile(p); err == nil {
+		json.Unmarshal(b, &m) // an unreadable file starts afresh
+		if m == nil {
+			m = map[string][]localPush{}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	l := append(m[repo], localPush{Base: base, SHA: sha})
+	if len(l) > 100 {
+		l = l[len(l)-100:]
+	}
+	m[repo] = l
+	return writeFileAtomic(p, []byte(mustJSON(m)+"\n"))
 }
 
 // localCommit reports whether this box's own pushes alone took repo's main

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,13 +73,19 @@ func (r Claude) known(thread string) (string, error) {
 
 // Start makes the worktree on a new branch named for the thread (from
 // s.Branch, else main; or runs in s.Worktree when that is set), copies the
-// brief in as the first turn and starts it without waiting for it. The turn inherits the caller's environment, so
-// BMESH_CONFIG reaches the lead when the caller has it set.
+// brief in as the first turn and starts it without waiting for it. Every
+// turn gets the caller's environment with s.Env over it, kept in the
+// thread's env file (0600: it holds the node's token).
 func (r Claude) Start(ctx context.Context, s StartSpec) (Started, error) {
 	// The id first: it names the worktree and branch too.
 	d, err := r.dir(s.ThreadID)
 	if err != nil {
 		return Started{}, err
+	}
+	for _, kv := range s.Env {
+		if k, _, ok := strings.Cut(kv, "="); !ok || k == "" || strings.ContainsAny(kv, "\n\r") {
+			return Started{}, fmt.Errorf("claude runner: env %q is not one KEY=value line", kv)
+		}
 	}
 	wt, branch, err := worktreeFor(ctx, r.Worktrees, s, "main")
 	if err != nil {
@@ -98,6 +105,9 @@ func (r Claude) Start(ctx context.Context, s StartSpec) (Started, error) {
 		return Started{}, err
 	}
 	if err := os.WriteFile(filepath.Join(d, "effort"), []byte(s.Effort), 0o644); err != nil {
+		return Started{}, err
+	}
+	if err := os.WriteFile(filepath.Join(d, "env"), []byte(strings.Join(s.Env, "\n")), 0o600); err != nil {
 		return Started{}, err
 	}
 	// Under the lock, like every other turn start: a Status or Send that
@@ -139,8 +149,12 @@ func (r Claude) turn(d, wt string, n int, text string, args []string) error {
 	c := command("BMESH_CLAUDE_COMMAND", strings.Fields(bin)...)
 	argv := append(append(append([]string{}, c[1:]...), "-p", "--output-format", "json"), args...)
 	argv = append(argv, "--dangerously-skip-permissions")
+	env, err := threadEnv(d)
+	if err != nil {
+		return err
+	}
 	cmd := exec.Command(c[0], argv...)
-	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = wt, in, out, errf
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.Env = wt, in, out, errf, env
 	cmd.SysProcAttr = detached()
 	if err := cmd.Start(); err != nil {
 		return err
@@ -157,6 +171,30 @@ func (r Claude) turn(d, wt string, n int, text string, args []string) error {
 	pid := cmd.Process.Pid
 	start, _ := startTime(pid)
 	return os.WriteFile(filepath.Join(d, "pid"), []byte(fmt.Sprintf("%d %d", pid, start)), 0o644)
+}
+
+// threadEnv is this process's environment with the thread's env file
+// over it (a key it sets replaces the inherited one); a thread started
+// before the file existed gets the environment as it is.
+func threadEnv(d string) ([]string, error) {
+	b, err := os.ReadFile(filepath.Join(d, "env"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var set []string
+	for _, kv := range strings.Split(string(b), "\n") {
+		if kv != "" {
+			set = append(set, kv)
+		}
+	}
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(set, func(s string) bool { return strings.HasPrefix(s, k+"=") })
+	})
+	return append(env, set...), nil
 }
 
 // locked runs f holding the thread's lock (an OS file lock on <d>/lock,

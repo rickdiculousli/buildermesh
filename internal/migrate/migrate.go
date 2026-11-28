@@ -94,7 +94,11 @@ func AutoImport(ctx context.Context, o Options) (Result, error) {
 		return res, mark(o.StateDir)
 	}
 	o.Logf("migrate: importing this v1 box into v2")
-	roster, _ := readRoster(rosterPath)
+	roster, err := readRoster(rosterPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Its boxes and approval keys are the mesh: never import past them.
+		return res, fmt.Errorf("migrate: %s: %w; fix or move it, then start bmesh serve again", rosterPath, err)
+	}
 	if o.Store != nil {
 		if res.Repos, err = importRepos(ctx, o.Store, reposPath); err != nil {
 			return res, err
@@ -111,7 +115,7 @@ func AutoImport(ctx context.Context, o Options) (Result, error) {
 		}
 	}
 	if isV1(raw) {
-		if err := rewriteConfig(o.ConfigPath, raw, roster.roleOf(self)); err != nil {
+		if err := rewriteConfig(o.ConfigPath, raw, roster.roleOf(self), o.Logf); err != nil {
 			return res, err
 		}
 		res.ConfigRewritten = true
@@ -123,7 +127,8 @@ func AutoImport(ctx context.Context, o Options) (Result, error) {
 			continue
 		}
 		res.Removed = append(res.Removed, dir)
-		o.Logf("migrate: removed the v1 JetStream store %s", dir)
+		o.Logf("migrate: removed the v1 JetStream store %s: its routine results, usage history and in-flight jobs are not imported; "+
+			"a lead in flight runs verify and review again under v2", dir)
 	}
 	return res, mark(o.StateDir)
 }
@@ -163,15 +168,16 @@ func str(t map[string]any, key string) string {
 }
 
 // Member is whether the config at path, v1 or v2, dials another box's
-// hub: v2's [hub] url, or a v1 leaf or [mesh] nats off loopback.
-func Member(path string) bool {
+// hub: v2's [hub] url, or a v1 leaf or [mesh] nats off loopback. A config
+// that doesn't parse is an error, never a hub of its own.
+func Member(path string) (bool, error) {
 	raw, err := readTOML(path)
 	if err != nil {
-		return false
+		return false, err
 	}
 	hub := table(raw, "hub")
 	nats := hostOf(str(table(raw, "mesh"), "nats"))
-	return str(hub, "url") != "" || str(hub, "role") == "leaf" || nats != "" && !loopback(nats) && str(hub, "role") != "hub"
+	return str(hub, "url") != "" || str(hub, "role") == "leaf" || nats != "" && !loopback(nats) && str(hub, "role") != "hub", nil
 }
 
 // isV1 is whether raw has a v1-only table or key.
@@ -311,7 +317,7 @@ func importBoxes(ctx context.Context, st *store.Store, r roster) (int, error) {
 // (role, else the roster's), [hub] from [mesh] nats (a member's url) or
 // [hub] role hub (the hub's listen), the v1 tables and keys dropped, and
 // the rest kept; the v1 file is kept as <path>.v1.bak.
-func rewriteConfig(path string, raw map[string]any, rosterRole string) error {
+func rewriteConfig(path string, raw map[string]any, rosterRole string, logf func(string, ...any)) error {
 	old, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -374,6 +380,10 @@ func rewriteConfig(path string, raw map[string]any, rosterRole string) error {
 	switch nats := hostOf(str(table(raw, "mesh"), "nats")); {
 	case str(v1hub, "role") == "hub":
 		hub["listen"] = withPort(str(v1hub, "listen"))
+		if h, _, _ := net.SplitHostPort(hub["listen"].(string)); h == "127.0.0.1" {
+			logf("migrate: WARNING: [hub] listen is now %s, loopback only, so no other box reaches this hub: "+
+				"for a mesh of several boxes set [hub] listen = \"<this box's tailnet IP>:%s\" in %s and restart bmesh serve", hub["listen"], hubPort, path)
+		}
 	case str(v1hub, "role") == "leaf" && hostOf(str(v1hub, "remote")) != "":
 		hub["url"] = "http://" + withPort(hostOf(str(v1hub, "remote")))
 	case nats != "" && !loopback(nats):

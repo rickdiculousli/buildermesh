@@ -34,7 +34,7 @@ func (a *app) leaseArgs(name string, args []string) (slot string, ttl time.Durat
 	if err := a.loadConfig(); err != nil {
 		return "", 0, nil, nil, err
 	}
-	if c, err = a.actorHub(); err != nil {
+	if c, err = a.hub(); err != nil {
 		return "", 0, nil, nil, err
 	}
 	return pos[0], *t, pos[1:], c, nil
@@ -131,11 +131,14 @@ func (a *app) leaseRun(args []string) error {
 		case <-time.After(2 * time.Second):
 		}
 	}
-	stopRenew := renewEvery(ctx, c, slot, ttl)
+	work, stopRenew := renewEvery(ctx, c, slot, ttl)
 	defer func() { stopRenew(); c.ReleaseLease(context.WithoutCancel(ctx), slot) }()
-	cmd := exec.CommandContext(ctx, cmdArgs[0], cmdArgs[1:]...)
+	cmd := exec.CommandContext(work, cmdArgs[0], cmdArgs[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = a.stdin, a.stdout, a.stderr
 	err = cmd.Run()
+	if cause := context.Cause(work); err != nil && errors.Is(cause, errLeaseLost) {
+		return fail(exitRefused, "refused: %v; the command was stopped", cause)
+	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		return fail(ee.ExitCode(), "")

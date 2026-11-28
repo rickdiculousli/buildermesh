@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -53,8 +54,8 @@ setup and run:
 
 visibility:
   status [path] [--all] [--json]  the mesh: leads and their trees, boxes (online, CPU/RAM/disk, version, T3
-                                  sign-in), approvals waiting, uncloned repos, plugin drift; with a path,
-                                  that node's state, inbox and events
+                                  sign-in), approvals waiting, open operator steps, uncloned repos, plugin and
+                                  scaffold drift; with a path, that node's state, inbox and recent events
 
 workflow:
   ideate <repo> [--idea] [--model M] [--effort E] [--context T|-] [--force]
@@ -94,11 +95,11 @@ var helpTopics = map[string]string{
   spec set --id NNN[,NNN] --status S [--repo R] [--from A,B] [--field K=V]... [--land]
   spec template [--repo R]
   spec steps [NNN] [--repo R] [--tick N,N [--note W]]
-  spec verified [--commit C] [--repo R]
+  spec verified [--commit C]
 `,
 	"repo": `  repo list [--json] | repo show <name> [--json]
   repo add <name> --path P [--mode M] [--remote U] [--host B] [--key value]...
-  repo edit <name> key=value...
+  repo edit <name> [--path P] [--mode M] [--remote U] [--host B] [--key value]...
   repo remove <name>
   repo import <repos.toml> | repo export
   repo sync [<name>] [--dry-run]
@@ -106,7 +107,7 @@ var helpTopics = map[string]string{
   repo prune [<name>] [--apply]
   repo release <name> [--minor|--patch] [--dry-run]
 `,
-	"box": `  box list [--json] | box here | box notes [--json]
+	"box": `  box list [--json] | box here | box notes [<box>] [--json]
   box invite <name> [--role worker|secure|admin] [--ttl D]
   box approve [<id>] | box deny [<id>]
   box revoke <name>
@@ -162,12 +163,19 @@ type app struct {
 	hc             *hubclient.Client // the operator's (or BMESH_TOKEN's) client, once made
 	self           string            // the node identity resolved from this checkout, "" before or without one
 	measure        bool              // the command ends with this session's context line when it is owed one
+	ctx            context.Context   // what a box command the daemon runs in-process ends with; nil for none
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	a := &app{stdin: stdin, stdout: stdout, stderr: stderr}
+	return runCtx(nil, args, stdin, stdout, stderr)
+}
+
+// runCtx is run for a box command the daemon runs in-process: ctx ending
+// (the daemon stopping) ends it.
+func runCtx(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	a := &app{stdin: stdin, stdout: stdout, stderr: stderr, ctx: ctx}
 	code := a.report(a.dispatch(args))
 	if a.measure {
 		if line := a.contextLine(); line != "" {
@@ -175,6 +183,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	return code
+}
+
+// baseCtx is the context a long command derives its own from.
+func (a *app) baseCtx() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
 }
 
 // report prints err as "bmesh: <msg>" on stderr and returns the exit code.

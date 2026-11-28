@@ -117,10 +117,13 @@ func (a *app) cmdLand(args []string) error {
 	if _, err := acquireWaiting(ctx, c, lease, *wait); err != nil {
 		return err
 	}
-	stopRenew := renewEvery(ctx, c, lease, landLease)
+	work, stopRenew := renewEvery(ctx, c, lease, landLease)
 	defer func() { stopRenew(); c.ReleaseLease(context.WithoutCancel(ctx), lease) }()
 	l := &lander{a: a, c: c, out: a.stdout, top: top, repoPath: repoDir(row), repo: row, id: id, size: *size, wait: *wait, beforePush: before}
-	res, err := l.land(ctx)
+	res, err := l.land(work)
+	if cause := context.Cause(work); err != nil && errors.Is(cause, errLeaseLost) {
+		return fail(exitRefused, "refused: %v; land stopped: run bmesh land again", cause)
+	}
 	if err != nil {
 		if errors.Is(err, boxd.ErrHeld) {
 			return fail(exitRefused, "refused: %v; nothing is pushed: end your turn, and land again once released", err)
@@ -128,6 +131,11 @@ func (a *app) cmdLand(args []string) error {
 		return err
 	}
 	res.Text = *text
+	// This box's own push: its leveler moves the main checkout on without
+	// asking the human, as after the daemon's landing.
+	if err := boxd.RecordLocalPush(stateDir(), row.Name, res.Base, res.SHA); err != nil {
+		fmt.Fprintf(a.stderr, "bmesh: record the push: %v\n", err)
+	}
 	c.AppendEvent(ctx, hub.AppendEventRequest{Kind: "repo.landed", Text: row.Name + " " + res.SHA,
 		PayloadJSON: mustJSON(map[string]string{"repo": row.Name, "sha": res.SHA}), IdempotencyKey: "repo.landed:" + row.Name + ":" + res.SHA})
 	if isNode {
@@ -143,26 +151,44 @@ func (a *app) cmdLand(args []string) error {
 // landLease is land.<repo>'s time to live, renewed while held.
 const landLease = 10 * time.Minute
 
+// errLeaseLost is the cause of a renewEvery context ended by its lease.
+var errLeaseLost = errors.New("lease lost")
+
 // renewEvery renews slot every ttl/3 until the returned stop is called.
-func renewEvery(ctx context.Context, c *hubclient.Client, slot string, ttl time.Duration) (stop func()) {
+// The returned context ends with ctx, or once the lease is lost (the hub
+// refuses a renewal, or renewals failed so long it may have lapsed), so
+// the work under it stops, as the daemon's lander does.
+func renewEvery(ctx context.Context, c *hubclient.Client, slot string, ttl time.Duration) (context.Context, func()) {
+	work, cancel := context.WithCancelCause(ctx)
 	done := make(chan struct{})
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		t := time.NewTicker(ttl / 3)
+		every := ttl / 3
+		t := time.NewTicker(every)
 		defer t.Stop()
+		renewed := time.Now()
 		for {
 			select {
 			case <-done:
 				return
-			case <-ctx.Done():
+			case <-work.Done():
 				return
 			case <-t.C:
-				c.RenewLease(ctx, slot, ttl)
+				_, err := c.RenewLease(work, slot, ttl)
+				if err == nil {
+					renewed = time.Now()
+					continue
+				}
+				var he *hubclient.Error
+				if errors.As(err, &he) && he.Status < 500 || time.Since(renewed)+every >= ttl {
+					cancel(fmt.Errorf("%w: %s: %v", errLeaseLost, slot, err))
+					return
+				}
 			}
 		}
 	}()
-	return func() { close(done); <-finished }
+	return work, func() { close(done); <-finished; cancel(nil) }
 }
 
 // acquireWaiting takes slot, trying again while another holds it, up to wait.
@@ -369,9 +395,11 @@ func (l *lander) spec() (*spec.Spec, error) {
 }
 
 // results gets every result the landed tree needs and returns the kinds
-// the verified line carries: each of the repo's routines it defines, the
-// inline ones run here now (a deterministic one answered from its record),
-// the review queued and waited for when the change's size calls for one.
+// the verified line carries: each of the repo's routines, the inline ones
+// run here now (a deterministic one answered from a box's or the
+// operator's record), the review queued and waited for when the change's
+// size calls for one. A routine the branch has no kind file for refuses:
+// deleting the file is no way past its check.
 func (l *lander) results(ctx context.Context, head, tree string, s *spec.Spec) ([]spec.Want, error) {
 	kinds, err := kind.LoadDir(l.top)
 	if err != nil {
@@ -379,15 +407,6 @@ func (l *lander) results(ctx context.Context, head, tree string, s *spec.Spec) (
 	}
 	var wants []spec.Want
 	for _, name := range jsonList(l.repo.RoutinesJSON) {
-		i := slices.IndexFunc(kinds, func(k kind.Kind) bool { return k.Name == name })
-		if i < 0 {
-			continue
-		}
-		k := kinds[i]
-		model := ""
-		if k.IsModel() {
-			model = k.ModelsList()[0]
-		}
 		if name == reviewKind {
 			size := cmpOr(l.size, s.Fields["size"])
 			if size == "XS" || size == "S" {
@@ -395,16 +414,26 @@ func (l *lander) results(ctx context.Context, head, tree string, s *spec.Spec) (
 				continue
 			}
 		}
+		i := slices.IndexFunc(kinds, func(k kind.Kind) bool { return k.Name == name })
+		if i < 0 {
+			return nil, fail(exitRefused, "refused: %s runs routine %s, but this branch has no .bmesh/routines/%s.toml; nothing is pushed: "+
+				"restore it from main (git checkout origin/main -- .bmesh/routines/%s.toml), or add it, commit and land again", l.repo.Name, name, name, name)
+		}
+		k := kinds[i]
+		model := ""
+		if k.IsModel() {
+			model = k.ModelsList()[0]
+		}
 		wants = append(wants, spec.Want{Kind: name, Model: model})
 		if r, ok, err := l.c.FindResult(ctx, name, tree, ""); err != nil {
 			return nil, err
-		} else if ok && r.Model == model && (!k.IsModel() || r.OK) {
+		} else if ok && r.Model == model && (!k.IsModel() || r.OK) && store.TrustedRecorder(r.RecordedBy) {
 			fmt.Fprintf(l.out, "%s %s t:%s (recorded)\n", name, okWord(r.OK), tree[:8])
 			continue
 		}
 		if k.IsModel() {
 			if patch := l.patch(ctx, head); patch != "" {
-				if r, ok, err := l.c.FindResultByPatch(ctx, name, l.repo.Name, patch, model); err == nil && ok && r.OK {
+				if r, ok, err := l.c.FindResultByPatch(ctx, name, l.repo.Name, patch, model); err == nil && ok && r.OK && store.TrustedRecorder(r.RecordedBy) {
 					fmt.Fprintf(l.out, "%s ok (carried from t:%.8s: the diff is unchanged)\n", name, r.TreeHash)
 					continue
 				}

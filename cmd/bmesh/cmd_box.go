@@ -156,10 +156,13 @@ func (a *app) boxHere(args []string) error {
 	return nil
 }
 
-// boxNotes prints this box's notes.md and every box's notes the hub holds.
+// boxNotes prints every box's notes as the hub holds them from their
+// heartbeats (this box's from its notes.md, so they read the same before
+// its first heartbeat), or one box's; with no hub, this box's own.
 func (a *app) boxNotes(args []string) error {
-	if _, err := parse(a.flags("box notes"), args); err != nil {
-		return err
+	pos, err := parse(a.flags("box notes"), args)
+	if err != nil || len(pos) > 1 {
+		return cmpErr(err, fail(exitUsage, "usage: bmesh box notes [<box>] [--json]"))
 	}
 	if err := a.loadConfig(); err != nil {
 		return err
@@ -171,20 +174,33 @@ func (a *app) boxNotes(args []string) error {
 	ctx, cancel := cmdCtx()
 	defer cancel()
 	out := map[string]string{a.cfg.BoxName(): notes}
-	if c, err := a.hub(); err == nil {
-		if boxes, err := c.ListBoxes(ctx); err == nil {
-			for _, b := range boxes {
-				if b.Notes != "" && b.Name != a.cfg.BoxName() {
-					out[b.Name] = b.Notes
-				}
+	if c, err := a.hub(); err != nil {
+		fmt.Fprintf(a.stderr, "bmesh: no hub (%v): this box's notes only\n", err)
+	} else if boxes, err := c.ListBoxes(ctx); err != nil {
+		fmt.Fprintf(a.stderr, "bmesh: no hub (%v): this box's notes only\n", err)
+	} else {
+		for _, b := range boxes {
+			if b.Name != a.cfg.BoxName() {
+				out[b.Name] = b.Notes
 			}
 		}
+	}
+	if len(pos) == 1 {
+		n, ok := out[pos[0]]
+		if !ok {
+			return fail(exitUsage, "no box %s on the mesh (bmesh box list)", pos[0])
+		}
+		if strings.TrimSpace(n) == "" && !a.json {
+			fmt.Fprintf(a.stdout, "notes: none for %s\n", pos[0])
+			return nil
+		}
+		out = map[string]string{pos[0]: n}
 	}
 	if a.json {
 		return a.printJSON(out)
 	}
 	for _, name := range sortedKeys(out) {
-		if out[name] == "" {
+		if strings.TrimSpace(out[name]) == "" {
 			continue
 		}
 		fmt.Fprintf(a.stdout, "## %s\n\n%s\n\n", name, strings.TrimSpace(out[name]))

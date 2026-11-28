@@ -267,3 +267,35 @@ func TestClaudeFailedTurnShowsInStatus(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 }
+
+// StartSpec.Env reaches every turn, the first and each resumed one, over
+// what the caller's environment has; the file keeping it is the owner's.
+func TestClaudeEnvReachesEveryTurn(t *testing.T) {
+	useFake(t, "BMESH_CLAUDE_COMMAND", "fake-claude.sh", "FAKE_LOG")
+	t.Setenv("FAKE_RESULT", "inherited")
+	r, repo, brief := claudeRepo(t)
+	if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, BriefPath: brief, ThreadID: "th-env",
+		Env: []string{"FAKE_RESULT=from the node's env", "BMESH_NODE=demo-001"}}); err != nil {
+		t.Fatal(err)
+	}
+	reply := func(want string) func() bool {
+		return func() bool {
+			st, err := r.Status(context.Background(), "th-env")
+			return err == nil && !st.Running && st.LastReply == want
+		}
+	}
+	testutil.Until(t, "turn 1 with the env", reply("from the node's env"))
+	if err := r.Send(context.Background(), "th-env", "wake up"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Until(t, "turn 2 with the env", func() bool {
+		b, _ := os.ReadFile(filepath.Join(r.Dir, "th-env", "turn-2.json"))
+		return reply("from the node's env")() && len(b) > 0
+	})
+	if fi, err := os.Stat(filepath.Join(r.Dir, "th-env", "env")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("env file: %v %v", fi, err)
+	}
+	if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, BriefPath: brief, ThreadID: "th-bad", Env: []string{"A=1\nB=2"}}); err == nil {
+		t.Fatal("an env value with a newline was kept")
+	}
+}

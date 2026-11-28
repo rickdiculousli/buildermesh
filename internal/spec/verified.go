@@ -144,9 +144,10 @@ type Results interface {
 // command kind.
 type Want struct{ Kind, Model string }
 
-// ComposeVerified makes an entry per want from the results recorded for
-// the tree of rev (HEAD, or a commit) in repoPath (registry repo), recorded
-// with no args. A model kind with none there takes the newest result of
+// ComposeVerified makes an entry per want from the results a box or the
+// operator (store.TrustedRecorder) recorded for the tree of rev (HEAD, or a
+// commit) in repoPath (registry repo), with no args; a session's result
+// never counts. A model kind with none there takes the newest result of
 // that model recorded with rev's patch-id (the diff from its merge-base
 // with main to rev) at another tree, as an entry carried from that tree. A
 // want with neither is left out. Entries are sorted by kind, then model.
@@ -165,7 +166,7 @@ func ComposeVerified(ctx context.Context, rs Results, repoPath, repo, rev string
 		if err != nil {
 			return nil, err
 		}
-		if ok && r.Model == w.Model {
+		if ok && r.Model == w.Model && store.TrustedRecorder(r.RecordedBy) {
 			out = append(out, Entry{Kind: w.Kind, OK: r.OK, Tree8: tree[:8], Model: w.Model})
 			continue
 		}
@@ -176,7 +177,7 @@ func ComposeVerified(ctx context.Context, rs Results, repoPath, repo, rev string
 		if err != nil {
 			return nil, err
 		}
-		if ok && len(r.TreeHash) >= 8 {
+		if ok && len(r.TreeHash) >= 8 && store.TrustedRecorder(r.RecordedBy) {
 			e := Entry{Kind: w.Kind, OK: r.OK, Tree8: tree[:8], Model: w.Model}
 			if r.TreeHash != tree {
 				e.Carried = r.TreeHash[:8]

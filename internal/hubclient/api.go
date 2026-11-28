@@ -465,6 +465,24 @@ func (c *Client) AddUsage(ctx context.Context, u store.Usage) (store.Usage, erro
 	return out, err
 }
 
+// RecentEvents is the hub's newest events (limit 0 is its default), oldest
+// of them first, about node and of kind when given.
+func (c *Client) RecentEvents(ctx context.Context, node, kind string, limit int) ([]store.Event, error) {
+	q := url.Values{}
+	if node != "" {
+		q.Set("node", node)
+	}
+	if kind != "" {
+		q.Set("kind", kind)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var out []store.Event
+	_, err := c.do(ctx, "GET", "/v1/events", q, nil, &out)
+	return out, err
+}
+
 func (c *Client) ListUsage(ctx context.Context, since time.Time) ([]store.Usage, error) {
 	var out []store.Usage
 	_, err := c.do(ctx, "GET", "/v1/usage", url.Values{"since": {strconv.FormatInt(since.Unix(), 10)}}, nil, &out)

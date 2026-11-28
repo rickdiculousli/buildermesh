@@ -66,6 +66,7 @@ func (s *Server) routes() {
 
 	s.handle("POST /v1/events", s.appendEvent)
 	s.handle("GET /v1/stream", s.stream)
+	s.handle("GET /v1/events", s.recentEvents)
 	m.HandleFunc("GET /metrics", s.metrics)
 }
 
@@ -198,7 +199,10 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, p auth.Princi
 	if err := decode(r, &req); err != nil {
 		return err
 	}
-	hb := store.Heartbeat{Box: name, Version: req.Version, OS: req.OS, T3ExpiresAt: req.T3ExpiresAt, ReposJSON: req.ReposJSON}
+	if req.Notes != nil && len(*req.Notes) > NotesMax {
+		return badRequest("notes are %d bytes, more than %d", len(*req.Notes), NotesMax)
+	}
+	hb := store.Heartbeat{Box: name, Version: req.Version, OS: req.OS, T3ExpiresAt: req.T3ExpiresAt, ReposJSON: req.ReposJSON, Notes: req.Notes}
 	if m := req.Metrics; m != nil {
 		hb.Metrics = &store.BoxMetrics{CPUPct: m.CPUPct, MemUsedBytes: int64(m.MemUsedBytes), MemTotalBytes: int64(m.MemTotalBytes),
 			DiskUsedBytes: int64(m.DiskUsedBytes), DiskTotalBytes: int64(m.DiskTotalBytes)}

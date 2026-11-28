@@ -14,6 +14,7 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/auth"
 	"github.com/rickdiculousli/buildermesh/internal/boxd"
 	"github.com/rickdiculousli/buildermesh/internal/brief"
+	"github.com/rickdiculousli/buildermesh/internal/checkout"
 	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/gitwork"
 	"github.com/rickdiculousli/buildermesh/internal/hub"
@@ -92,12 +93,12 @@ func (a *app) nodeEvent(args []string) error {
 		if *commit == "" {
 			return fail(exitUsage, "a lead's done names its landing: --commit SHA (land does it for you)")
 		}
-		on, sha, err := spec.OnMain(ctx, ln.Worktree, *commit, true)
+		sha, err := gitOut(ctx, ln.Worktree, "rev-parse", "--verify", "--end-of-options", *commit+"^{commit}")
 		if err != nil {
-			return err
+			return fail(exitUsage, "--commit %s: %v", *commit, err)
 		}
-		if !on {
-			return fail(exitRefused, "refused: %s is not on main; land it first", *commit)
+		if err := checkSpecDone(ctx, c, n, ln.Worktree, sha); err != nil {
+			return err
 		}
 		*commit = sha
 	}
@@ -120,16 +121,6 @@ func (a *app) nodeEvent(args []string) error {
 	}
 	fmt.Fprintf(a.stdout, "%s %s\n", ev, ln.Path)
 	return nil
-}
-
-// actorHub is the hub as this command's node when one resolves, else as
-// this box (the operator).
-func (a *app) actorHub() (*hubclient.Client, error) {
-	c, _, err := a.nodeHub()
-	if errors.Is(err, errNoNode) {
-		return a.hub()
-	}
-	return c, err
 }
 
 func (a *app) nodeSend(args []string) error {
@@ -156,7 +147,7 @@ func (a *app) nodeSend(args []string) error {
 	}
 	ctx, cancel := cmdCtx()
 	defer cancel()
-	c, err := a.actorHub()
+	c, err := a.hub()
 	if err != nil {
 		return err
 	}
@@ -209,6 +200,100 @@ func (a *app) nodeInbox(args []string) error {
 	return nil
 }
 
+// passLanded is how a lead's done names its landing.
+const passLanded = "pass --commit the commit bmesh land printed as landed"
+
+// checkSpecDone refuses a lead's done unless commit is on main, carries
+// the Spec trailer of n's spec and a Verified trailer every entry of which
+// a box or the operator recorded for commit's tree (or, carried, for the
+// diff commit landed), so a lead can't name main's head with nothing of
+// its own landed.
+func checkSpecDone(ctx context.Context, rs spec.Results, n store.Node, dir, commit string) error {
+	on, ref, err := spec.OnMain(ctx, dir, commit, true)
+	if err != nil {
+		return err
+	}
+	if !on {
+		return fail(exitRefused, "refused: %.8s is not on %s; land it first (bmesh land)", commit, ref)
+	}
+	l, err := spec.ReadLanded(ctx, dir, commit)
+	if err != nil {
+		return err
+	}
+	if want := fmt.Sprintf("%03d", n.SpecID); l.Spec != want {
+		if l.Spec == "" {
+			return fail(exitRefused, "not done: %.8s has no Spec trailer; %s", commit, passLanded)
+		}
+		return fail(exitRefused, "not done: %.8s landed spec %s, not %s; %s", commit, l.Spec, want, passLanded)
+	}
+	if l.Verified == "" {
+		return fail(exitRefused, "not done: %.8s has no Verified trailer; %s, which carries it", commit, passLanded)
+	}
+	entries, err := spec.ParseVerified(l.Verified)
+	if err != nil {
+		return fail(exitRefused, "not done: %.8s's Verified trailer: %v; %s", commit, err, passLanded)
+	}
+	tree, err := spec.Tree(dir, commit)
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return fail(exitRefused, "not done: verified is empty")
+	}
+	for _, e := range entries {
+		switch {
+		case e.Behind():
+			return fail(exitRefused, "not done: verified entry %s is at:%s, which bmesh land never writes; %s", e.Kind, e.At, passLanded)
+		case !e.OK:
+			return fail(exitRefused, "not done: verified has a failing entry %s; %s, whose entries all pass", e.Kind, passLanded)
+		case e.Tree8 != tree[:8]:
+			return fail(exitRefused, "not done: verified entry %s is for tree %s, %.8s's tree is %s; %s", e.Kind, e.Tree8, commit, tree[:8], passLanded)
+		}
+		ok, err := recorded(ctx, rs, n.Repo, dir, commit, tree, e)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fail(exitRefused, "not done: verified names %s, but no result a box or the operator recorded backs it at t:%s; %s", e.Kind, cmpOr(e.Carried, tree[:8]), passLanded)
+		}
+	}
+	return nil
+}
+
+// recorded is whether a trusted result backs entry e of commit (at tree):
+// one recorded for tree itself, or, carried, a model result recorded at
+// e.Carried whose diff is one commit landed.
+func recorded(ctx context.Context, rs spec.Results, repo, dir, commit, tree string, e spec.Entry) (bool, error) {
+	trusted := func(r store.Result) bool {
+		return store.TrustedRecorder(r.RecordedBy) && r.OK == e.OK && r.Model == e.Model
+	}
+	if e.Carried == "" {
+		r, ok, err := rs.FindResult(ctx, e.Kind, tree, "")
+		return ok && trusted(r), err
+	}
+	if e.Model == "" {
+		return false, nil
+	}
+	revs, err := gitOut(ctx, dir, "rev-list", "--first-parent", "--max-count=100", "--end-of-options", commit+"~1")
+	if err != nil {
+		return false, nil
+	}
+	for _, base := range strings.Fields(revs) {
+		patch, err := checkout.PatchID(ctx, dir, base, commit)
+		if err != nil || patch == "" {
+			return false, err
+		}
+		r, ok, err := rs.FindResultByPatch(ctx, e.Kind, repo, patch, e.Model)
+		if err != nil {
+			return false, err
+		}
+		if ok && trusted(r) && strings.HasPrefix(r.TreeHash, e.Carried) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // boxCommand runs a stop or prune for node path on the box it runs on,
 // through the hub, and prints the answer.
 func (a *app) boxCommand(op, path string) error {
@@ -236,8 +321,10 @@ func (a *app) nodeStop(args []string) error {
 	return a.boxCommand("stop", pos[0])
 }
 
-// nodeForget removes a done node's worktree and branch on its box and
-// forgets it; a node no box started is deleted from the hub.
+// nodeForget removes a settled (done, stopped or blocked) node's worktree
+// and branch on the box it runs on and forgets it there and on the hub, so
+// no worktree is left behind; a node with no box is deleted from the hub.
+// An idle node may be a session starting: it is refused like a live one.
 func (a *app) nodeForget(args []string) error {
 	pos, err := parse(a.flags("node forget"), args)
 	if err != nil || len(pos) != 1 {
@@ -256,20 +343,23 @@ func (a *app) nodeForget(args []string) error {
 	if err != nil {
 		return err
 	}
-	if live(n.State) && n.State != store.Idle {
+	if live(n.State) {
 		return fail(exitRefused, "refused: %s is %s; stop it first (bmesh node stop %s)", n.Path, n.State, n.Path)
 	}
-	if n.State != store.Done {
+	if n.Host == "" {
 		if err := c.DeleteNode(ctx, n.Path); err != nil {
 			return err
-		}
-		if n.Host == a.cfg.BoxName() {
-			localNodes().Remove(n.Path)
 		}
 		fmt.Fprintf(a.stdout, "forgot %s\n", n.Path)
 		return nil
 	}
-	return a.boxCommand("prune", n.Path)
+	if err := a.boxCommand("prune", n.Path); err != nil {
+		return err
+	}
+	if _, err := c.GetNode(ctx, n.Path); err == nil {
+		return fail(exitRefused, "refused: %s's box kept it (above); settle its worktree there, then forget it again", n.Path)
+	}
+	return nil
 }
 
 func cmpErr(err, other error) error {
@@ -395,7 +485,7 @@ func (a *app) executorRemove(args []string) error {
 	}
 	ctx, cancel := cmdCtx()
 	defer cancel()
-	_, lead, err := a.nodeHub()
+	c, lead, err := a.nodeHub()
 	if err != nil {
 		return err
 	}
@@ -420,8 +510,8 @@ func (a *app) executorRemove(args []string) error {
 			fmt.Fprintln(a.stdout, l)
 		}
 	}
-	if bc, err := a.boxHub(); err == nil {
-		bc.DeleteNode(ctx, path)
+	if err := c.DeleteNode(ctx, path); err != nil && !errors.Is(err, hubclient.ErrNotFound) {
+		return err
 	}
 	localNodes().Remove(path)
 	fmt.Fprintf(a.stdout, "removed %s\n", path)
@@ -472,7 +562,7 @@ func (a *app) feedbackList(args []string) error {
 	if err := a.loadConfig(); err != nil {
 		return err
 	}
-	c, err := a.actorHub()
+	c, err := a.hub()
 	if err != nil {
 		return err
 	}
@@ -511,7 +601,7 @@ func (a *app) feedbackDrain(args []string) error {
 	}
 	ctx, cancel := cmdCtx()
 	defer cancel()
-	c, err := a.actorHub()
+	c, err := a.hub()
 	if err != nil {
 		return err
 	}

@@ -61,7 +61,11 @@ type HeartbeatRequest struct {
 	T3ExpiresAt time.Time
 	ReposJSON   string
 	Metrics     *sysmetrics.Sample
+	Notes       *string // the box's notes.md, at most NotesMax bytes; nil keeps the hub's
 }
+
+// NotesMax is the most of a box's notes a heartbeat may carry.
+const NotesMax = 16 << 10
 
 // ApprovalPending is a 202 reply: the write waits on the admin's approval.
 type ApprovalPending struct {

@@ -94,7 +94,7 @@ func (a *app) cmdIdeate(args []string) error {
 		return err
 	}
 	*model, *effort = cmpOr(*model, a.cfg.Models.Proposer), cmpOr(*effort, a.cfg.Models.ProposerEffort)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(a.baseCtx(), 10*time.Minute)
 	defer cancel()
 	c, err := a.boxHub()
 	if err != nil {

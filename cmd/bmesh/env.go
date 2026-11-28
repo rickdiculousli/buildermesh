@@ -77,10 +77,36 @@ func (a *app) client(ah hubclient.Auth) *hubclient.Client {
 	return c
 }
 
+// sessionNode is the node this process's environment makes it a session
+// of: BMESH_TOKEN's node, else BMESH_NODE; "" outside a session. A
+// session never speaks as the box.
+func sessionNode() string {
+	if p, _, ok := tokenNode(os.Getenv("BMESH_TOKEN")); ok {
+		return p
+	}
+	return os.Getenv("BMESH_NODE")
+}
+
+// inSession is whether BMESH_TOKEN or BMESH_NODE is set.
+func inSession() bool { return os.Getenv("BMESH_TOKEN") != "" || os.Getenv("BMESH_NODE") != "" }
+
+// refuseInSession refuses what only the box (or the operator at its
+// terminal) runs, from a node's session.
+func refuseInSession(what string) error {
+	if !inSession() {
+		return nil
+	}
+	return fail(exitRefused, "refused: %s runs as the box, and this is node %s's session (BMESH_NODE or BMESH_TOKEN is set); run it from a terminal on the box",
+		what, cmpOr(sessionNode(), "?"))
+}
+
 // boxAuth is how this box's own commands speak to the hub: as the
 // operator by the loopback secret on a single box, else signed with the
-// box key.
+// box key; never from a node's session.
 func (a *app) boxAuth() (hubclient.Auth, error) {
+	if err := refuseInSession("this command"); err != nil {
+		return nil, err
+	}
 	if err := a.loadConfig(); err != nil {
 		return nil, err
 	}
@@ -106,20 +132,21 @@ func (a *app) boxHub() (*hubclient.Client, error) {
 	return a.client(ah), nil
 }
 
-// hub is the hub as the session's node when BMESH_TOKEN is set, else as
-// this box.
+// hub is the hub as this command's node when one resolves (nodeHub: the
+// session's, --node's, or the local node whose worktree holds this
+// directory), else as this box. A session (BMESH_NODE or BMESH_TOKEN set)
+// is always its node, never the box.
+// shortcut: the t3 runner passes no env to its threads yet, so a T3
+// session outside its worktree and without --node speaks as the box; pass
+// env through T3 when it can.
 func (a *app) hub() (*hubclient.Client, error) {
 	if a.hc != nil {
 		return a.hc, nil
 	}
-	if err := a.loadConfig(); err != nil {
-		return nil, err
+	c, _, err := a.nodeHub()
+	if errors.Is(err, errNoNode) && !inSession() {
+		c, err = a.boxHub()
 	}
-	if tok := os.Getenv("BMESH_TOKEN"); tok != "" {
-		a.hc = a.client(hubclient.NodeTokenAuth(tok))
-		return a.hc, nil
-	}
-	c, err := a.boxHub()
 	if err != nil {
 		return nil, err
 	}
@@ -131,6 +158,9 @@ func (a *app) hub() (*hubclient.Client, error) {
 // the Keychain (or the sealed file) behind a bmesh dialog naming title and
 // details.
 func (a *app) approvalHub(title string, details ...string) (*hubclient.Client, ed25519.PrivateKey, error) {
+	if err := refuseInSession("the approval key"); err != nil {
+		return nil, nil, err
+	}
 	k, err := a.approvalKey(title, details...)
 	if err != nil {
 		return nil, nil, err
@@ -195,7 +225,17 @@ func (a *app) givenNode() string { return cmp.Or(a.node, os.Getenv("BMESH_NODE")
 
 // localNode is the session this box started that this command runs as:
 // --node or BMESH_NODE, else the one whose worktree holds this directory.
+// In a session it may be the session's node or one under it on this box
+// (a lead's executor shares its lead's env), never another.
 func (a *app) localNode() (boxd.LocalNode, bool, error) {
+	ln, ok, err := a.resolveNode()
+	if s := sessionNode(); err == nil && s != "" && ln.Path != "" && ln.Path != s && !strings.HasPrefix(ln.Path, s+".") {
+		return ln, false, fail(exitRefused, "refused: this is node %s's session; it may not act as node %s", s, ln.Path)
+	}
+	return ln, ok, err
+}
+
+func (a *app) resolveNode() (boxd.LocalNode, bool, error) {
 	if p := a.givenNode(); p != "" {
 		if !auth.ValidNodePath(p) {
 			return boxd.LocalNode{}, false, fail(exitUsage, "node %q is not a node path", p)
@@ -228,8 +268,8 @@ func (a *app) localNode() (boxd.LocalNode, bool, error) {
 }
 
 // nodeHub is the hub as this command's node, and the node: BMESH_TOKEN
-// when set, else the node's token file, minted again from the box key
-// when it is missing or near its end.
+// when it is that node's, else the node's token file, minted again from
+// the box key when it is missing or near its end.
 func (a *app) nodeHub() (*hubclient.Client, boxd.LocalNode, error) {
 	if err := a.loadConfig(); err != nil {
 		return nil, boxd.LocalNode{}, err
@@ -242,8 +282,12 @@ func (a *app) nodeHub() (*hubclient.Client, boxd.LocalNode, error) {
 		return nil, ln, errNoNode
 	}
 	a.self = ln.Path
+	// The session's token, until its last hour: a session on this box
+	// then reads its token file, minted afresh.
 	if tok := os.Getenv("BMESH_TOKEN"); tok != "" {
-		return a.client(hubclient.NodeTokenAuth(tok)), ln, nil
+		if p, _, exp, _ := tokenClaims(tok); p == ln.Path && (!ok || time.Until(exp) > time.Hour) {
+			return a.client(hubclient.NodeTokenAuth(tok)), ln, nil
+		}
 	}
 	if !ok {
 		return nil, ln, fail(exitRefused, "node %s is no session this box started; run it on its own box", ln.Path)

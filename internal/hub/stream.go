@@ -93,6 +93,41 @@ func (s *Server) appendEvent(w http.ResponseWriter, r *http.Request, p auth.Prin
 	return ok(w, EventReply{Seq: seq, Dup: dup})
 }
 
+// eventsMax is the most events GET /v1/events returns.
+const eventsMax = 200
+
+// recentEvents is GET /v1/events?node=&kind=&limit=: the newest events
+// (limit 50 by default, at most eventsMax), oldest of them first, about a
+// node and of a kind when given. A node reads only its own and its
+// tree's (node defaults to its own path); a box or the operator any.
+func (s *Server) recentEvents(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
+	q := r.URL.Query()
+	node, kind := q.Get("node"), q.Get("kind")
+	limit, err := queryInt(r, "limit")
+	if err != nil {
+		return err
+	}
+	if limit < 0 || limit > eventsMax {
+		return badRequest("limit %d: want 0 to %d", limit, eventsMax)
+	}
+	if node != "" && !auth.ValidNodePath(node) {
+		return badRequest("node %q is not a node path", node)
+	}
+	if p.Kind == auth.KindNode {
+		if node == "" {
+			node = p.NodePath
+		}
+		if node != p.NodePath && !strings.HasPrefix(node, p.NodePath+".") {
+			return forbidden("node %s may read only its own tree's events, not %s's", p.NodePath, node)
+		}
+	}
+	evs, err := s.st.RecentEvents(r.Context(), node, kind, int(limit))
+	if err != nil {
+		return err
+	}
+	return ok(w, evs)
+}
+
 // streamBatch is how many events one read of the log takes.
 const streamBatch = 500
 

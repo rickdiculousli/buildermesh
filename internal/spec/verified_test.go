@@ -118,7 +118,7 @@ func (f *fakeResults) FindResultByPatch(_ context.Context, kind, repo, patch, mo
 }
 
 func result(kind, tree, model, patch string, ok bool) store.Result {
-	return store.Result{Key: store.ResultKey(kind, tree, ""), Kind: kind, Repo: "r", TreeHash: tree, Model: model, PatchID: patch, OK: ok}
+	return store.Result{Key: store.ResultKey(kind, tree, ""), Kind: kind, Repo: "r", TreeHash: tree, Model: model, PatchID: patch, OK: ok, RecordedBy: "box:k16"}
 }
 
 var wants = []Want{{Kind: "review", Model: "claude-opus-5-5"}, {Kind: "verify"}}
@@ -148,6 +148,17 @@ func TestComposeFromResultsAtHead(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
+	// A session's result, at the tree or by the diff, never counts.
+	byNode := result("verify", tree, "", "", true)
+	byNode.RecordedBy = "r-001"
+	rs.put(byNode)
+	carried := result("review", strings.Repeat("1", 40), "claude-opus-5-5", "", true)
+	carried.RecordedBy = "r-001"
+	rs.put(carried)
+	if got, _ := ComposeVerified(ctx, rs, repo, "r", "HEAD", wants); len(got) != 1 || got[0].Kind != "review" {
+		t.Fatalf("a session's verify counted: %+v", got)
+	}
+	rs.put(result("verify", tree, "", "", true))
 	// A newer failure for the same kind and model wins over the older pass.
 	rs.put(result("review", tree, "claude-opus-5-5", "", false))
 	if got, _ := ComposeVerified(ctx, rs, repo, "r", "HEAD", wants); len(got) != 2 || got[0].OK {

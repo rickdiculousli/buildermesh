@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -98,13 +100,15 @@ func (a *app) cmdInit(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if *hubURL != "" {
-		approvalPub := a.approvalPub()
-		if approvalPub == nil && cfg.Box.Role != auth.BoxWorker {
-			if approvalPub, err = a.makeApprovalKey(); err != nil {
-				return err
-			}
+	// An admin or secure box always has an approval key: the hub reads a
+	// box with none as one whose writes need no human say-so.
+	approvalPub := a.approvalPub()
+	if approvalPub == nil && cfg.Box.Role != auth.BoxWorker {
+		if approvalPub, err = a.makeApprovalKey(); err != nil {
+			return err
 		}
+	}
+	if *hubURL != "" {
 		jc := hubclient.New(*hubURL, nil)
 		jc.HTTP = httpClient
 		res, err := jc.JoinWithApprovalKey(ctx, strings.TrimSpace(*invite), cfg.BoxName(), key.Public().(ed25519.PublicKey), approvalPub)
@@ -113,6 +117,20 @@ func (a *app) cmdInit(args []string) error {
 		}
 		os.WriteFile(filepath.Join(cfg.ConfigDir(), "hub.pub"), []byte(hosts.KeyHex(res.HubKey)+"\n"), 0o600)
 		fmt.Fprintf(a.stdout, "joined %s as %s (%s)\n", *hubURL, res.Box, res.Role)
+		if res.Role != cfg.Box.Role {
+			// The invite's role is the box's: its daemon runs as the hub knows it.
+			if err := setBoxRole(cfgPath, res.Role); err != nil {
+				return fail(exitRefused, "joined as %s, but %s says role %q and could not be rewritten (%v): set [box] role = %q there", res.Role, cfgPath, cfg.Box.Role, err, res.Role)
+			}
+			a.cfg = nil
+			if err := a.loadConfig(); err != nil {
+				return err
+			}
+			if cfg = a.cfg; cfg.Box.Role != res.Role {
+				return fail(exitRefused, "joined as %s, but %s still reads role %q: set [box] role = %q there", res.Role, cfgPath, cfg.Box.Role, res.Role)
+			}
+			fmt.Fprintf(a.stdout, "config: role %s, as the invite says\n", res.Role)
+		}
 	}
 	if !*noRepo {
 		if err := a.registerCwdRepo(ctx); err != nil {
@@ -147,6 +165,23 @@ func (a *app) cmdInit(args []string) error {
 	}
 	fmt.Fprintf(a.stdout, "box %s (%s), %s; runner %s\nnext: bmesh serve (or the service), then bmesh status\n", cfg.BoxName(), cfg.Box.Role, mode, cfg.Runner.Kind)
 	return nil
+}
+
+// roleLineRE is [box] role's line as init writes it.
+var roleLineRE = regexp.MustCompile(`(?m)^(\s*role\s*=\s*)"[^"\n]*"`)
+
+// setBoxRole rewrites the config's [box] role line to role.
+func setBoxRole(path, role string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	loc := roleLineRE.FindSubmatchIndex(b)
+	if loc == nil {
+		return errors.New("it has no role line")
+	}
+	out := append(append(append([]byte{}, b[:loc[3]]...), strconv.Quote(role)...), b[loc[1]:]...)
+	return os.WriteFile(path, out, 0o600)
 }
 
 func hostname() string {
@@ -278,9 +313,9 @@ func writeService(configDir string, u unit, force bool) (string, string, []strin
 			kill = "KillMode=process\n"
 		}
 		body := "[Unit]\nDescription=" + u.desc + "\nAfter=network-online.target\n\n[Service]\n" +
-			"ExecStart=" + exe + " " + u.cmd + "\nRestart=always\nRestartSec=5\n" +
+			"ExecStart=" + systemdQuote(exe) + " " + u.cmd + "\nRestart=always\nRestartSec=5\n" +
 			"RestartPreventExitStatus=" + strconv.Itoa(exitConfig) + "\n" + kill +
-			"Environment=" + strings.ReplaceAll(env, "\n", "\nEnvironment=") + "\n\n" +
+			"Environment=" + systemdQuote(strings.ReplaceAll(env, "\n", "\x00")) + "\n\n" +
 			"[Install]\nWantedBy=default.target\n"
 		state, err := placeUnit(file, body, force)
 		if err != nil {
@@ -299,14 +334,14 @@ func writeService(configDir string, u unit, force bool) (string, string, []strin
 <plist version="1.0">
 <dict>
 	<key>Label</key><string>` + u.label + `</string>
-	<key>ProgramArguments</key><array><string>` + exe + `</string><string>` + u.cmd + `</string></array>
+	<key>ProgramArguments</key><array><string>` + xmlEscape(exe) + `</string><string>` + u.cmd + `</string></array>
 	<key>EnvironmentVariables</key><dict>
 ` + plistEnv(env) + `	</dict>
 	<key>RunAtLoad</key><true/>
 	<key>KeepAlive</key><true/>
 	<key>ThrottleInterval</key><integer>300</integer>
-	<key>StandardOutPath</key><string>` + log + `</string>
-	<key>StandardErrorPath</key><string>` + log + `</string>
+	<key>StandardOutPath</key><string>` + xmlEscape(log) + `</string>
+	<key>StandardErrorPath</key><string>` + xmlEscape(log) + `</string>
 </dict>
 </plist>
 `
@@ -394,7 +429,25 @@ func plistEnv(env string) string {
 	var b strings.Builder
 	for _, kv := range strings.Split(env, "\n") {
 		k, v, _ := strings.Cut(kv, "=")
-		fmt.Fprintf(&b, "\t\t<key>%s</key><string>%s</string>\n", k, v)
+		fmt.Fprintf(&b, "\t\t<key>%s</key><string>%s</string>\n", xmlEscape(k), xmlEscape(v))
 	}
+	return b.String()
+}
+
+// systemdQuote is s as one quoted systemd word (a path with spaces, a %
+// read as a specifier); NULs in s split it into several quoted words, one
+// per Environment assignment.
+func systemdQuote(s string) string {
+	var words []string
+	for _, w := range strings.Split(s, "\x00") {
+		words = append(words, strings.ReplaceAll(strconv.Quote(w), "%", "%%"))
+	}
+	return strings.Join(words, " ")
+}
+
+// xmlEscape is s as plist character data.
+func xmlEscape(s string) string {
+	var b strings.Builder
+	xml.EscapeText(&b, []byte(s))
 	return b.String()
 }

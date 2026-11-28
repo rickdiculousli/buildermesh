@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
@@ -86,7 +88,7 @@ func HereLine(self string, boxes []store.Box, pending []store.Approval, now time
 	if len(pending) > 0 {
 		var what []string
 		for _, a := range pending {
-			what = append(what, a.Summary)
+			what = append(what, quoteSummary(a.Summary))
 		}
 		line += "; waiting for your approval: " + strings.Join(what, ", ") + " (bmesh box approve)"
 	}
@@ -94,6 +96,28 @@ func HereLine(self string, boxes []store.Box, pending []store.Approval, now time
 		line += "; notes: `bmesh box notes`"
 	}
 	return line
+}
+
+// summaryMax is how many characters of an approval's summary the line
+// carries.
+const summaryMax = 80
+
+// quoteSummary is an approval summary as the session line carries it: a
+// box wrote it and every session reads it, so control characters go, it
+// is cut to summaryMax and quoted, never read as more of the line.
+func quoteSummary(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+	if r := []rune(strings.Join(strings.Fields(s), " ")); len(r) > summaryMax {
+		s = string(r[:summaryMax-1]) + "…"
+	} else {
+		s = string(r)
+	}
+	return strconv.Quote(s)
 }
 
 // HereStaleAfter is how old this-box.txt may be before --here says so: the

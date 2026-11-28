@@ -190,9 +190,11 @@ func AuthenticateJoinRequest(code string, req *JoinRequest) error {
 }
 
 // VerifyJoinRequest checks req against inv at now. A request whose MAC
-// fails counts against the invite and the MaxBadJoins-th burns it; the
-// first whose MAC verifies uses it up, and is then refused unless it is
-// for inv.Box with a well-formed Ed25519 key.
+// fails counts against the invite and the MaxBadJoins-th burns it. One
+// whose MAC verifies for an admin or secure invite but carries no
+// approval key is refused and leaves the invite unused, for the box to
+// join again with its key; any other uses it up, and is then refused
+// unless it is for inv.Box with a well-formed Ed25519 key.
 func (inv *Invite) VerifyJoinRequest(req JoinRequest, now time.Time) error {
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
@@ -214,6 +216,9 @@ func (inv *Invite) VerifyJoinRequest(req JoinRequest, now time.Time) error {
 			return ErrInviteBurned
 		}
 		return ErrBadMAC
+	}
+	if inv.Role != BoxWorker && req.ApprovalPubKey == "" {
+		return fmt.Errorf("invite %s joins %s as %s, which needs an approval key: run bmesh init again with --role %s (the invite is still good)", inv.ID, inv.Box, inv.Role, inv.Role)
 	}
 	inv.used = true
 	if req.Box != inv.Box {

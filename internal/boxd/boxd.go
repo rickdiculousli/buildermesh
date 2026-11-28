@@ -63,6 +63,7 @@ type Config struct {
 	Revision     string // the commit this binary was built from ("" unknown)
 	OS           string // default runtime.GOOS
 	T3TokenPath  string // the T3 token whose expiry the heartbeat reports ("" none)
+	ConfigDir    string // where the box's notes.md the heartbeat carries lives ("" none)
 
 	Runner  runner.Runner       // nil: sessions are not polled
 	Sampler *sysmetrics.Sampler // default one for StateDir's filesystem
