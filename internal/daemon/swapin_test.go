@@ -12,7 +12,6 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/meshtest"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
-	"github.com/rickdiculousli/buildermesh/internal/upgrade"
 )
 
 // swapSetup is updateSetup with a state dir and pushes to a fake ntfy, its
@@ -154,42 +153,29 @@ func TestSwappedInBinaryNotNewerLeftAlone(t *testing.T) {
 	}
 }
 
-// A newer binary whose walk is unfinished, or whose config check fails, is
-// refused with one log line, one push and the notice, then nothing more
-// until the walk record, the binary or the config changes; then the daemon
-// restarts.
-func TestSwappedInBinaryRefusedUntilItsWalkAndConfigPass(t *testing.T) {
+// A newer binary whose config check fails is refused with one log line,
+// one push and the notice, then nothing more until the binary or the
+// config changes; then the daemon restarts.
+func TestSwappedInBinaryRefusedUntilItsConfigPasses(t *testing.T) {
 	for _, tc := range []struct {
-		name, why, record string
-		config            int
-		fix               func(t *testing.T, u *ufix, next string)
+		name string
+		fix  func(t *testing.T, u *ufix, next string)
 	}{
-		{"walk pending", "its walk is unfinished (upgrade notes pending since v0.1.0: run bmesh update)", "v0.1.0", 0,
-			func(t *testing.T, u *ufix, next string) {
-				if err := upgrade.WriteInstalled(u.d.StateDir, upgrade.Record{Version: "v0.2.0", Revision: next, At: "2026-10-23T06:00:00Z"}); err != nil {
-					t.Fatal(err)
-				}
-			}},
-		{"config check", "its config check failed: config x: [runner] t3_server is empty", "v0.2.0", 3,
-			func(t *testing.T, u *ufix, next string) { u.swapIn(t, next[:8], 0) }},
-		{"config fixed", "its config check failed: config x: [runner] t3_server is empty", "v0.2.0", 3,
-			func(t *testing.T, u *ufix, next string) {
-				if err := os.WriteFile(u.d.Cfg.Path(), []byte("# fixed\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}},
+		{"binary changed", func(t *testing.T, u *ufix, next string) { u.swapIn(t, next[:8], 0) }},
+		{"config fixed", func(t *testing.T, u *ufix, next string) {
+			if err := os.WriteFile(u.d.Cfg.Path(), []byte("# fixed\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			u, ntfy := swapSetup(t, map[string]string{})
 			u.tag(t, "v0.1.0", u.d.Revision)
 			next := u.land(t, "a.txt")
 			u.tag(t, "v0.2.0", next)
-			if err := upgrade.WriteInstalled(u.d.StateDir, upgrade.Record{Version: tc.record, At: "2026-10-23T05:00:00Z"}); err != nil {
-				t.Fatal(err)
-			}
 			u.start(t)
-			u.swapIn(t, next[:8], tc.config)
-			line := "update: v0.2.0 is at " + u.exe + " but " + tc.why + "; not restarting onto it"
+			u.swapIn(t, next[:8], 3)
+			line := "update: v0.2.0 is at " + u.exe + " but its config check failed: config x: [runner] t3_server is empty; not restarting onto it"
 			waitFor(t, 10*time.Second, "the refusal", func() bool { return strings.Contains(u.log.String(), line) })
 			u.noRestart(t, 1500*time.Millisecond) // several scans
 			if n := strings.Count(u.log.String(), line); n != 1 {
@@ -210,8 +196,6 @@ func TestSwappedInBinaryRefusedUntilItsWalkAndConfigPass(t *testing.T) {
 	}
 }
 
-// A daemon says in its started that it restarts itself only when it can:
-// a binary to restart, a state dir, a history to read and, on Windows,
 // serve --restart.
 func TestStartedSaysItRestarts(t *testing.T) {
 	u, _ := swapSetup(t, map[string]string{})

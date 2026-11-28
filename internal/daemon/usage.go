@@ -20,3 +20,14 @@ func usageOnce(ctx context.Context, d Deps) {
 		d.Log.Warn("usage: pass", "err", err)
 	}
 }
+
+// repoPaths is the registry's rows that resolve here: name to checkout path.
+func repoPaths(d Deps) map[string]string {
+	repos := map[string]string{}
+	for _, name := range d.Cfg.RepoNames() {
+		if _, p, err := d.Cfg.RepoPath(name); err == nil {
+			repos[name] = p
+		}
+	}
+	return repos
+}

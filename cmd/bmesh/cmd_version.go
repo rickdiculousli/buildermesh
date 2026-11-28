@@ -10,11 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/daemon"
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
-	"github.com/rickdiculousli/buildermesh/internal/upgrade"
 )
 
 // readBuildInfo is debug.ReadBuildInfo; tests give the binary a revision.
@@ -159,8 +157,7 @@ func (a *app) restartLine(dir, rev string) {
 	if err != nil || !ok || ev.Text == "" || ev.Text == selfupdate.Unknown || selfupdate.Same(ev.Text, rev) {
 		return
 	}
-	if rev != "" && slices.Contains(ev.Can, daemon.CanRestart) &&
-		upgrade.Pending(config.StateDir(), selfupdate.Describe(dir, rev)) == "" {
+	if rev != "" && slices.Contains(ev.Can, daemon.CanRestart) {
 		fmt.Fprintf(a.stdout, "this box's daemon restarts onto %s within a minute\n", selfupdate.Short(rev))
 		return
 	}

@@ -1,8 +1,9 @@
-// Package proc puts a command in its own process group and kills the group,
-// so no descendant outlives a run: a new session (Setsid, so no controlling
-// terminal) and kill(-pid) on Unix, a new process group and taskkill /T on
-// Windows.
-package proc
+package shell
+
+// Group, KillGroup and QuitGroup put a command in its own process group and
+// kill the group, so no descendant outlives a run: a new session (Setsid,
+// so no controlling terminal) and kill(-pid) on Unix, a new process group
+// and taskkill /T on Windows.
 
 import "os/exec"
 
@@ -25,15 +26,4 @@ func QuitGroup(cmd *exec.Cmd) error {
 		return nil
 	}
 	return quitGroup(cmd)
-}
-
-// Run starts cmd, looks at its group with w (nil: not at all) while it
-// runs, and waits for it.
-func Run(cmd *exec.Cmd, w *Watch) error {
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	w.Start(cmd.Process.Pid)
-	defer w.Stop()
-	return cmd.Wait()
 }

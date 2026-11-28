@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/proc"
+	"github.com/rickdiculousli/buildermesh/internal/shell"
 )
 
 // models are the --model shorthands; anything else is passed as given.
@@ -223,7 +223,7 @@ func (r *runner) turn(ctx context.Context, dir string, c *Cell, words string, st
 	cmd.Env = sessionEnv(r.env, dir, r.host)
 	cmd.Stdin = nil
 	cmd.Stdout, cmd.Stderr = stdout, stderr // files, never pipes: a child holding a pipe open would outlive the timeout
-	proc.Group(cmd)
+	shell.Group(cmd)
 	start := time.Now()
 	runErr := cmd.Start()
 	if runErr == nil {
@@ -233,16 +233,16 @@ func (r *runner) turn(ctx context.Context, dir string, c *Cell, words string, st
 		select {
 		case runErr = <-done:
 		case <-timer.C:
-			_ = proc.KillGroup(cmd)
+			_ = shell.KillGroup(cmd)
 			<-done
 			runErr = fmt.Errorf("killed after %s", r.timeout)
 		case <-ctx.Done():
-			_ = proc.KillGroup(cmd)
+			_ = shell.KillGroup(cmd)
 			<-done
 			runErr = fmt.Errorf("stopped: %w", ctx.Err())
 		}
 		timer.Stop()
-		_ = proc.KillGroup(cmd) // what the session left running in the background ends with its turn
+		_ = shell.KillGroup(cmd) // what the session left running in the background ends with its turn
 	}
 	t.WallMS = time.Since(start).Milliseconds()
 	stdout.Close()

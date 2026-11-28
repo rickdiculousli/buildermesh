@@ -17,8 +17,8 @@ func Lock(dir string) (unlock func(), err error) {
 }
 
 // LockUpdate takes <state dir>/update.lock (UpdateLockPath), waiting for
-// another holder: `bmesh update` holds it from before its swap to the end
-// of its walk, so the daemon never restarts onto a binary mid-walk.
+// another holder: `bmesh update` holds it from before its swap to its end,
+// so the daemon never restarts onto a binary mid-swap.
 func LockUpdate(stateDir string) (unlock func(), err error) {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return nil, err

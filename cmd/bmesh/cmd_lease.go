@@ -16,7 +16,7 @@ import (
 
 	"github.com/rickdiculousli/buildermesh/internal/kind"
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
-	"github.com/rickdiculousli/buildermesh/internal/proc"
+	"github.com/rickdiculousli/buildermesh/internal/shell"
 )
 
 const leaseUsage = "usage: bmesh lock-lease acquire <slot> [--ttl D] | lock-lease renew <key> [--ttl D] | " +
@@ -151,8 +151,8 @@ func (a *app) leaseRun(slot string, argv []string, ttl time.Duration) error {
 	return a.withLeases([]string{slot}, holder, ttl, slotCapacity, a.roleWait(a.stderr), func(ctx context.Context) error {
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = a.stdin, a.stdout, a.stderr
-		proc.Group(cmd)
-		cmd.Cancel = func() error { return proc.KillGroup(cmd) }
+		shell.Group(cmd)
+		cmd.Cancel = func() error { return shell.KillGroup(cmd) }
 		cmd.WaitDelay = time.Second // a killed command's children may hold its output open
 		err := cmd.Run()
 		var ee *exec.ExitError
@@ -186,9 +186,6 @@ type leaseWait struct {
 	// track, when set, is told each command an inline run starts (its
 	// setup, then the kind) and gets its output as it is printed.
 	track func(kind, command string) io.Writer
-	// noCheckups keeps the run's checkups off stderr: land's cmd carries
-	// the newest line instead.
-	noCheckups bool
 }
 
 // roleWait is an inline run's wait outside land: urgent from the operator
