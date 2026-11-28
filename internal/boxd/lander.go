@@ -140,10 +140,7 @@ func (d *Daemon) landed(ctx context.Context, ln LocalNode, n store.Node, r store
 		d.log.Warn("land: set landed", "node", n.Path, "err", err)
 	}
 	d.recordLocalCommit(r.Name, res.SHA)
-	ev := hub.EventRequest{Kind: "repo.landed", Text: r.Name + " " + res.SHA, PayloadJSON: mustJSON(map[string]string{"repo": r.Name, "sha": res.SHA})}
-	if _, err := d.hub.Emit(ctx, n.Path, ev); err != nil {
-		d.log.Warn("land: announce", "node", n.Path, "err", err)
-	}
+	d.announceLanded(ctx, r.Name, res.SHA)
 	d.moveTo(ctx, n, store.Done, "landed", res.Text)
 	d.tell(ctx, ln, "landed: "+res.Text)
 	d.log.Info("land: landed", "node", n.Path, "repo", r.Name, "sha", res.SHA)
@@ -172,7 +169,8 @@ func (d *Daemon) moveTo(ctx context.Context, n store.Node, to store.State, kind,
 }
 
 // tell puts text in the lead's inbox and sends it to its session, so a
-// lead mid-turn reads it after and an idle one wakes now.
+// lead mid-turn reads it after and an idle one wakes now. The send's key is
+// the message's, so a retry never delivers it twice.
 func (d *Daemon) tell(ctx context.Context, ln LocalNode, text string) {
 	rep, err := d.hub.Send(ctx, ln.Path, hub.InboxRequest{Kind: "message", Body: text})
 	if err != nil {
@@ -182,7 +180,8 @@ func (d *Daemon) tell(ctx context.Context, ln LocalNode, text string) {
 	if d.cfg.Runner == nil || ln.RunnerThread == "" {
 		return
 	}
-	if err := d.cfg.Runner.Send(ctx, ln.RunnerThread, text); err == nil || errors.Is(err, runner.ErrRunning) {
+	key := fmt.Sprintf("tell:%s:%d:%s", ln.Path, rep.ID, shortHash(text))
+	if err := runner.SendKeyed(ctx, d.cfg.Runner, ln.RunnerThread, text, key); err == nil || errors.Is(err, runner.ErrRunning) {
 		if err == nil {
 			d.mu.Lock()
 			d.woken[ln.Path] = max(d.woken[ln.Path], rep.ID)

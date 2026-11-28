@@ -130,6 +130,15 @@ func (s *Store) ListEvents(ctx context.Context, afterSeq int64, limit int, f Eve
 	return list(ctx, s.r, scanEvent, `SELECT `+eventCols+` FROM events WHERE `+strings.Join(where, " AND ")+` ORDER BY seq LIMIT ?`, append(args, limit)...)
 }
 
+// LastEventSeq is the highest seq the log ever handed out (0 for a new
+// log), kept even when retention has pruned that event: a stream client
+// past it is following a log that was recreated.
+func (s *Store) LastEventSeq(ctx context.Context) (int64, error) {
+	var seq int64
+	err := s.r.QueryRowContext(ctx, `SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)`).Scan(&seq)
+	return seq, err
+}
+
 // InboxMsg is one message to a node. A zero ReadAt means unread.
 type InboxMsg struct {
 	ID             int64

@@ -150,6 +150,23 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request, p auth.Princip
 	return ok(w, struct{}{})
 }
 
+// unclaim hands the caller's running job back to its queue, which never
+// offers it to the caller again, and tells the mesh it is queued once more.
+func (s *Server) unclaim(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
+	var req UnclaimRequest
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	j, err := s.st.UnclaimJob(r.Context(), r.PathValue("id"), p.Actor(), req.Reason)
+	if err != nil {
+		return err
+	}
+	if err := s.emit(r.Context(), p.Actor(), "job.queued", "", map[string]any{"id": j.ID, "queue": j.Queue, "repo": j.Repo, "declined_by": p.Actor()}); err != nil {
+		return err
+	}
+	return ok(w, j)
+}
+
 // cancel: the operator or a box cancels any job, a node only its own.
 func (s *Server) cancel(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	j, err := s.st.GetJob(r.Context(), r.PathValue("id"))

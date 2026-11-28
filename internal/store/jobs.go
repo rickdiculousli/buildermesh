@@ -38,17 +38,20 @@ type Job struct {
 	ResultKey   string
 	CreatedAt   time.Time
 	FinishedAt  time.Time
+	// DeclinedJSON is the JSON list of workers that handed the job back
+	// (UnclaimJob); the queue never offers it to them again.
+	DeclinedJSON string
 }
 
 const jobCols = `id, queue, repo, commit_sha, tree_hash, payload_json, requester, status, claimed_by,
-	heartbeat_at, output, result_key, created_at, finished_at`
+	heartbeat_at, output, result_key, created_at, finished_at, declined_json`
 
 func scanJob(r scanner) (Job, error) {
 	var j Job
 	var hb, fin sql.NullInt64
 	var created int64
 	err := r.Scan(&j.ID, &j.Queue, &j.Repo, &j.CommitSHA, &j.TreeHash, &j.PayloadJSON, &j.Requester, &j.Status, &j.ClaimedBy,
-		&hb, &j.Output, &j.ResultKey, &created, &fin)
+		&hb, &j.Output, &j.ResultKey, &created, &fin, &j.DeclinedJSON)
 	j.HeartbeatAt, j.CreatedAt, j.FinishedAt = fromNull(hb), fromUnix(created), fromNull(fin)
 	return j, err
 }
@@ -62,7 +65,7 @@ func (s *Store) EnqueueJob(ctx context.Context, j Job, evs ...Event) (Job, error
 	if j.ID == "" {
 		j.ID = NewID()
 	}
-	j.Status, j.CreatedAt, j.PayloadJSON = JobQueued, s.now(), or(j.PayloadJSON, "{}")
+	j.Status, j.CreatedAt, j.PayloadJSON, j.DeclinedJSON = JobQueued, s.now(), or(j.PayloadJSON, "{}"), "[]"
 	j.ClaimedBy, j.HeartbeatAt, j.Output, j.ResultKey, j.FinishedAt = "", time.Time{}, "", "", time.Time{}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		n, err := affected(tx.ExecContext(ctx, `INSERT INTO jobs(id, queue, repo, commit_sha, tree_hash, payload_json, requester, status, created_at)
@@ -116,7 +119,8 @@ func (s *Store) ListJobs(ctx context.Context, f JobFilter) ([]Job, error) {
 
 // ClaimJob hands worker the oldest job on queue that is queued, or running
 // with no heartbeat for staleAfter (its worker presumed dead; staleAfter <= 0
-// never reclaims). ok is false when there is none.
+// never reclaims), and that worker never handed back. ok is false when there
+// is none.
 func (s *Store) ClaimJob(ctx context.Context, queue, worker string, staleAfter time.Duration) (j Job, ok bool, err error) {
 	if worker == "" {
 		return Job{}, false, fmt.Errorf("claim job: empty worker: %w", ErrInvalid)
@@ -129,8 +133,10 @@ func (s *Store) ClaimJob(ctx context.Context, queue, worker string, staleAfter t
 		args = append(args, now-seconds(staleAfter))
 	}
 	j, err = scanJob(s.w.QueryRowContext(ctx, `UPDATE jobs SET status = 'running', claimed_by = ?, heartbeat_at = ?
-		WHERE id = (SELECT id FROM jobs WHERE queue = ? AND (status = 'queued' OR (`+stale+`)) ORDER BY created_at, rowid LIMIT 1)
-		RETURNING `+jobCols, args...))
+		WHERE id = (SELECT id FROM jobs WHERE queue = ? AND (status = 'queued' OR (`+stale+`))
+			AND NOT EXISTS (SELECT 1 FROM json_each(jobs.declined_json) WHERE value = ?)
+			ORDER BY created_at, rowid LIMIT 1)
+		RETURNING `+jobCols, append(args, worker)...))
 	if isNoRows(err) {
 		return Job{}, false, nil
 	}
@@ -149,6 +155,25 @@ func (s *Store) CompleteJob(ctx context.Context, id, worker string, status JobSt
 		return fmt.Errorf("complete job %s: status %q: %w", id, status, ErrInvalid)
 	}
 	return s.runningJob(ctx, id, worker, `status = ?, output = ?, result_key = ?, finished_at = ?`, status, output, resultKey, s.now().Unix())
+}
+
+// UnclaimJob hands worker's running job id back to its queue, queued and
+// unclaimed, and never offers it to worker again: a box that cannot run it
+// (another OS, no checkout of its repo) passes it to one that can, without
+// failing it. why stays the job's output until a worker finishes it.
+// ErrNotHolder means the job is no longer running under worker.
+func (s *Store) UnclaimJob(ctx context.Context, id, worker, why string) (Job, error) {
+	j, err := scanJob(s.w.QueryRowContext(ctx, `UPDATE jobs SET status = 'queued', claimed_by = '', heartbeat_at = NULL, output = ?,
+		declined_json = json_insert(declined_json, '$[#]', ?)
+		WHERE id = ? AND status = 'running' AND claimed_by = ?
+		RETURNING `+jobCols, why, worker, id, worker))
+	if !isNoRows(err) {
+		return j, err
+	}
+	if _, err := s.GetJob(ctx, id); err != nil {
+		return Job{}, err
+	}
+	return Job{}, fmt.Errorf("job %s: not running under %s: %w", id, worker, ErrNotHolder)
 }
 
 func (s *Store) runningJob(ctx context.Context, id, worker, set string, args ...any) error {

@@ -15,6 +15,7 @@ var migrations = []struct {
 }{
 	{1, schemaV1},
 	{2, schemaV2},
+	{3, schemaV3},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -263,4 +264,10 @@ CREATE INDEX box_metrics_at ON box_metrics(at);
 const schemaV2 = `
 ALTER TABLE boxes ADD COLUMN approval_pubkey BLOB;
 CREATE INDEX events_kind ON events(kind, seq);
+`
+
+// schemaV3 keeps, per job, the workers that handed it back as one they
+// cannot run, so the queue never offers it to them again.
+const schemaV3 = `
+ALTER TABLE jobs ADD COLUMN declined_json TEXT NOT NULL DEFAULT '[]';
 `

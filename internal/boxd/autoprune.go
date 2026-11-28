@@ -7,6 +7,7 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/prune"
+	"github.com/rickdiculousli/buildermesh/internal/runner"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
@@ -65,9 +66,21 @@ func (d *Daemon) prune(ctx context.Context, now bool, only string) ([]string, er
 			lines = append(lines, "forget "+ln.Path+": "+err.Error())
 			continue
 		}
+		d.forgetSession(ln)
 		lines = append(lines, "forgot "+ln.Path)
 	}
 	return lines, err
+}
+
+// forgetSession drops what this daemon and its runner keep about a session
+// it no longer tracks: its wake mark and the runner's per-thread state.
+func (d *Daemon) forgetSession(ln LocalNode) {
+	d.mu.Lock()
+	delete(d.woken, ln.Path)
+	d.mu.Unlock()
+	if f, ok := d.cfg.Runner.(runner.Forgetter); ok && ln.RunnerThread != "" {
+		f.Forget(ln.RunnerThread)
+	}
 }
 
 // removeWorktree is prune.RemoveNodeWorktreeIn on the session as this box

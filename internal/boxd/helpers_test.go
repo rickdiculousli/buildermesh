@@ -232,10 +232,12 @@ func (e *env) putRepo(r store.Repo) {
 	must(e.t, err)
 }
 
-// fakeRunner records every call by thread.
+// fakeRunner records every call by thread; a keyed send is noted as a
+// send, its key kept apart.
 type fakeRunner struct {
 	mu    sync.Mutex
 	calls []string
+	keys  []string // "<thread> <key>" per keyed send
 }
 
 func (f *fakeRunner) note(s string) {
@@ -272,6 +274,22 @@ func (f *fakeRunner) Send(_ context.Context, thread, text string) error {
 	f.note("send " + thread + " " + text)
 	return nil
 }
+
+func (f *fakeRunner) SendWithKey(_ context.Context, thread, text, key string) error {
+	f.mu.Lock()
+	f.keys = append(f.keys, thread+" "+key)
+	f.mu.Unlock()
+	f.note("send " + thread + " " + text)
+	return nil
+}
+
+func (f *fakeRunner) Keys() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.keys...)
+}
+
+func (f *fakeRunner) Forget(thread string) { f.note("forget " + thread) }
 
 func (f *fakeRunner) Interrupt(_ context.Context, thread string) error {
 	f.note("interrupt " + thread)

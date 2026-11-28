@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
+	"github.com/rickdiculousli/buildermesh/internal/hub"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
@@ -33,6 +34,8 @@ const maxFrame = 16 << 20
 // Subscribe from the same seq), or the hub's refusal when it answers 4xx;
 // except that a box-signed stream retries a 401 with the backoff, as a
 // laptop waking with a skewed clock or a full replay cache recovers.
+// When afterSeq is past the hub's log (its database was recreated), handle
+// first gets a hub.StreamReset event with Seq 0, then the log from its start.
 func (c *Client) Subscribe(ctx context.Context, afterSeq int64, handle func(store.Event) error) error {
 	minB, maxB := c.MinBackoff, c.MaxBackoff
 	if minB <= 0 {
@@ -133,6 +136,13 @@ func dispatch(data string, last *int64, handle func(store.Event) error) error {
 	var e store.Event
 	if err := json.Unmarshal([]byte(data), &e); err != nil {
 		return fmt.Errorf("hub stream: bad event: %w", err)
+	}
+	if e.Seq == 0 && e.Kind == hub.StreamReset {
+		if err := handle(e); err != nil {
+			return handlerError{err}
+		}
+		*last = 0
+		return nil
 	}
 	if e.Seq <= *last {
 		return nil

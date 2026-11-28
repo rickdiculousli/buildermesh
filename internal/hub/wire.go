@@ -93,6 +93,22 @@ type EventRequest struct {
 	Actor          string
 }
 
+// AppendEventRequest is an event a box daemon or the operator records with
+// no node behind it (a scaffold's landing), under the caller's own actor.
+// Kind is dotted (repo.landed); PayloadJSON, when set, a JSON object.
+type AppendEventRequest struct {
+	Kind           string
+	Text           string
+	PayloadJSON    string
+	IdempotencyKey string
+}
+
+// StreamReset is the kind of the frame a stream opens with when the
+// caller's after_seq is past the hub's log, as after the hub's database was
+// recreated: its Seq is 0, its payload {"after_seq":N,"last_seq":M}, and the
+// stream replays the log from its start after it.
+const StreamReset = "stream.reset"
+
 // EventReply is the event's seq; Dup is true for a repeated idempotency key.
 type EventReply struct {
 	Seq int64
@@ -132,6 +148,12 @@ type InboxReply struct {
 type ClaimRequest struct {
 	Queue             string
 	StaleAfterSeconds int64
+}
+
+// UnclaimRequest hands a claimed job back to its queue; Reason (why this
+// worker cannot run it) is kept as the job's output meanwhile.
+type UnclaimRequest struct {
+	Reason string
 }
 
 // CompleteRequest finishes a claimed job as ok or fail.

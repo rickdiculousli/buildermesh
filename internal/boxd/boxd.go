@@ -12,6 +12,7 @@ package boxd
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -119,6 +120,10 @@ type Daemon struct {
 
 	routineW workers
 
+	// exeStamp is the binary as New found it, so a swap before the update
+	// loop first looks is still a swap.
+	exeStamp fileStamp
+
 	mu        sync.Mutex
 	woken     map[string]int64  // node -> newest inbox id it was woken for
 	families  map[string]bool   // feedback families to check for a fixer
@@ -203,6 +208,7 @@ func New(cfg Config) (*Daemon, error) {
 		woken:    map[string]int64{},
 		families: map[string]bool{}, fixing: map[string]bool{}, synced: map[string]string{},
 		restartC: make(chan struct{}),
+		exeStamp: stampOf(cfg.ExePath),
 	}
 	if cfg.EnsurePlugin == nil {
 		d.cfg.EnsurePlugin = d.ensureEmbedded
@@ -464,6 +470,12 @@ func tail(s string, n int) string {
 		return s
 	}
 	return "…" + s[len(s)-n:]
+}
+
+// shortHash is a short hex digest of s, for a key that must change with it.
+func shortHash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:6])
 }
 
 func randHex(n int) string {

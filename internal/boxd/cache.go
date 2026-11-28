@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rickdiculousli/buildermesh/internal/hub"
 	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 )
@@ -154,11 +155,8 @@ func (c *StateCache) hydrate(ctx context.Context, hc *hubclient.Client, box stri
 	return c.refresh(ctx, hc, box, dirtyAll)
 }
 
-// seqFile keeps the last event seq applied, so a restart follows on.
-// shortcut: a hub whose database was recreated restarts its seqs, and this
-// box's wakes wait until they pass the saved one (each connect still
-// rereads the cache, each tick still runs); delete the file, or key it by
-// the hub's identity once the daemon is handed one.
+// seqFile keeps the last event seq applied, so a restart follows on; a
+// hub whose log restarted (hub.StreamReset) starts it over.
 const seqFile = "stream-seq.json"
 
 // inbound is what the stream handed over and the applier hasn't applied.
@@ -235,6 +233,20 @@ func (d *Daemon) apply(ctx context.Context, in *inbound, seq int64) {
 		case <-in.c:
 		}
 		evs, connected := in.take()
+		reset := false
+		for _, e := range evs {
+			if e.Seq == 0 && e.Kind == hub.StreamReset {
+				reset, seq = true, 0
+			}
+		}
+		if reset {
+			// A new log: its inbox ids start over too.
+			connected = true
+			d.mu.Lock()
+			clear(d.woken)
+			d.mu.Unlock()
+			d.log.Warn("boxd: the hub's event log restarted; following it from its start")
+		}
 		dirty := 0
 		if connected {
 			dirty = dirtyAll
@@ -255,7 +267,7 @@ func (d *Daemon) apply(ctx context.Context, in *inbound, seq int64) {
 		for _, e := range evs {
 			d.dispatch(e)
 		}
-		if n := len(evs); n > 0 && evs[n-1].Seq > seq {
+		if n := len(evs); n > 0 && (reset || evs[n-1].Seq > seq) {
 			seq = evs[n-1].Seq
 			if err := d.writeJSON(seqFile, struct{ Seq int64 }{seq}); err != nil {
 				d.log.Warn("boxd: save stream seq", "err", err)

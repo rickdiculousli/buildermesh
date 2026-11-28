@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,14 +58,51 @@ func (s *Server) emit(ctx context.Context, from, kind, to string, payload map[st
 	return err
 }
 
+// logKindRE is the shape of a kind a box or the operator appends: dotted,
+// lowercase, like repo.landed.
+var logKindRE = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$`)
+
+// appendEvent is POST /v1/events: a box daemon or the operator records an
+// event no node is behind, from its own actor; a repeated idempotency key
+// appends nothing. A node emits only through its own node's route.
+func (s *Server) appendEvent(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
+	if p.Kind == auth.KindNode {
+		return forbidden("node %s may not append mesh events; emit on its own node", p.NodePath)
+	}
+	var req AppendEventRequest
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	if !logKindRE.MatchString(req.Kind) || strings.HasPrefix(req.Kind, "stream.") {
+		return badRequest("event kind %q, want a dotted kind like repo.landed", req.Kind)
+	}
+	if req.PayloadJSON != "" {
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(req.PayloadJSON), &obj); err != nil {
+			return badRequest("payload is not a JSON object: %v", err)
+		}
+	}
+	seq, dup, err := s.st.AppendEvent(r.Context(), store.Event{From: p.Actor(), Kind: req.Kind, Text: req.Text,
+		PayloadJSON: req.PayloadJSON, IdempotencyKey: req.IdempotencyKey})
+	if err != nil {
+		return err
+	}
+	if !dup {
+		s.bc.notify()
+	}
+	return ok(w, EventReply{Seq: seq, Dup: dup})
+}
+
 // streamBatch is how many events one read of the log takes.
 const streamBatch = 500
 
 // stream is GET /v1/stream?after_seq=N: every event after N in order, then
 // each new one as it is appended, as SSE frames "id: <seq>", "event:
 // <kind>", "data: <store.Event JSON>", with ": ping" comments between.
-// A Last-Event-ID header later than after_seq wins. Each ping rechecks the
-// caller, so a revoked box or an expired node token loses its stream.
+// A Last-Event-ID header later than after_seq wins. A caller past the end
+// of the log (the hub's database was recreated) gets a StreamReset frame
+// first and the log from its start. Each ping rechecks the caller, so a
+// revoked box or an expired node token loses its stream.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	after, err := queryInt(r, "after_seq")
 	if err != nil {
@@ -71,6 +110,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, p auth.Principal
 	}
 	if id, err := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64); err == nil && id > after {
 		after = id
+	}
+	last, err := s.st.LastEventSeq(r.Context())
+	if err != nil {
+		return err
 	}
 	rc := http.NewResponseController(w)
 	// Subscribe before the first read, so an event appended in between
@@ -84,6 +127,16 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, p auth.Principal
 	w.WriteHeader(http.StatusOK)
 	if err := rc.Flush(); err != nil {
 		return nil
+	}
+	if after > last {
+		data, _ := json.Marshal(store.Event{At: s.now(), From: "hub", Kind: StreamReset, PayloadJSON: fmt.Sprintf(`{"after_seq":%d,"last_seq":%d}`, after, last)})
+		if _, err := fmt.Fprintf(w, "id: 0\nevent: %s\ndata: %s\n\n", StreamReset, data); err != nil {
+			return nil
+		}
+		if err := rc.Flush(); err != nil {
+			return nil
+		}
+		after = 0
 	}
 	ping := time.NewTicker(s.cfg.KeepAlive)
 	defer ping.Stop()

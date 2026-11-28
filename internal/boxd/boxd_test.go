@@ -27,12 +27,16 @@ func head(t testing.TB, dir string) string { return run(t, dir, "rev-parse", "HE
 // announce has the operator tell the mesh repo landed, as a lander would.
 func (e *env) announce(repo string) {
 	e.t.Helper()
-	if _, err := e.op.GetNode(bg, "announcer"); err != nil {
-		_, err := e.op.CreateNode(bg, store.Node{Path: "announcer", Role: "lead", Host: e.name, State: store.Working})
-		must(e.t, err)
-	}
-	_, err := e.op.Emit(bg, "announcer", hub.EventRequest{Kind: "repo.landed", PayloadJSON: mustJSON(map[string]string{"repo": repo})})
+	_, err := e.op.AppendEvent(bg, hub.AppendEventRequest{Kind: "repo.landed", PayloadJSON: mustJSON(map[string]string{"repo": repo})})
 	must(e.t, err)
+}
+
+// landedEvents is the repo.landed events in the hub's log.
+func (e *env) landedEvents() []store.Event {
+	e.t.Helper()
+	evs, err := e.st.ListEvents(bg, 0, 1000, store.EventFilter{Kinds: []string{"repo.landed"}})
+	must(e.t, err)
+	return evs
 }
 
 func (e *env) job(id string) store.Job {
@@ -330,12 +334,14 @@ func TestLanderRechecksHoldThenLands(t *testing.T) {
 	}
 	must(t, e.op.Release(bg, "lead1"))
 	eventually(t, "the lead landed", func() bool { n := node(); return n.State == store.Done && n.ReadyPhase == "landed" })
-	evs, err := e.st.ListEvents(bg, 0, 1000, store.EventFilter{Kinds: []string{"repo.landed"}})
-	must(t, err)
-	if len(evs) != 1 || !strings.Contains(evs[0].PayloadJSON, `"repo":"app"`) || !strings.Contains(evs[0].PayloadJSON, "abc1234def") {
+	if evs := e.landedEvents(); len(evs) != 1 || evs[0].From != "box:k16" || !strings.Contains(evs[0].PayloadJSON, `"repo":"app"`) ||
+		!strings.Contains(evs[0].PayloadJSON, "abc1234def") {
 		t.Fatalf("repo.landed events %+v", evs)
 	}
 	eventually(t, "the lead told", func() bool { return fr.has("send lead1-thread landed: landed spec 42") })
+	if !slices.ContainsFunc(fr.Keys(), func(k string) bool { return strings.HasPrefix(k, "lead1-thread tell:lead1:") }) {
+		t.Fatalf("tell sent unkeyed: keys %v", fr.Keys())
+	}
 }
 
 // Box RPC: a command queued for this box on the hub runs here, no SSH:
@@ -387,8 +393,9 @@ func TestAutoPruneRespectsContainment(t *testing.T) {
 	dir := e.clone(bare, "app")
 	e.putRepo(store.Repo{Name: "app", Path: "~/repos/app", Mode: "ship", Remote: bare})
 	e.join(false)
+	fr := &fakeRunner{}
 	cfg := e.config()
-	cfg.PruneEvery = 30 * time.Millisecond
+	cfg.Runner, cfg.PruneEvery = fr, 30*time.Millisecond
 	cfg.Now = func() time.Time { return time.Now().Add(8 * 24 * time.Hour) }
 	local := LocalNodes{Dir: filepath.Join(cfg.StateDir, "local-nodes")}
 	wts := map[string]string{"old": filepath.Join(e.root, "wt", "app", "old"), "out": filepath.Join(e.root, "elsewhere", "out")}
@@ -398,7 +405,7 @@ func TestAutoPruneRespectsContainment(t *testing.T) {
 		must(t, err)
 		_, err = e.box.Emit(bg, path, hub.EventRequest{State: store.Done, Kind: "done"})
 		must(t, err)
-		must(t, local.Save(LocalNode{Path: path, Role: "lead", Repo: "app", RepoPath: dir, Worktree: wt, Branch: "lead/" + path}))
+		must(t, local.Save(LocalNode{Path: path, Role: "lead", Repo: "app", RepoPath: dir, Worktree: wt, Branch: "lead/" + path, RunnerThread: path + "-thread"}))
 	}
 	e.start(cfg)
 	eventually(t, "the old worktree pruned and forgotten", func() bool {
@@ -416,6 +423,9 @@ func TestAutoPruneRespectsContainment(t *testing.T) {
 	}
 	if strings.Contains(run(t, dir, "branch", "--list", "lead/old"), "lead/old") {
 		t.Fatal("old branch kept")
+	}
+	if !fr.has("forget old-thread") || fr.has("forget out-thread") {
+		t.Fatalf("runner forgets %v, want old-thread's only", fr.Calls())
 	}
 }
 
@@ -441,6 +451,12 @@ func TestScaffoldPushesToMain(t *testing.T) {
 	}
 	eventually(t, "the record", func() bool { return d.ScaffoldRecords()["ship1"].Commit == sha })
 	eventually(t, "the checkout levelled to the scaffold", func() bool { return head(t, dir) == sha })
+	if evs := e.landedEvents(); len(evs) != 1 || evs[0].From != "box:k16" || !strings.Contains(evs[0].PayloadJSON, sha) {
+		t.Fatalf("repo.landed events %+v", evs)
+	}
+	if nodes, err := e.op.ListNodes(bg, store.NodeFilter{}); err != nil || len(nodes) != 0 {
+		t.Fatalf("the scaffold's announcement left nodes %+v (%v)", nodes, err)
+	}
 	if _, held, err := e.op.GetLease(bg, "land.ship1"); err != nil || held {
 		t.Fatalf("land lease left held (%v)", err)
 	}

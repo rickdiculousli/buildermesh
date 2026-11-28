@@ -198,6 +198,14 @@ func (c *Client) Emit(ctx context.Context, path string, e hub.EventRequest) (hub
 	return rep, err
 }
 
+// AppendEvent records an event with no node behind it (a box's
+// repo.landed) under the caller's actor; a box or the operator only.
+func (c *Client) AppendEvent(ctx context.Context, e hub.AppendEventRequest) (hub.EventReply, error) {
+	var rep hub.EventReply
+	_, err := c.do(ctx, "POST", "/v1/events", nil, e, &rep)
+	return rep, err
+}
+
 // Hold puts a lead hold (gate land or now) on a node.
 func (c *Client) Hold(ctx context.Context, path, gate, text string) error {
 	_, err := c.do(ctx, "POST", "/v1/nodes/"+seg(path)+"/hold", nil, hub.HoldRequest{Gate: gate, Text: text}, nil)
@@ -293,6 +301,14 @@ func (c *Client) HeartbeatJob(ctx context.Context, id string) error {
 func (c *Client) Complete(ctx context.Context, id string, status store.JobStatus, output, resultKey string) error {
 	_, err := c.do(ctx, "POST", "/v1/jobs/"+seg(id)+"/complete", nil, hub.CompleteRequest{Status: status, Output: output, ResultKey: resultKey}, nil)
 	return err
+}
+
+// UnclaimJob hands the caller's claimed job back to its queue, which never
+// offers it to the caller again; reason says why it cannot run it.
+func (c *Client) UnclaimJob(ctx context.Context, id, reason string) (store.Job, error) {
+	var out store.Job
+	_, err := c.do(ctx, "POST", "/v1/jobs/"+seg(id)+"/unclaim", nil, hub.UnclaimRequest{Reason: reason}, &out)
+	return out, err
 }
 
 func (c *Client) Cancel(ctx context.Context, id string) error {

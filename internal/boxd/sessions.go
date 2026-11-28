@@ -66,7 +66,8 @@ func (d *Daemon) pollNode(ctx context.Context, ln LocalNode) {
 	}
 }
 
-// wake sends an idle session word of its unread mail, once per message.
+// wake sends an idle session word of its unread mail, once per message:
+// the send is keyed by the newest message, so a retry delivers it once.
 func (d *Daemon) wake(ctx context.Context, ln LocalNode) bool {
 	msgs, err := d.hub.Inbox(ctx, ln.Path, true, 0)
 	if err != nil || len(msgs) == 0 {
@@ -80,7 +81,7 @@ func (d *Daemon) wake(ctx context.Context, ln LocalNode) bool {
 		return false
 	}
 	text := fmt.Sprintf("You have %d unread message(s) in your bmesh inbox; read them with `bmesh node inbox` and act on them.", len(msgs))
-	if err := d.cfg.Runner.Send(ctx, ln.RunnerThread, text); err != nil {
+	if err := runner.SendKeyed(ctx, d.cfg.Runner, ln.RunnerThread, text, wakeKey(ln.Path, msgs[len(msgs)-1])); err != nil {
 		if !errors.Is(err, runner.ErrRunning) {
 			d.log.Warn("sessions: wake", "node", ln.Path, "err", err)
 		}
@@ -91,6 +92,12 @@ func (d *Daemon) wake(ctx context.Context, ln LocalNode) bool {
 	d.mu.Unlock()
 	d.log.Info("sessions: woke", "node", ln.Path, "unread", len(msgs))
 	return true
+}
+
+// wakeKey is the send key of a wake for path's newest unread message m. Its
+// time keeps a recreated hub's reused ids apart from the old ones.
+func wakeKey(path string, m store.InboxMsg) string {
+	return fmt.Sprintf("wake:%s:%d:%d", path, m.ID, m.CreatedAt.Unix())
 }
 
 // settle drops a done node's T3 thread from T3's active list, once.

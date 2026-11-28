@@ -51,7 +51,8 @@ func (d *Daemon) rpcPass(ctx context.Context, _ bool, _ []string) {
 }
 
 // runJob runs a claimed job with exec, heartbeating it meanwhile, and
-// completes it as exec says.
+// completes it as exec says; store.JobQueued hands it back to its queue
+// for another box, with the output as the reason.
 func (d *Daemon) runJob(ctx context.Context, j store.Job, exec func(ctx context.Context, j store.Job) (status store.JobStatus, output, resultKey string)) {
 	hbCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -75,6 +76,14 @@ func (d *Daemon) runJob(ctx context.Context, j store.Job, exec func(ctx context.
 	<-done
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	if status == store.JobQueued {
+		if _, err := d.hub.UnclaimJob(cctx, j.ID, out); err != nil {
+			d.log.Warn("jobs: unclaim", "job", j.ID, "err", err)
+		} else {
+			d.log.Info("jobs: handed back", "job", j.ID, "why", out)
+		}
+		return
+	}
 	if err := d.hub.Complete(cctx, j.ID, status, tail(out, 64<<10), key); err != nil {
 		d.log.Warn("jobs: complete", "job", j.ID, "err", err)
 	}

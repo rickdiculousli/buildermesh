@@ -15,7 +15,6 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/checkout"
 	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/hub"
-	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 	"github.com/rickdiculousli/buildermesh/internal/level"
 	"github.com/rickdiculousli/buildermesh/internal/scaffold"
 	"github.com/rickdiculousli/buildermesh/internal/shell"
@@ -189,23 +188,12 @@ func (d *Daemon) runVerify(ctx context.Context, dir string, cmds []string) error
 	return nil
 }
 
-// daemonNode is the node this box's daemon speaks through when no session
-// is behind what it announces (a scaffold's landing): the hub takes events
-// only about nodes, so the daemon keeps one of its own.
-func (d *Daemon) daemonNode() string { return "box-" + d.cfg.BoxName }
-
-// announceLanded tells the mesh repo's main moved to sha, so every box
-// levels it within seconds.
+// announceLanded tells the mesh repo's main moved to sha, from this box
+// itself, so every box levels it within seconds.
 func (d *Daemon) announceLanded(ctx context.Context, repo, sha string) {
-	path := d.daemonNode()
-	ev := hub.EventRequest{Kind: "repo.landed", Text: repo + " " + sha, PayloadJSON: mustJSON(map[string]string{"repo": repo, "sha": sha})}
-	_, err := d.hub.Emit(ctx, path, ev)
-	if errors.Is(err, hubclient.ErrNotFound) {
-		if _, err = d.hub.CreateNode(ctx, store.Node{Path: path, Role: "routine", State: store.Idle}); err == nil || errors.Is(err, hubclient.ErrConflict) {
-			_, err = d.hub.Emit(ctx, path, ev)
-		}
-	}
+	_, err := d.hub.AppendEvent(ctx, hub.AppendEventRequest{Kind: "repo.landed", Text: repo + " " + sha,
+		PayloadJSON: mustJSON(map[string]string{"repo": repo, "sha": sha}), IdempotencyKey: "repo.landed:" + repo + ":" + sha})
 	if err != nil {
-		d.log.Warn("scaffold: announce landed", "repo", repo, "err", err)
+		d.log.Warn("announce landed", "repo", repo, "sha", sha, "err", err)
 	}
 }

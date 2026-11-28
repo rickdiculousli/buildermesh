@@ -73,10 +73,14 @@ func (d *Daemon) routinePass(ctx context.Context, all bool, names []string) {
 // the kind as committed at the job's commit, a recorded result reused for
 // a deterministic kind, else a fresh detached worktree at the commit, the
 // kind's command (or model) under its timeout, and the result recorded
-// under this box's name.
+// under this box's name. A job this box can't run but another may (no
+// checkout here, the kind's OS another) goes back to its queue.
 func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.JobStatus, string, string) {
 	fail := func(format string, a ...any) (store.JobStatus, string, string) {
 		return store.JobFail, fmt.Sprintf(format, a...), ""
+	}
+	pass := func(format string, a ...any) (store.JobStatus, string, string) {
+		return store.JobQueued, d.actor() + " can't run it: " + fmt.Sprintf(format, a...), ""
 	}
 	r, ok := d.cache.Repo(j.Repo)
 	if !ok {
@@ -96,7 +100,7 @@ func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.
 	}
 	dir := d.repoPath(r)
 	if !isCheckout(dir) {
-		return fail("repo %s is not cloned on %s", r.Name, d.cfg.BoxName)
+		return pass("repo %s is not cloned on %s", r.Name, d.cfg.BoxName)
 	}
 	unlock, err := level.Lock(d.cfg.StateDir, r.Name)
 	if err != nil {
@@ -122,7 +126,7 @@ func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.
 	case kc.Mode == "inline":
 		return fail("kind %s is inline: it runs in the requester's worktree", k)
 	case !kc.RunsOn(d.cfg.OS):
-		return fail("kind %s runs on %s, not %s", k, kc.OS, d.cfg.OS)
+		return pass("kind %s runs on %s, not %s", k, kc.OS, d.cfg.OS)
 	}
 	args := ArgsHash(p.Args)
 	key := store.ResultKey(k, tree, args)

@@ -45,6 +45,7 @@ func (s *Server) routes() {
 	s.handle("POST /v1/jobs/claim", s.claim)
 	s.handle("POST /v1/jobs/{id}/heartbeat", s.jobHeartbeat)
 	s.handle("POST /v1/jobs/{id}/complete", s.complete)
+	s.handle("POST /v1/jobs/{id}/unclaim", s.unclaim)
 	s.handle("POST /v1/jobs/{id}/cancel", s.cancel)
 	s.handle("GET /v1/results", s.findResult)
 	s.handle("POST /v1/results", s.putResult)
@@ -63,6 +64,7 @@ func (s *Server) routes() {
 	s.handle("GET /v1/usage", s.listUsage)
 	s.handle("POST /v1/usage", s.addUsage)
 
+	s.handle("POST /v1/events", s.appendEvent)
 	s.handle("GET /v1/stream", s.stream)
 	m.HandleFunc("GET /metrics", s.metrics)
 }

@@ -70,7 +70,7 @@ func installedRevision(ctx context.Context, exe string) string { return selfupda
 // builds, gates and swaps the target under the update lock and restarts,
 // any other writes update.txt for its sessions' SessionStart hook.
 func (d *Daemon) updateLoop(ctx context.Context) {
-	stamp := stampOf(d.cfg.ExePath)
+	stamp := d.exeStamp
 	tried := ""
 	tk := time.NewTicker(d.cfg.UpdateEvery)
 	defer tk.Stop()
