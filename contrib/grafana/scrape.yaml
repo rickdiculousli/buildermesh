@@ -1,0 +1,9 @@
+# VictoriaMetrics scrape config: bmesh's hub, every 30 s (the heartbeat
+# interval). %{BMESH_HUB} is filled from the container's environment.
+global:
+  scrape_interval: 30s
+scrape_configs:
+  - job_name: bmesh
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["%{BMESH_HUB}"]

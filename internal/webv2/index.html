@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>bmesh · live ops</title>
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header id="top">
+  <h1>bmesh</h1>
+  <span id="conn" class="conn" role="status">connecting</span>
+  <ul id="boxes" class="pills" aria-label="Boxes"></ul>
+  <div class="filters">
+    <input id="q" type="search" placeholder="Filter…" aria-label="Filter by node, repo, branch or title" autocomplete="off" spellcheck="false">
+    <select id="repo" aria-label="Repo"><option value="">All repos</option></select>
+  </div>
+</header>
+<p id="err" class="err" role="alert" hidden></p>
+<main>
+  <section id="needs" class="needs" aria-labelledby="needs-h" hidden>
+    <h2 id="needs-h">Needs you <span id="needs-n" class="count"></span></h2>
+    <ul id="needs-list" class="rows"></ul>
+  </section>
+  <section id="leads-s" aria-labelledby="leads-h">
+    <h2 id="leads-h">Live leads <span id="leads-n" class="count"></span></h2>
+    <div id="leads"></div>
+  </section>
+  <section id="routines-s" aria-labelledby="routines-h">
+    <h2 id="routines-h">Routines <span id="routines-n" class="count"></span></h2>
+    <div id="routines"></div>
+  </section>
+  <section id="specs-s" aria-labelledby="specs-h">
+    <h2 id="specs-h">Specs <span id="specs-n" class="count"></span></h2>
+    <div id="spec-filter" class="chips" role="group" aria-label="Spec status"></div>
+    <div id="specs"></div>
+  </section>
+</main>
+<div id="scrim" class="scrim" hidden></div>
+<aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-h" hidden>
+  <header class="drawer-head">
+    <h2 id="drawer-h" class="mono"></h2>
+    <button id="drawer-close" type="button" class="icon" aria-label="Close">×</button>
+  </header>
+  <div id="drawer-body" class="drawer-body"></div>
+</aside>
+</body>
+</html>

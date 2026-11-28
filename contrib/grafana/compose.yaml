@@ -1,0 +1,42 @@
+# Optional: VictoriaMetrics scraping bmesh's GET /metrics, and Grafana with
+# the bmesh dashboard provisioned. `docker compose up -d`, then open
+# http://127.0.0.1:3000 (admin / admin on first sign-in).
+#
+# Both containers use the host's network so the scrape reaches the hub at
+# BMESH_HUB with a Host header the hub accepts (loopback or its listen
+# address), and both listen on loopback only.
+name: bmesh-grafana
+
+services:
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.106.1
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      BMESH_HUB: ${BMESH_HUB:-127.0.0.1:3774}
+    command:
+      - -httpListenAddr=127.0.0.1:8428
+      - -promscrape.config=/etc/victoriametrics/scrape.yaml
+      - -retentionPeriod=90d
+    volumes:
+      - ./scrape.yaml:/etc/victoriametrics/scrape.yaml:ro
+      - vmdata:/victoria-metrics-data
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    network_mode: host
+    restart: unless-stopped
+    depends_on: [victoriametrics]
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/bmesh.json
+    volumes:
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboard.json:/var/lib/grafana/dashboards/bmesh.json:ro
+      - grafana:/var/lib/grafana
+
+volumes:
+  vmdata:
+  grafana:
