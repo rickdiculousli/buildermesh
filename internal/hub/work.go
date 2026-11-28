@@ -41,6 +41,47 @@ func checkQueue(p auth.Principal, queue string) error {
 	return badRequest("queue %q, want routine.<kind> or box.<name>", queue)
 }
 
+// checkEnqueue allows everything checkQueue allows, plus a fixer node queuing
+// a non-forced build for its own repo under its own family on its own box.
+func (s *Server) checkEnqueue(ctx context.Context, p auth.Principal, j store.Job) error {
+	if p.Kind == auth.KindNode && p.NodeRole == auth.RoleFixer && j.Queue == "box."+p.Box {
+		n, err := s.st.GetNode(ctx, p.NodePath)
+		if err != nil {
+			return err
+		}
+		var req struct {
+			Op     string
+			Repo   string
+			Family string
+			Args   json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(j.PayloadJSON), &req); err != nil {
+			return badRequest("box command payload: %v", err)
+		}
+		var args struct {
+			Family string
+			Force  bool
+		}
+		if len(req.Args) > 0 {
+			if err := json.Unmarshal(req.Args, &args); err != nil {
+				return badRequest("box command args: %v", err)
+			}
+		}
+		fam := req.Family
+		if args.Family != "" {
+			if fam != "" && fam != args.Family {
+				return forbidden("fixer %s: mismatched family in build request", p.NodePath)
+			}
+			fam = args.Family
+		}
+		if req.Op != "build" || req.Repo == "" || req.Repo != n.Repo || j.Repo != n.Repo || fam != p.NodePath || args.Force {
+			return forbidden("fixer %s may only queue non-forced build for repo %s under family %s", p.NodePath, n.Repo, p.NodePath)
+		}
+		return nil
+	}
+	return checkQueue(p, j.Queue)
+}
+
 // Hub policy for jobs and leases, whatever a caller asks.
 const (
 	minStaleAfter = time.Minute      // the shortest heartbeat silence that reclaims a job
@@ -62,7 +103,7 @@ func (s *Server) enqueue(w http.ResponseWriter, r *http.Request, p auth.Principa
 	if j.Requester, err = asSelf(p, "requester", j.Requester); err != nil {
 		return err
 	}
-	if err := checkQueue(p, j.Queue); err != nil {
+	if err := s.checkEnqueue(r.Context(), p, j); err != nil {
 		return err
 	}
 	if j.ID == "" {

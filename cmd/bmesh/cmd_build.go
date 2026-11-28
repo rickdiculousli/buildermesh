@@ -187,7 +187,12 @@ func (a *app) cmdBuild(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(a.baseCtx(), 15*time.Minute)
 	defer cancel()
-	c, err := a.boxHub()
+	var c *hubclient.Client
+	if inSession() {
+		c, err = a.hub()
+	} else {
+		c, err = a.boxHub()
+	}
 	if err != nil {
 		return err
 	}
@@ -199,9 +204,9 @@ func (a *app) cmdBuild(args []string) error {
 	if row.Mode != "ship" {
 		return fail(exitRefused, "refused: %s is %s; builds are for ship repos only", row.Name, row.Mode)
 	}
-	if host := cmpOr(row.Host, a.cfg.BoxName()); host != a.cfg.BoxName() && !*here {
+	if host := cmpOr(row.Host, a.cfg.BoxName()); inSession() || (host != a.cfg.BoxName() && !*here) {
 		b, _ := json.Marshal(rpcArgsT{IDs: ids, Model: *model, Effort: *effort, Family: *familyFlag, Hold: *holdGate, Context: *words, Force: *force})
-		return a.dispatchTo(ctx, c, host, boxd.RPCRequest{Op: "build", Repo: row.Name, Args: b}, *wait)
+		return a.dispatchTo(ctx, c, host, boxd.RPCRequest{Op: "build", Repo: row.Name, Family: *familyFlag, Args: b}, *wait)
 	}
 	repoPath := repoDir(row)
 	if err := gitwork.LevelMain(ctx, repoPath); err != nil {

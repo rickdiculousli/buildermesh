@@ -122,10 +122,11 @@ func TestASessionNeverSpeaksAsTheBox(t *testing.T) {
 	}
 	e.ok("--node", "demo-001", "node", "executor", "new", "--name", "api")
 	t.Setenv("BMESH_NODE", "demo-001")
-	for _, args := range [][]string{{"build", "demo", "001"}, {"land", "--sync", "--spec", "001"}} {
-		if _, errs, code := runCLI(t, nil, args...); code != exitRefused || !strings.Contains(errs, "runs as the box") {
-			t.Fatalf("%v from a session: %d %q", args, code, errs)
-		}
+	if _, errs, code := runCLI(t, nil, "build", "demo", "001"); code != exitRefused || !strings.Contains(errs, "may not queue box commands") {
+		t.Fatalf("build from a lead session: %d %q", code, errs)
+	}
+	if _, errs, code := runCLI(t, nil, "land", "--sync", "--spec", "001"); code != exitRefused || !strings.Contains(errs, "runs as the box") {
+		t.Fatalf("land --sync from a session: %d %q", code, errs)
 	}
 	if _, errs, code := runCLI(t, nil, "repo", "add", "x", "--path", "~/repos/x"); code != exitRefused || !strings.Contains(errs, "may not manage repos") {
 		t.Fatalf("repo add from a session: %d %q", code, errs)
