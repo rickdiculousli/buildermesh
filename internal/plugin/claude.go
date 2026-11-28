@@ -218,23 +218,87 @@ func Install(ctx context.Context, dir string) ([]string, error) {
 	if !s.Reads(dir) {
 		return lines, back(fmt.Errorf("claude plugin list shows no enabled %s from %s", ID, dir))
 	}
-	return lines, nil
+	l, err := refreshClaude(ctx, base, s, dir)
+	return append(lines, l...), err
 }
 
-// resolve returns p with symlinks resolved, or cleaned when it can't be.
-func resolve(p string) string {
+// refreshClaude brings Claude Code's cached copy of the plugin up to dir's
+// manifest version when the install s holds reads dir and lags it: Claude
+// Code serves a plugin from a cache keyed by its version, so a dir written
+// anew is loaded only once the marketplace is updated and the install
+// updated from it.
+func refreshClaude(ctx context.Context, base []string, s State, dir string) ([]string, error) {
+	want := ManifestVersion(dir)
+	if !s.Reads(dir) || want == "" || s.Install.Version == "" || s.Install.Version == want {
+		return nil, nil
+	}
+	if _, err := Run(ctx, base, "plugin", "marketplace", "update", Name); err != nil {
+		return nil, err
+	}
+	if _, err := Run(ctx, base, "plugin", "update", ID, "--scope", "user"); err != nil {
+		return nil, err
+	}
+	return []string{fmt.Sprintf("updated %s %s -> %s", ID, s.Install.Version, want)}, nil
+}
+
+// RefreshInstalled brings each harness that already reads dir up to the
+// plugin written there: Claude Code's cache (refreshClaude) and Codex's
+// copy (InstallCodex re-adds a lagging install). It installs nothing new
+// and is a clean no-op for a harness that is absent or reads elsewhere;
+// Antigravity reads dir live and needs no step. One line per refresh.
+func RefreshInstalled(ctx context.Context, dir string) ([]string, error) {
+	var lines []string
+	var errs []error
+	if base := ClaudeCommand(); base != nil {
+		s, err := status(ctx, base)
+		if err == nil {
+			var l []string
+			l, err = refreshClaude(ctx, base, s, dir)
+			lines = append(lines, l...)
+		}
+		errs = append(errs, err)
+	}
+	if base := CodexCommand(); base != nil {
+		cur, err := codexFind(ctx, base, ID)
+		if err == nil && cur != nil && cur.Reads(dir) {
+			var l []string
+			l, err = InstallCodex(ctx, dir)
+			lines = append(lines, l...)
+		}
+		errs = append(errs, err)
+	}
+	return lines, errors.Join(errs...)
+}
+
+// Resolve returns p cleaned with its symlinks resolved. When p doesn't
+// exist (yet), its nearest existing ancestor is resolved and the rest
+// rejoined, so a path under a symlinked dir (macOS's /var is /private/var)
+// compares equal to the same path spelled through the link.
+func Resolve(p string) string {
+	p = filepath.Clean(p)
 	if r, err := filepath.EvalSymlinks(p); err == nil {
 		return r
 	}
-	return filepath.Clean(p)
+	rest := ""
+	for d := p; ; {
+		parent := filepath.Dir(d)
+		if parent == d {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(d), rest)
+		if r, err := filepath.EvalSymlinks(parent); err == nil {
+			return filepath.Join(r, rest)
+		}
+		d = parent
+	}
 }
 
 // SamePath reports whether a and b name one dir, symlinks resolved.
-func SamePath(a, b string) bool { return resolve(a) == resolve(b) }
+func SamePath(a, b string) bool { return Resolve(a) == Resolve(b) }
 
 // Within reports whether p is dir or inside it.
 func Within(p, dir string) bool {
-	p, dir = resolve(p), resolve(dir)
+	p, dir = Resolve(p), Resolve(dir)
 	if p == dir {
 		return true
 	}

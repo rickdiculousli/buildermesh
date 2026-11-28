@@ -3,11 +3,11 @@ package prune
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/rickdiculousli/buildermesh/internal/level"
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
+	"github.com/rickdiculousli/buildermesh/internal/plugin"
 )
 
 // Actions a row can carry: a dry run says keep or remove; an applied run
@@ -118,20 +118,16 @@ func worktrees(porcelain string) []worktree {
 	return out
 }
 
-// resolved is p with symlinks resolved, else cleaned.
-func resolved(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return filepath.Clean(p)
-}
+// resolved is p with symlinks resolved, a missing leaf's through its
+// nearest existing ancestor.
+func resolved(p string) string { return plugin.Resolve(p) }
 
-// under: p is inside root (both resolved).
+// under: p is strictly inside root (both resolved).
 func under(p, root string) bool {
 	if root == "" {
 		return false
 	}
-	return strings.HasPrefix(resolved(p), resolved(root)+string(filepath.Separator))
+	return plugin.Within(p, root) && !plugin.SamePath(p, root)
 }
 
 // plan is a worktree's judgement before any removal.
@@ -203,8 +199,8 @@ func (c Checkout) judge(ctx context.Context, w worktree) plan {
 		p.row.Reason = "no bmesh node"
 		return p
 	}
-	for i, n := range c.Nodes {
-		if node.Parent != "" && n.Path == node.Parent {
+	for i, n := range c.Nodes { // a lead on this box, never one naming the worktree's own branch
+		if node.Parent != "" && n.Path == node.Parent && n.Role == "lead" && n.Host == c.Self && n.Branch != w.branch {
 			parent = &c.Nodes[i]
 		}
 	}
@@ -245,7 +241,7 @@ func cherried(ctx context.Context, repo, rev, target string) bool {
 // remove takes p's worktree away (never forced) and then its branch: -d,
 // or -D when its merge was proven by its lead's branch or git cherry.
 func (c Checkout) remove(ctx context.Context, p plan) error {
-	if _, err := git(ctx, c.Path, "worktree", "remove", p.w.path); err != nil {
+	if _, err := git(ctx, c.Path, "worktree", "remove", "--", p.w.path); err != nil {
 		return err
 	}
 	if !p.delete {
@@ -255,7 +251,7 @@ func (c Checkout) remove(ctx context.Context, p plan) error {
 	if p.force {
 		flag = "-D"
 	}
-	_, err := git(ctx, c.Path, "branch", flag, p.w.branch)
+	_, err := git(ctx, c.Path, "branch", flag, "--", p.w.branch)
 	return err
 }
 
@@ -283,7 +279,7 @@ func (c Checkout) sweep(ctx context.Context, held map[string]bool) ([]Row, error
 		if ancestor(ctx, c.Path, "refs/heads/"+name, into) {
 			r.Action, r.Reason = Remove, "merged"
 			if c.Apply {
-				if _, err := git(ctx, c.Path, "branch", "-d", name); err != nil {
+				if _, err := git(ctx, c.Path, "branch", "-d", "--", name); err != nil {
 					r.Action, r.Reason = Keep, "not merged (git branch -d refused)"
 				} else {
 					r.Action = Removed

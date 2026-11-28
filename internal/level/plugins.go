@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -33,13 +32,15 @@ func Refresh(ctx context.Context, dir string) ([]string, error) {
 
 // LoadsPlugins reports whether sessions on this box load from the
 // checkout at dir: a Claude Code marketplace reads it (or a dir inside it),
-// a Codex install's marketplace source is it, or Antigravity loads from it
-// (an entry in plugins.json or skills.json points into it, or a snapshot
-// install matches a plugin inside it). What it can't ask it counts as read,
-// so a secure box holds rather than move it: a claude or agy on PATH that
-// fails to answer reads it, a malformed Antigravity config file reads it,
-// and with no claude on PATH (a service's PATH can lack one sessions use) a
-// checkout with .claude-plugin/marketplace.json does.
+// a Codex install's marketplace source is it (or inside it), or
+// Antigravity loads from it (an entry in plugins.json or skills.json points
+// into it, or a snapshot install matches a plugin inside it). What it can't
+// ask it counts as read, so a secure box holds rather than move it: a
+// claude or codex on PATH that fails to answer reads it, a malformed
+// Antigravity config file reads it, and with no claude (or no codex) on
+// PATH (a service's PATH can lack one sessions use) a checkout with
+// .claude-plugin/marketplace.json (or .agents/plugins/marketplace.json)
+// does.
 func LoadsPlugins(ctx context.Context, dir string) bool {
 	if base := plugin.ClaudeCommand(); base == nil {
 		if fileExists(claudeMarketplace(dir)) {
@@ -56,8 +57,11 @@ func LoadsPlugins(ctx context.Context, dir string) bool {
 			}
 		}
 	}
-	installs, err := codexInstalls(ctx, dir)
-	if err == nil && len(installs) > 0 {
+	if plugin.CodexCommand() == nil {
+		if fileExists(filepath.Join(dir, filepath.FromSlash(plugin.CodexMarketplaceFile))) {
+			return true
+		}
+	} else if installs, err := codexInstalls(ctx, dir); err != nil || len(installs) > 0 {
 		return true
 	}
 	return antigravityLoads(ctx, dir)
@@ -70,17 +74,6 @@ func claudeMarketplace(dir string) string {
 func fileExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && !st.IsDir()
-}
-
-// codexCommand is nil when Codex isn't on this box.
-func codexCommand() []string {
-	if c := strings.Fields(os.Getenv("BMESH_CODEX_COMMAND")); len(c) > 0 {
-		return c
-	}
-	if p, err := exec.LookPath("codex"); err == nil {
-		return []string{p}
-	}
-	return nil
 }
 
 var run = plugin.Run
@@ -146,34 +139,20 @@ func refreshClaude(ctx context.Context, dir string) ([]string, error) {
 	return lines, nil
 }
 
-type codexEntry struct {
-	PluginID          string `json:"pluginId"`
-	Version           string `json:"version"`
-	Installed         bool   `json:"installed"`
-	MarketplaceSource struct {
-		Source string `json:"source"`
-	} `json:"marketplaceSource"`
-}
-
-// codexInstalls lists the installed Codex plugins whose marketplace is dir.
-func codexInstalls(ctx context.Context, dir string) ([]codexEntry, error) {
-	base := codexCommand()
+// codexInstalls lists the installed Codex plugins whose marketplace is dir
+// or a dir inside it.
+func codexInstalls(ctx context.Context, dir string) ([]plugin.CodexInstall, error) {
+	base := plugin.CodexCommand()
 	if base == nil {
 		return nil, nil
 	}
-	out, err := run(ctx, base, "plugin", "list", "--json")
+	all, err := plugin.CodexInstalls(ctx, base)
 	if err != nil {
 		return nil, err
 	}
-	var res struct {
-		Installed []codexEntry `json:"installed"`
-	}
-	if err := json.Unmarshal(out, &res); err != nil {
-		return nil, fmt.Errorf("codex plugin list --json: %v", err)
-	}
-	var match []codexEntry
-	for _, e := range res.Installed {
-		if e.Installed && e.MarketplaceSource.Source != "" && plugin.SamePath(e.MarketplaceSource.Source, dir) {
+	var match []plugin.CodexInstall
+	for _, e := range all {
+		if e.Reads(dir) {
 			match = append(match, e)
 		}
 	}
@@ -185,7 +164,7 @@ func refreshCodex(ctx context.Context, dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	base := codexCommand()
+	base := plugin.CodexCommand()
 	var lines []string
 	for _, e := range installs {
 		out, err := run(ctx, base, "plugin", "add", e.PluginID, "--json")
@@ -221,31 +200,19 @@ type agyPluginSource struct {
 	Dir     string
 }
 
-// antigravityPluginSources finds native plugin manifests inside dir:
-// <dir>/plugin.json and <dir>/plugins/*/plugin.json.
+// antigravityPluginSources finds native plugin manifests inside dir
+// (plugin.AntigravitySources: <dir>/plugin.json and
+// <dir>/plugins/*/plugin.json, symlinked plugin dirs followed).
 func antigravityPluginSources(dir string) map[string]agyPluginSource {
-	candidates := []string{dir}
-	if entries, err := os.ReadDir(filepath.Join(dir, "plugins")); err == nil {
-		for _, e := range entries {
-			if e.IsDir() {
-				candidates = append(candidates, filepath.Join(dir, "plugins", e.Name()))
-			}
-		}
-	}
 	found := map[string]agyPluginSource{}
-	for _, c := range candidates {
-		b, err := os.ReadFile(filepath.Join(c, "plugin.json"))
-		if err != nil {
-			continue
-		}
+	for name, c := range plugin.AntigravitySources(dir) {
 		var m struct {
-			Name    string `json:"name"`
 			Version string `json:"version"`
 		}
-		if json.Unmarshal(b, &m) != nil || m.Name == "" {
-			continue
+		if b, err := os.ReadFile(filepath.Join(c, "plugin.json")); err == nil {
+			_ = json.Unmarshal(b, &m)
 		}
-		found[m.Name] = agyPluginSource{Name: m.Name, Version: m.Version, Dir: c}
+		found[name] = agyPluginSource{Name: name, Version: m.Version, Dir: c}
 	}
 	return found
 }

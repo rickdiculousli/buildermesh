@@ -322,3 +322,77 @@ func TestRefreshAntigravitySnapshot(t *testing.T) {
 		t.Fatalf("calls %q", got)
 	}
 }
+
+// Codex counts as reading the checkout when it can't say: a codex on PATH
+// that fails to answer reads it, and with no codex on PATH a checkout with
+// a Codex marketplace file is read. An install from a marketplace inside
+// the checkout reads it too.
+func TestLoadsPluginsCodexFailsClosed(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	d := checkout(t, "")
+	t.Setenv("FAKE_PLUGIN_FAIL", "list") // codex plugin list; claude's list call is `plugin marketplace list`
+	t.Setenv("FAKE_PLUGIN_EXIT", "1")
+	if !LoadsPlugins(ctx, d) {
+		t.Fatal("a failing codex")
+	}
+	t.Setenv("FAKE_PLUGIN_FAIL", "")
+	t.Setenv("FAKE_CODEX_LIST", fmt.Sprintf(`{"installed":[{"pluginId":"a@x","installed":true,"marketplaceSource":{"source":%q}}]}`, filepath.Join(d, "sub")))
+	if !LoadsPlugins(ctx, d) {
+		t.Fatal("a codex marketplace inside the checkout")
+	}
+	t.Setenv("FAKE_CODEX_LIST", "")
+	if LoadsPlugins(ctx, d) {
+		t.Fatal("no codex install")
+	}
+	t.Setenv("BMESH_CODEX_COMMAND", "")
+	t.Setenv("BMESH_CLAUDE_COMMAND", "")
+	t.Setenv("PATH", t.TempDir())
+	if LoadsPlugins(ctx, d) {
+		t.Fatal("no codex, no marketplace file")
+	}
+	os.MkdirAll(filepath.Join(d, ".agents", "plugins"), 0o755)
+	os.WriteFile(filepath.Join(d, ".agents", "plugins", "marketplace.json"), []byte(`{"name":"x"}`), 0o644)
+	if !LoadsPlugins(ctx, d) {
+		t.Fatal("no codex, a codex marketplace file")
+	}
+}
+
+// A marketplace path spelled through a symlinked parent, its leaf not yet
+// on disk (macOS's /var is /private/var), still reads the checkout.
+func TestLoadsPluginsThroughASymlinkedParent(t *testing.T) {
+	setup(t)
+	d := checkout(t, "")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(d, link); err != nil {
+		t.Skip("no symlinks:", err)
+	}
+	t.Setenv("FAKE_CLAUDE_MARKETPLACES", fmt.Sprintf(`[{"name":"mk","source":"directory","path":%q}]`, filepath.Join(link, "not-yet")))
+	if !LoadsPlugins(context.Background(), d) {
+		t.Fatal("a marketplace under a symlink to the checkout")
+	}
+}
+
+// An Antigravity plugin dir that is a symlink inside <checkout>/plugins is
+// still found: an enabled snapshot of it holds the checkout.
+func TestLoadsPluginsSymlinkedAntigravityPlugin(t *testing.T) {
+	setup(t)
+	t.Setenv("BMESH_ANTIGRAVITY_COMMAND", "")
+	t.Setenv("BMESH_CLAUDE_COMMAND", "")
+	t.Setenv("BMESH_CODEX_COMMAND", "")
+	t.Setenv("PATH", t.TempDir())
+	d := checkout(t, "")
+	real := filepath.Join(t.TempDir(), "quota")
+	os.MkdirAll(real, 0o755)
+	os.WriteFile(filepath.Join(real, "plugin.json"), []byte(`{"name":"quota","version":"0.2.0"}`), 0o644)
+	os.MkdirAll(filepath.Join(d, "plugins"), 0o755)
+	if err := os.Symlink(real, filepath.Join(d, "plugins", "quota")); err != nil {
+		t.Skip("no symlinks:", err)
+	}
+	snap := filepath.Join(os.Getenv("BMESH_ANTIGRAVITY_CONFIG_DIR"), "plugins", "quota")
+	os.MkdirAll(snap, 0o755)
+	os.WriteFile(filepath.Join(snap, "plugin.json"), []byte(`{"name":"quota","version":"0.1.0"}`), 0o644)
+	if !LoadsPlugins(context.Background(), d) {
+		t.Fatal("a snapshot of a symlinked plugin dir")
+	}
+}

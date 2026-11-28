@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -18,7 +20,11 @@ import (
 func tree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	got := map[string]string{}
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	dir, err := filepath.EvalSymlinks(dir) // a symlink on Unix
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -36,14 +42,17 @@ func tree(t *testing.T, dir string) map[string]string {
 	return got
 }
 
-// The written dir is the embedded plugin, byte for byte, and its manifests
-// and skills are there.
+// The written dir is the embedded plugin, byte for byte but for the
+// manifests' version, which carries the binary's release and the files'
+// digest, plus the Codex manifest and marketplace made from the Claude one.
 func TestEnsureWritesTheEmbeddedPlugin(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "plugin")
-	wrote, err := Ensure(dir, "v1 (abcd1234)")
+	wrote, err := Ensure(dir, "v1.2.3 (abcd1234)")
 	if err != nil || !wrote {
 		t.Fatalf("wrote %v err %v", wrote, err)
 	}
+	stamp, _, _ := Written(dir)
+	version := "1.2.3+" + stamp[:12]
 	want := map[string]string{}
 	err = fs.WalkDir(buildermesh.Plugin, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -57,23 +66,68 @@ func TestEnsureWritesTheEmbeddedPlugin(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := tree(t, dir)
-	if len(got) != len(want) {
-		t.Fatalf("%d files, want %d", len(got), len(want))
+	if len(got) != len(want)+2 {
+		t.Fatalf("%d files, want %d", len(got), len(want)+2)
 	}
 	for p, b := range want {
+		if manifests[p] {
+			if got[p] != versionField.ReplaceAllString(b, `${1}"`+version+`"`) || !strings.Contains(got[p], `"version": "`+version+`"`) {
+				t.Fatalf("%s: %s", p, got[p])
+			}
+			continue
+		}
 		if got[p] != b {
 			t.Fatalf("%s differs from the embedded file", p)
 		}
 	}
 	for _, p := range []string{".claude-plugin/marketplace.json", ".claude-plugin/plugin.json", "plugin.json", "hooks.json",
-		"skills/work/SKILL.md", "skills/lead/SKILL.md", "hooks/hooks.json", "third_party/ponytail/LICENSE"} {
+		"skills/work/SKILL.md", "skills/lead/SKILL.md", "hooks/hooks.json", "third_party/ponytail/LICENSE",
+		".codex-plugin/plugin.json", ".agents/plugins/marketplace.json"} {
 		if _, ok := got[p]; !ok {
 			t.Fatalf("no %s in %v", p, got)
 		}
 	}
-	if _, label, ok := Written(dir); !ok || label != "v1 (abcd1234)" {
+	var codex struct{ Name, Version, Skills string }
+	if err := json.Unmarshal([]byte(got[".codex-plugin/plugin.json"]), &codex); err != nil ||
+		codex.Name != Name || codex.Version != version || codex.Skills != "./skills/" {
+		t.Fatalf("codex manifest %+v %v", codex, err)
+	}
+	if n := codexMarketplaceName(dir); n != Name {
+		t.Fatalf("codex marketplace %q", n)
+	}
+	if v := ManifestVersion(dir); v != version {
+		t.Fatalf("manifest version %q", v)
+	}
+	if _, label, ok := Written(dir); !ok || label != "v1.2.3 (abcd1234)" {
 		t.Fatalf("written by %q %v", label, ok)
 	}
+	// A build with no release keeps the manifest's version and adds the digest.
+	if v := stampedVersion(buildermesh.Plugin, "abcd1234 2026-11-27 modified", "d"); !strings.HasSuffix(v, "+d") || strings.HasPrefix(v, "+") {
+		t.Fatalf("dev version %q", v)
+	}
+}
+
+// trees is every tree Write made beside dir, by base name.
+func trees(t *testing.T, dir string) []string {
+	t.Helper()
+	m, err := filepath.Glob(filepath.Join(filepath.Dir(dir), ".plugin-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range m {
+		m[i] = filepath.Base(m[i])
+	}
+	return m
+}
+
+// live is the tree dir names now.
+func live(t *testing.T, dir string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Base(r)
 }
 
 // A current stamp leaves the dir alone; another binary's (or other files)
@@ -94,8 +148,9 @@ func TestWriteOnlyOnAnotherStamp(t *testing.T) {
 	if _, err := os.Stat(stray); err != nil {
 		t.Fatal("a current stamp rewrote the dir")
 	}
-	// An old dir a crash or another writer left behind goes with the next write.
-	if err := os.MkdirAll(filepath.Join(filepath.Dir(dir), ".plugin-old-123", "skills"), 0o755); err != nil {
+	// A dir another writer has beside it (one it is still filling) is never touched.
+	foreign := filepath.Join(filepath.Dir(dir), ".plugin-old-123")
+	if err := os.MkdirAll(filepath.Join(foreign, "skills"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if wrote, err := Write(dir, v1, "r2"); err != nil || !wrote {
@@ -108,8 +163,13 @@ func TestWriteOnlyOnAnotherStamp(t *testing.T) {
 	if got := tree(t, dir); len(got) != 1 || got["skills/a/SKILL.md"] != "a2" {
 		t.Fatalf("dir %v", got)
 	}
-	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), ".plugin-*")); len(left) != 0 {
-		t.Fatalf("left behind %v", left)
+	want := []string{".plugin-old-123"}
+	if runtime.GOOS != "windows" {
+		want = append(want, live(t, dir))
+		sort.Strings(want)
+	}
+	if left := trees(t, dir); strings.Join(left, " ") != strings.Join(want, " ") {
+		t.Fatalf("beside it %v, want %v", left, want)
 	}
 }
 
@@ -139,6 +199,7 @@ func TestFailedWriteLeavesTheOldDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _, _ := Written(dir)
+	beside := trees(t, dir)
 	v2 := failing{MapFS: fstest.MapFS{"skills/a/SKILL.md": {Data: []byte("a2")}, "skills/b/SKILL.md": {Data: []byte("b2")}},
 		bad: "skills/b/SKILL.md", opens: new(int)}
 	if wrote, err := Write(dir, v2, "r2"); err == nil || wrote || !strings.Contains(err.Error(), "fake read failure") {
@@ -150,8 +211,8 @@ func TestFailedWriteLeavesTheOldDir(t *testing.T) {
 	if after, _, _ := Written(dir); after != before {
 		t.Fatalf("stamp %q, was %q", after, before)
 	}
-	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), ".plugin-*")); len(left) != 0 {
-		t.Fatalf("left behind %v", left)
+	if left := trees(t, dir); strings.Join(left, " ") != strings.Join(beside, " ") {
+		t.Fatalf("beside it %v, was %v", left, beside)
 	}
 }
 

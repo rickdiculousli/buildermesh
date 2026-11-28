@@ -218,3 +218,123 @@ func TestRemoveNodeWorktree(t *testing.T) {
 		t.Fatalf("%v %v", lines, err)
 	}
 }
+
+// A parent counts only as a lead on this box with a branch of its own: a
+// node record naming the victim's own branch, or an executor or another
+// box's node as the parent, never makes an unmerged branch look merged.
+func TestRemoveNodeWorktreeRefusesAFakeParent(t *testing.T) {
+	f := newFixture(t)
+	wt := filepath.Join(f.bmesh, "app-1.x")
+	f.worktree(t, wt, "bmesh/x", "", true)
+	n := mesh.Node{Path: "app-1.x", Role: "executor", Parent: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
+	var ref *Refusal
+	for _, p := range []mesh.Node{
+		{Path: "app-1", Role: "lead", Host: "k16", Branch: "bmesh/x"},
+		{Path: "app-1", Role: "executor", Host: "k16", Branch: "bmesh/x"},
+		{Path: "app-1", Role: "lead", Host: "mac", Branch: "bmesh/x"},
+	} {
+		if _, err := RemoveNodeWorktree(t.Context(), n, []mesh.Node{p}, "k16"); !errors.As(err, &ref) ||
+			ref.Text != "refused: branch bmesh/x is not merged into main" {
+			t.Fatalf("parent %+v: %v", p, err)
+		}
+	}
+	if !dirExists(wt) || !strings.Contains(branches(t, f.repo), "bmesh/x") {
+		t.Fatal("a refusal touched the worktree")
+	}
+	// A real lead whose branch has the work lets it go.
+	meshtest.Git(t, f.repo, "branch", "bmesh/lead", "bmesh/x")
+	lead := mesh.Node{Path: "app-1", Role: "lead", Host: "k16", Branch: "bmesh/lead"}
+	if lines, err := RemoveNodeWorktree(t.Context(), n, []mesh.Node{lead}, "k16"); err != nil || len(lines) != 2 {
+		t.Fatalf("%v %v", lines, err)
+	}
+}
+
+// prune's sweep keeps an executor's unmerged worktree whose parent record
+// names the worktree's own branch.
+func TestRepoRefusesAFakeParent(t *testing.T) {
+	f := newFixture(t)
+	wt := filepath.Join(f.bmesh, "app", "app-1.x")
+	f.worktree(t, wt, "bmesh/x", "", true)
+	c := Checkout{Repo: "app", Path: f.repo, Self: "k16", Worktrees: f.bmesh, Checkouts: f.checkouts, StateDir: t.TempDir(), Apply: true,
+		Nodes: []mesh.Node{{Path: "app-1", Role: "lead", Host: "k16", Branch: "bmesh/x"},
+			{Path: "app-1.x", Role: "executor", Parent: "app-1", Host: "k16", Worktree: wt}},
+		States: map[string]mesh.State{"app-1.x": {State: "done"}}}
+	rows, err := Repo(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := byWhat(rows)[wt]; r.Action != Keep || r.Reason != "unmerged" || !dirExists(wt) {
+		t.Fatalf("row %+v", r)
+	}
+}
+
+// RemoveNodeWorktreeIn acts only on a worktree inside the worktrees root
+// (a symlink out of it doesn't count) of a registered repo.
+func TestRemoveNodeWorktreeIn(t *testing.T) {
+	f := newFixture(t)
+	wt := filepath.Join(f.bmesh, "app-1")
+	f.worktree(t, wt, "bmesh/x", "", true)
+	meshtest.Git(t, f.repo, "merge", "-q", "--ff-only", "bmesh/x")
+	outside := filepath.Join(f.root, "elsewhere")
+	f.worktree(t, outside, "bmesh/y", "", false)
+	escape := filepath.Join(f.bmesh, "escape")
+	if err := os.Symlink(outside, escape); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(f.root, "other")
+	meshtest.Git(t, f.root, "init", "-q", "-b", "main", other)
+	n := mesh.Node{Path: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
+	var ref *Refusal
+	for _, tc := range []struct {
+		n     mesh.Node
+		repos []string
+		want  string
+	}{
+		{mesh.Node{Path: "app-2", Host: "k16", RepoPath: f.repo, Worktree: outside, Branch: "bmesh/y"}, []string{f.repo},
+			"refused: worktree " + outside + " is not inside " + f.bmesh},
+		{mesh.Node{Path: "app-2", Host: "k16", RepoPath: f.repo, Worktree: escape, Branch: "bmesh/y"}, []string{f.repo},
+			"refused: worktree " + escape + " is not inside " + f.bmesh},
+		{n, []string{other}, "refused: repo " + f.repo + " is not a registered checkout here"},
+		{n, nil, "refused: repo " + f.repo + " is not a registered checkout here"},
+		{mesh.Node{Path: "app-1", Host: "k16", RepoPath: other, Worktree: wt}, []string{other},
+			"refused: worktree " + wt + " is not a worktree of " + other},
+	} {
+		if _, err := RemoveNodeWorktreeIn(t.Context(), tc.n, nil, "k16", f.bmesh, tc.repos); !errors.As(err, &ref) || ref.Text != tc.want {
+			t.Fatalf("%+v: %v, want %s", tc.n, err, tc.want)
+		}
+	}
+	if !dirExists(outside) || !dirExists(wt) {
+		t.Fatal("a refusal removed a worktree")
+	}
+	// The repo spelled through a symlink is the registered one.
+	link := filepath.Join(f.root, "app-link")
+	if err := os.Symlink(f.repo, link); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := RemoveNodeWorktreeIn(t.Context(), n, nil, "k16", f.bmesh, []string{link})
+	if err != nil || strings.Join(lines, "; ") != "removed worktree "+wt+"; deleted branch bmesh/x" {
+		t.Fatalf("%v %v", lines, err)
+	}
+}
+
+// A worktree whose HEAD is detached keeps it until that HEAD has landed,
+// even when the node's branch has.
+func TestRemoveNodeWorktreeDetachedHead(t *testing.T) {
+	f := newFixture(t)
+	wt := filepath.Join(f.bmesh, "app-1")
+	f.worktree(t, wt, "bmesh/x", "", true)
+	meshtest.Git(t, f.repo, "merge", "-q", "--ff-only", "bmesh/x")
+	meshtest.Git(t, wt, "checkout", "-q", "--detach")
+	meshtest.CommitFiles(t, wt, map[string]string{"detached.txt": "d\n"})
+	n := mesh.Node{Path: "app-1", Host: "k16", RepoPath: f.repo, Worktree: wt, Branch: "bmesh/x"}
+	var ref *Refusal
+	if _, err := RemoveNodeWorktree(t.Context(), n, nil, "k16"); !errors.As(err, &ref) ||
+		ref.Text != "refused: HEAD of "+wt+" is not merged into main" {
+		t.Fatalf("unmerged detached HEAD: %v", err)
+	}
+	head := meshtest.Git(t, wt, "rev-parse", "HEAD")
+	meshtest.Git(t, f.repo, "merge", "-q", "--ff-only", strings.TrimSpace(head))
+	if lines, err := RemoveNodeWorktree(t.Context(), n, nil, "k16"); err != nil || len(lines) != 2 {
+		t.Fatalf("landed: %v %v", lines, err)
+	}
+}
