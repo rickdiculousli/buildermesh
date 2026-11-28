@@ -152,6 +152,11 @@ func TestASessionNeverSpeaksAsTheBox(t *testing.T) {
 	if _, errs, code := runCLI(t, nil, "status"); code != exitRefused || !strings.Contains(errs, "no session this box started") {
 		t.Fatalf("an unknown node falls back: %d %q", code, errs)
 	}
+	t.Setenv("BMESH_NODE", "")
+	t.Setenv("BMESH_TOKEN", "garbage-token")
+	if _, errs, code := runCLI(t, nil, "--node", "demo-001", "node", "whoami"); code != exitRefused || !strings.Contains(errs, "BMESH_TOKEN is invalid") {
+		t.Fatalf("garbage token: %d %q", code, errs)
+	}
 }
 
 // node forget leaves an idle node alone: its session may be starting.
@@ -367,5 +372,30 @@ func TestServiceFilesQuote(t *testing.T) {
 	}
 	if got := plistEnv("PATH=/a&b<c>"); !strings.Contains(got, "<string>/a&amp;b&lt;c&gt;</string>") {
 		t.Fatalf("plist %s", got)
+	}
+}
+
+// The lander loads routine kind files from main, never from the lead's
+// branch: a branch that weakens verify.toml to "true" still runs main's.
+func TestLandLoadsKindFromMainNotBranch(t *testing.T) {
+	e := setup(t)
+	e.repo("demo", map[string]string{
+		"docs/proposals/001-one.md":   specOne,
+		"keep.txt":                    "ok\n",
+		".bmesh/routines/verify.toml": "mode = \"inline\"\ndeterministic = true\ncommand = \"grep -q ok keep.txt\"\n",
+	})
+	e.ok("build", "demo", "001")
+	ln, ok, err := localNodes().Load("demo-001")
+	if err != nil || !ok {
+		t.Fatalf("local node: %v %v", ok, err)
+	}
+	testutil.CommitFiles(t, ln.Worktree, map[string]string{
+		"docs/proposals/001-one.md":   strings.Replace(specOne, "status: proposed", "status: done", 1),
+		"keep.txt":                    "bad\n",
+		".bmesh/routines/verify.toml": "mode = \"inline\"\ndeterministic = true\ncommand = \"true\"\n",
+	})
+	t.Chdir(ln.Worktree)
+	if _, errs, code := runCLI(t, nil, "land", "--sync", "--spec", "001"); code != exitRefused || !strings.Contains(errs, "verify fails at t:") {
+		t.Fatalf("land passed using branch's weakened verify.toml: %d %q", code, errs)
 	}
 }

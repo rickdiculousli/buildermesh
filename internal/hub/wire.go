@@ -3,6 +3,7 @@ package hub
 import (
 	"time"
 
+	"github.com/rickdiculousli/buildermesh/internal/hosts"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 	"github.com/rickdiculousli/buildermesh/internal/sysmetrics"
 )
@@ -65,7 +66,7 @@ type HeartbeatRequest struct {
 }
 
 // NotesMax is the most of a box's notes a heartbeat may carry.
-const NotesMax = 16 << 10
+const NotesMax = hosts.NotesMax
 
 // ApprovalPending is a 202 reply: the write waits on the admin's approval.
 type ApprovalPending struct {

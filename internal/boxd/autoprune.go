@@ -47,7 +47,7 @@ func (d *Daemon) prune(ctx context.Context, now bool, only string) ([]string, er
 		switch {
 		case gerr != nil && !gone:
 			continue
-		case !gone && (n.Host != d.cfg.BoxName || n.State != store.Done && !(named(ln.Path) && settled(n.State))):
+		case !gone && (n.Host != d.cfg.BoxName || n.State != store.Done && !(named(ln.Path) && settled(n.State)) || n.State != store.Done && d.sessionLive(ctx, ln)):
 			continue
 		case gone && (now && only != ln.Path || d.sessionLive(ctx, ln)):
 			continue

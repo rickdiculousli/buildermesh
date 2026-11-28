@@ -97,7 +97,11 @@ func (a *app) nodeEvent(args []string) error {
 		if err != nil {
 			return fail(exitUsage, "--commit %s: %v", *commit, err)
 		}
-		if err := checkSpecDone(ctx, c, n, ln.Worktree, sha); err != nil {
+		row, err := a.repo(ctx, n.Repo)
+		if err != nil {
+			return err
+		}
+		if err := checkSpecDone(ctx, c, n, row, a.cfg.Spec.Glob, ln.Worktree, sha); err != nil {
 			return err
 		}
 		*commit = sha
@@ -204,11 +208,11 @@ func (a *app) nodeInbox(args []string) error {
 const passLanded = "pass --commit the commit bmesh land printed as landed"
 
 // checkSpecDone refuses a lead's done unless commit is on main, carries
-// the Spec trailer of n's spec and a Verified trailer every entry of which
-// a box or the operator recorded for commit's tree (or, carried, for the
-// diff commit landed), so a lead can't name main's head with nothing of
-// its own landed.
-func checkSpecDone(ctx context.Context, rs spec.Results, n store.Node, dir, commit string) error {
+// the Spec trailer of n's spec and a Verified trailer covering every
+// required routine of row, every entry of which a box or the operator
+// recorded for commit's tree (or, carried, for the diff commit landed), so
+// a lead can't name main's head or drop a required check.
+func checkSpecDone(ctx context.Context, rs spec.Results, n store.Node, row store.Repo, specGlob, dir, commit string) error {
 	on, ref, err := spec.OnMain(ctx, dir, commit, true)
 	if err != nil {
 		return err
@@ -240,6 +244,18 @@ func checkSpecDone(ctx context.Context, rs spec.Results, n store.Node, dir, comm
 	if len(entries) == 0 {
 		return fail(exitRefused, "not done: verified is empty")
 	}
+	specSize := ""
+	if specs, err := spec.ScanRef(dir, specGlob, commit); err == nil {
+		if s, ok := spec.Find(specs, n.SpecID); ok {
+			specSize = s.Fields["size"]
+		}
+	}
+	if specs, err := spec.ScanRef(dir, specGlob, commit+"~1"); err == nil {
+		if s, ok := spec.Find(specs, n.SpecID); ok {
+			specSize = maxSize(s.Fields["size"], specSize)
+		}
+	}
+	seen := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		switch {
 		case e.Behind():
@@ -255,6 +271,15 @@ func checkSpecDone(ctx context.Context, rs spec.Results, n store.Node, dir, comm
 		}
 		if !ok {
 			return fail(exitRefused, "not done: verified names %s, but no result a box or the operator recorded backs it at t:%s; %s", e.Kind, cmpOr(e.Carried, tree[:8]), passLanded)
+		}
+		seen[e.Kind] = true
+	}
+	for _, req := range jsonList(row.RoutinesJSON) {
+		if req == reviewKind && (specSize == "XS" || specSize == "S") {
+			continue
+		}
+		if !seen[req] {
+			return fail(exitRefused, "not done: %.8s's Verified trailer is missing required routine %s; %s", commit, req, passLanded)
 		}
 	}
 	return nil

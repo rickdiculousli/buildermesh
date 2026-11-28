@@ -153,7 +153,7 @@ func (a *app) serve(ctx context.Context, o serveOpts) error {
 		return err
 	}
 	if !ok {
-		return fail(exitRefused, "refused: another bmesh serve runs in %s (it holds serve.lock); stop it first", stateDir())
+		return fail(exitConfig, "refused: another bmesh serve runs in %s (it holds serve.lock); stop it first", stateDir())
 	}
 	defer unlock()
 	if err := a.importV1(ctx); err != nil {

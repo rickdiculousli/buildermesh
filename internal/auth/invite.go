@@ -220,15 +220,15 @@ func (inv *Invite) VerifyJoinRequest(req JoinRequest, now time.Time) error {
 	if inv.Role != BoxWorker && req.ApprovalPubKey == "" {
 		return fmt.Errorf("invite %s joins %s as %s, which needs an approval key: run bmesh init again with --role %s (the invite is still good)", inv.ID, inv.Box, inv.Role, inv.Role)
 	}
+	if req.ApprovalPubKey != "" && (!keyHex(req.ApprovalPubKey) || req.ApprovalPubKey == req.PubKey) {
+		return fmt.Errorf("join request: approval key %q is not a second %d-byte lowercase hex key", req.ApprovalPubKey, ed25519.PublicKeySize)
+	}
 	inv.used = true
 	if req.Box != inv.Box {
 		return fmt.Errorf("invite %s is for %s, not %s", inv.ID, inv.Box, req.Box)
 	}
 	if !keyHex(req.PubKey) {
 		return fmt.Errorf("join request: key %q is not %d bytes of lowercase hex", req.PubKey, ed25519.PublicKeySize)
-	}
-	if req.ApprovalPubKey != "" && (!keyHex(req.ApprovalPubKey) || req.ApprovalPubKey == req.PubKey) {
-		return fmt.Errorf("join request: approval key %q is not a second %d-byte lowercase hex key", req.ApprovalPubKey, ed25519.PublicKeySize)
 	}
 	return nil
 }

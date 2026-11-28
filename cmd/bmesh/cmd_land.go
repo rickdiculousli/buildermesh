@@ -394,32 +394,49 @@ func (l *lander) spec() (*spec.Spec, error) {
 	return s, nil
 }
 
+// maxSize returns the larger of two spec sizes (XS < S < M < L < XL), so a
+// branch may grow a spec's size to require review, never shrink it to skip one.
+func maxSize(a, b string) string {
+	rank := map[string]int{"XS": 1, "S": 2, "M": 3, "L": 4, "XL": 5}
+	if rank[a] > rank[b] {
+		return a
+	}
+	return cmpOr(b, a)
+}
+
 // results gets every result the landed tree needs and returns the kinds
-// the verified line carries: each of the repo's routines, the inline ones
-// run here now (a deterministic one answered from a box's or the
-// operator's record), the review queued and waited for when the change's
-// size calls for one. A routine the branch has no kind file for refuses:
-// deleting the file is no way past its check.
+// the verified line carries: each of the repo's routines, loaded from
+// main (never the branch, so a branch cannot weaken its own verify or
+// review kind file), the inline ones run here now (a deterministic one
+// answered from a box's or the operator's record), the review queued and
+// waited for when the change's size calls for one.
 func (l *lander) results(ctx context.Context, head, tree string, s *spec.Spec) ([]spec.Want, error) {
-	kinds, err := kind.LoadDir(l.top)
-	if err != nil {
-		return nil, err
+	base := "main"
+	if gitwork.HasOrigin(ctx, l.top) {
+		base = "origin/main"
+	}
+	mainSize := ""
+	if ms, err := spec.ScanRef(l.top, l.a.cfg.Spec.Glob, base); err == nil {
+		if orig, ok := spec.Find(ms, l.id); ok {
+			mainSize = orig.Fields["size"]
+		}
 	}
 	var wants []spec.Want
 	for _, name := range jsonList(l.repo.RoutinesJSON) {
 		if name == reviewKind {
-			size := cmpOr(l.size, s.Fields["size"])
+			size := maxSize(mainSize, cmpOr(l.size, s.Fields["size"]))
 			if size == "XS" || size == "S" {
 				fmt.Fprintf(l.out, "review: none (size %s)\n", size)
 				continue
 			}
 		}
-		i := slices.IndexFunc(kinds, func(k kind.Kind) bool { return k.Name == name })
-		if i < 0 {
-			return nil, fail(exitRefused, "refused: %s runs routine %s, but this branch has no .bmesh/routines/%s.toml; nothing is pushed: "+
-				"restore it from main (git checkout origin/main -- .bmesh/routines/%s.toml), or add it, commit and land again", l.repo.Name, name, name, name)
+		k, err := kind.LoadAt(l.top, base, name)
+		if errors.Is(err, kind.ErrNotFound) {
+			return nil, fail(exitRefused, "refused: %s runs routine %s, but %s has no .bmesh/routines/%s.toml; nothing is pushed", l.repo.Name, name, base, name)
 		}
-		k := kinds[i]
+		if err != nil {
+			return nil, err
+		}
 		model := ""
 		if k.IsModel() {
 			model = k.ModelsList()[0]

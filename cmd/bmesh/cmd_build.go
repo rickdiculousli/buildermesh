@@ -229,14 +229,14 @@ func (a *app) cmdBuild(args []string) error {
 		return err
 	}
 	b := &batch{a: a, c: c, row: row, repoPath: repoPath, specs: specs, nodes: nodes, model: *model, effort: *effort, hold: *holdGate, words: *words}
+	if b.family = *familyFlag; b.family == "" {
+		b.family = nextFamily(nodes, row.Name)
+	}
 	one := len(picked) == 1
 	if one {
 		if err := b.refusal(picked[0]); err != nil {
 			return err
 		}
-	}
-	if b.family = *familyFlag; b.family == "" {
-		b.family = nextFamily(nodes, row.Name)
 	}
 	note := a.stderr
 	if hold, err := a.familyGate(ctx, c, row.Name, b.family, nodes); err != nil {
@@ -333,14 +333,19 @@ func (b *batch) working() int {
 	return n
 }
 
-// refusal is why spec s is not built: done, declined, its newest lead
-// live, or no model.
+// refusal is why spec s is not built: done, declined, unaccepted under a
+// fixer family, its newest lead live, or no model.
 func (b *batch) refusal(s *spec.Spec) error {
 	switch s.Status() {
 	case "done":
 		return fail(exitRefused, "refused: spec %s is done", s.IDString())
 	case "rejected":
 		return fail(exitRefused, "refused: spec %s was declined%s", s.IDString(), prefixed(": ", s.Fields["reason"]))
+	}
+	if b.family != "" && s.Status() != "accepted" && slices.ContainsFunc(b.nodes, func(n store.Node) bool {
+		return n.Path == b.family && n.Role == auth.RoleFixer
+	}) {
+		return fail(exitRefused, "refused: spec %s is %s; a fixer builds only accepted specs", s.IDString(), s.Status())
 	}
 	if l := b.lead(s); l != nil && live(l.State) {
 		return fail(exitRefused, "refused: spec %s is building: %s (%s)", s.IDString(), l.Path, l.State)

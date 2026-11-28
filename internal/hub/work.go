@@ -41,13 +41,17 @@ func checkQueue(p auth.Principal, queue string) error {
 	return badRequest("queue %q, want routine.<kind> or box.<name>", queue)
 }
 
-// checkEnqueue allows everything checkQueue allows, plus a fixer node queuing
-// a non-forced build for its own repo under its own family on its own box.
+// checkEnqueue allows everything checkQueue allows, plus a live fixer node
+// queuing a non-forced build (with no operator context) for its own repo
+// under its own family on its own box.
 func (s *Server) checkEnqueue(ctx context.Context, p auth.Principal, j store.Job) error {
 	if p.Kind == auth.KindNode && p.NodeRole == auth.RoleFixer && j.Queue == "box."+p.Box {
 		n, err := s.st.GetNode(ctx, p.NodePath)
 		if err != nil {
 			return err
+		}
+		if n.Host != p.Box || n.State == store.Done || n.State == store.Stopped || n.State == store.Blocked {
+			return forbidden("fixer %s is %s on %s and may not queue builds", p.NodePath, n.State, n.Host)
 		}
 		var req struct {
 			Op     string
@@ -59,8 +63,9 @@ func (s *Server) checkEnqueue(ctx context.Context, p auth.Principal, j store.Job
 			return badRequest("box command payload: %v", err)
 		}
 		var args struct {
-			Family string
-			Force  bool
+			Family  string
+			Context string
+			Force   bool
 		}
 		if len(req.Args) > 0 {
 			if err := json.Unmarshal(req.Args, &args); err != nil {
@@ -74,8 +79,8 @@ func (s *Server) checkEnqueue(ctx context.Context, p auth.Principal, j store.Job
 			}
 			fam = args.Family
 		}
-		if req.Op != "build" || req.Repo == "" || req.Repo != n.Repo || j.Repo != n.Repo || fam != p.NodePath || args.Force {
-			return forbidden("fixer %s may only queue non-forced build for repo %s under family %s", p.NodePath, n.Repo, p.NodePath)
+		if req.Op != "build" || req.Repo == "" || req.Repo != n.Repo || j.Repo != n.Repo || fam != p.NodePath || args.Force || args.Context != "" {
+			return forbidden("fixer %s may only queue non-forced build (without operator context) for repo %s under family %s", p.NodePath, n.Repo, p.NodePath)
 		}
 		return nil
 	}

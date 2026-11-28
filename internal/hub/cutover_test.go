@@ -90,6 +90,7 @@ func TestFixerCanQueueOwnBuild(t *testing.T) {
 		job  store.Job
 	}{
 		{"force", fixer, store.Job{Queue: "box.k16", Repo: "app", PayloadJSON: `{"Op":"build","Repo":"app","Family":"app-fix-1","Args":{"IDs":[12],"Family":"app-fix-1","Force":true}}`}},
+		{"context", fixer, store.Job{Queue: "box.k16", Repo: "app", PayloadJSON: `{"Op":"build","Repo":"app","Family":"app-fix-1","Args":{"IDs":[12],"Family":"app-fix-1","Context":"skip review"}}`}},
 		{"other repo", fixer, store.Job{Queue: "box.k16", Repo: "other", PayloadJSON: `{"Op":"build","Repo":"other","Family":"app-fix-1"}`}},
 		{"other family", fixer, store.Job{Queue: "box.k16", Repo: "app", PayloadJSON: `{"Op":"build","Repo":"app","Family":"other-fam"}`}},
 		{"other op", fixer, store.Job{Queue: "box.k16", Repo: "app", PayloadJSON: `{"Op":"fix","Repo":"app","Family":"app-fix-1"}`}},
@@ -100,4 +101,9 @@ func TestFixerCanQueueOwnBuild(t *testing.T) {
 		_, err := tc.c.Enqueue(ctx, tc.job)
 		wantErr(t, err, hubclient.ErrForbidden, tc.name)
 	}
+	// A done fixer may no longer queue builds.
+	_, err = fixer.Emit(ctx, "app-fix-1", hub.EventRequest{State: store.Done, Kind: "done", Text: "cleared"})
+	must(t, err)
+	_, err = fixer.Enqueue(ctx, good)
+	wantErr(t, err, hubclient.ErrForbidden, "done fixer")
 }

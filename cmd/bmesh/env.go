@@ -228,6 +228,9 @@ func (a *app) givenNode() string { return cmp.Or(a.node, os.Getenv("BMESH_NODE")
 // In a session it may be the session's node or one under it on this box
 // (a lead's executor shares its lead's env), never another.
 func (a *app) localNode() (boxd.LocalNode, bool, error) {
+	if inSession() && sessionNode() == "" {
+		return boxd.LocalNode{}, false, fail(exitRefused, "refused: BMESH_TOKEN is invalid and BMESH_NODE is unset")
+	}
 	ln, ok, err := a.resolveNode()
 	if s := sessionNode(); err == nil && s != "" && ln.Path != "" && ln.Path != s && !strings.HasPrefix(ln.Path, s+".") {
 		return ln, false, fail(exitRefused, "refused: this is node %s's session; it may not act as node %s", s, ln.Path)
