@@ -20,11 +20,11 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/plugin"
 )
 
-const initUsage = "usage: bmesh init [--service] [--force] [--role hub|leaf|client] [--hub URL] [--token-file F] [--runner claude|t3|tmux] [--no-repo] | bmesh init --hosts [--admin]"
+const initUsage = "usage: bmesh init [--service] [--force] [--role hub|leaf|client] [--hub URL] [--token-file F] [--runner claude|t3] [--no-repo] | bmesh init --hosts [--admin]"
 
 // runnerKinds are the runners init looks for on PATH, in order of
 // preference: claude needs nothing else.
-var runnerKinds = []string{"claude", "t3", "tmux"}
+var runnerKinds = []string{"claude", "t3"}
 
 // cmdInit sets a box up: config.toml, repos.toml with the current repo, the
 // service unit with --service, and the setup flag last. Answers come from
@@ -37,7 +37,7 @@ func (a *app) cmdInit(args []string) error {
 	role := fs.String("role", "", "multi-box: this box's part, hub (runs the mesh's hub), leaf (runs a leaf of it) or client (dials it)")
 	hub := fs.String("hub", "", "multi-box client: the NATS hub URL (nats://host:4222)")
 	tokenFile := fs.String("token-file", "", "multi-box: the hub's token file")
-	runnerFlag := fs.String("runner", "", "runner kind (default: claude when on PATH, else t3, else tmux)")
+	runnerFlag := fs.String("runner", "", "runner kind (default: claude when on PATH, else t3)")
 	noRepo := fs.Bool("no-repo", false, "do not register the current directory's repo")
 	hostsFlag := fs.Bool("hosts", false, "join this box to the mesh's roster, or (--admin) make it the admin")
 	admin := fs.Bool("admin", false, "with --hosts: make this box the admin")
@@ -115,7 +115,7 @@ func (a *app) cmdInit(args []string) error {
 		kind := *runnerFlag
 		found := foundRunners()
 		if len(found) == 0 {
-			fmt.Fprintln(a.stdout, "no runner on PATH (claude, t3, tmux); install Claude Code and bmesh will use it")
+			fmt.Fprintln(a.stdout, "no runner on PATH (claude, t3); install Claude Code and bmesh will use it")
 		} else {
 			fmt.Fprintf(a.stdout, "runners on PATH: %s\n", strings.Join(found, ", "))
 		}

@@ -18,7 +18,7 @@ import (
 )
 
 // Claude runs a lead as headless `claude -p` turns in a git worktree it makes
-// under Worktrees/<repo>/<thread>, with no T3 and no tmux. The session id is
+// under Worktrees/<repo>/<thread>, with no T3. The session id is
 // the thread id, so each later turn resumes it. Claude is the claude command
 // split on spaces ("" = claude; $BMESH_CLAUDE_COMMAND overrides it for
 // tests). Dir holds one state dir per thread ("" = <user cache>/bmesh/claude):

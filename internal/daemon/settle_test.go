@@ -70,8 +70,8 @@ func TestSettleFinishedFamilies(t *testing.T) {
 	// One lead blocked: nothing settles.
 	f.member(t, fake, mesh.Node{Path: "demo-003", Role: "lead", Family: "demo-build-2"}, "", done)
 	f.member(t, fake, mesh.Node{Path: "demo-004", Role: "lead", Family: "demo-build-2"}, "", mesh.State{State: "blocked", Text: "needs a key"})
-	// On the tmux runner: skipped.
-	f.member(t, fake, mesh.Node{Path: "demo-005", Role: "lead", Family: "demo-build-3"}, "tmux", done)
+	// On the claude runner: skipped.
+	f.member(t, fake, mesh.Node{Path: "demo-005", Role: "lead", Family: "demo-build-3"}, "claude", done)
 	// Done, but its closing turn still runs.
 	f.member(t, fake, mesh.Node{Path: "demo-006", Role: "lead", Family: "demo-build-4"}, "", done)
 	fake.Do(func(s *t3fake.Server) { s.Threads["mcp:demo-006"].ActiveRunID = "run-1" })

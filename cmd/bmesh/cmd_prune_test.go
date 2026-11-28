@@ -37,7 +37,7 @@ func twoBoxSetup(t *testing.T) *twoBoxes {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body = []byte(strings.Replace(string(body), "kind = \"tmux\"\n", "kind = \"tmux\"\nworktrees = \""+tb.wts[b.name]+"\"\n", 1))
+		body = []byte(strings.Replace(string(body), "kind = \"claude\"\n", "kind = \"claude\"\nworktrees = \""+tb.wts[b.name]+"\"\n", 1))
 		if err := os.WriteFile(b.cfg, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
