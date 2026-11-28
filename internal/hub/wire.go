@@ -1,0 +1,163 @@
+package hub
+
+import (
+	"time"
+
+	"github.com/rickdiculousli/buildermesh/internal/store"
+	"github.com/rickdiculousli/buildermesh/internal/sysmetrics"
+)
+
+// The hub's JSON bodies. Rows travel as the store's own types (store.Node,
+// store.Repo, store.Job, ...); these are the requests and replies that have
+// no row of their own. Durations are whole seconds.
+
+// Error codes an APIError carries.
+const (
+	CodeUnauthenticated   = "unauthenticated"
+	CodeForbidden         = "forbidden"
+	CodeNeedsApproval     = "needs_approval"
+	CodeNotFound          = "not_found"
+	CodeConflict          = "conflict"
+	CodeIllegalTransition = "illegal_transition"
+	CodeLeaseHeld         = "lease_held"
+	CodeNotHolder         = "not_holder"
+	CodeInvalid           = "invalid"
+	CodeInternal          = "internal"
+)
+
+// APIError is every non-2xx reply's body.
+type APIError struct {
+	Code    string
+	Message string
+}
+
+// InviteRequest asks for a one-time invite for Box joining as Role.
+type InviteRequest struct {
+	Box        string
+	Role       string
+	TTLSeconds int64 // default 1 hour
+}
+
+// InviteReply is the invite; Code is the secret the new box is given.
+type InviteReply struct {
+	ID      string
+	Code    string
+	Box     string
+	Role    string
+	Expires time.Time
+}
+
+// JoinPayload is the JSON inside a verified auth.JoinReply's Payload.
+type JoinPayload struct {
+	Box  string
+	Role string
+}
+
+// HeartbeatRequest is a box's 30 s report. Empty fields keep what the hub
+// holds; nil Metrics records no sample.
+type HeartbeatRequest struct {
+	Version     string
+	OS          string
+	T3ExpiresAt time.Time
+	ReposJSON   string
+	Metrics     *sysmetrics.Sample
+}
+
+// ApprovalPending is a 202 reply: the write waits on the admin's approval.
+type ApprovalPending struct {
+	ApprovalID string
+}
+
+// ClaimSpecIDRequest reserves Count (default 1) spec ids, none below Floor.
+type ClaimSpecIDRequest struct {
+	Count int
+	Floor int
+}
+
+// ClaimSpecIDReply is the first reserved id.
+type ClaimSpecIDReply struct {
+	First int
+}
+
+// EventRequest moves a node to State (empty: stays where it is, a progress
+// update) and records Kind as one event. Actor, when set, must be the
+// caller's own actor.
+type EventRequest struct {
+	State          store.State
+	Kind           string
+	Text           string
+	PayloadJSON    string // a JSON object; the hub adds "node" and "state"
+	IdempotencyKey string
+	Actor          string
+}
+
+// EventReply is the event's seq; Dup is true for a repeated idempotency key.
+type EventReply struct {
+	Seq int64
+	Dup bool
+}
+
+// HoldRequest puts a lead hold on a node.
+type HoldRequest struct {
+	Gate string // land | now
+	Text string
+}
+
+// ReadyRequest records where a node's landing request stands.
+type ReadyRequest struct {
+	Phase string // "" | queued | refused | landed | cancelled
+	Text  string
+}
+
+// InboxRequest sends a message; From, when set, must be the caller's actor.
+type InboxRequest struct {
+	From           string
+	Kind           string // default message
+	Body           string
+	MetaJSON       string
+	IdempotencyKey string
+}
+
+// InboxReply is the message's id; Dup is true for a repeated idempotency key.
+type InboxReply struct {
+	ID  int64
+	Dup bool
+}
+
+// ClaimRequest asks for the oldest job on Queue, reclaiming a running one
+// whose heartbeat is StaleAfterSeconds old (0 never reclaims).
+type ClaimRequest struct {
+	Queue             string
+	StaleAfterSeconds int64
+}
+
+// CompleteRequest finishes a claimed job as ok or fail.
+type CompleteRequest struct {
+	Status    store.JobStatus
+	Output    string
+	ResultKey string
+}
+
+// LeaseRequest is an acquire's or renew's time to live.
+type LeaseRequest struct {
+	TTLSeconds int64
+}
+
+// ResolveRequest settles an approval.
+type ResolveRequest struct {
+	Status store.ApprovalStatus
+}
+
+// DrainRequest drains a build family's pending feedback.
+type DrainRequest struct {
+	Family string
+}
+
+// RepoEdit is a repo_edit approval's payload: Op "put" with Repo, or
+// "delete" of Name, proposed by By.
+type RepoEdit struct {
+	Op   string
+	Name string
+	Repo *store.Repo `json:",omitempty"`
+	By   string
+}
