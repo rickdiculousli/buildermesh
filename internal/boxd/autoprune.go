@@ -1,0 +1,89 @@
+package boxd
+
+import (
+	"context"
+	"errors"
+
+	"github.com/rickdiculousli/buildermesh/internal/hubclient"
+	"github.com/rickdiculousli/buildermesh/internal/mesh"
+	"github.com/rickdiculousli/buildermesh/internal/prune"
+	"github.com/rickdiculousli/buildermesh/internal/store"
+)
+
+// prunePass sweeps done sessions older than PruneAfter.
+func (d *Daemon) prunePass(ctx context.Context, _ bool, _ []string) {
+	lines, err := d.prune(ctx, false, "")
+	for _, l := range lines {
+		d.log.Info("prune: " + l)
+	}
+	if err != nil {
+		d.log.Warn("prune: local nodes", "err", err)
+	}
+}
+
+// prune removes the worktree and branch of each local session that is
+// done (past PruneAfter unless now) or gone from the hub, then forgets it
+// here and on the hub. Only clean, merged worktrees inside WorktreesRoot of
+// registry checkouts go; anything else is kept and named. only, when set,
+// is the one session to look at.
+func (d *Daemon) prune(ctx context.Context, now bool, only string) ([]string, error) {
+	locals, err := d.local.List()
+	allowed := d.repoPaths()
+	var lines []string
+	for _, ln := range locals {
+		if ctx.Err() != nil || only != "" && ln.Path != only {
+			continue
+		}
+		n, gerr := d.hub.GetNode(ctx, ln.Path)
+		gone := errors.Is(gerr, hubclient.ErrNotFound)
+		switch {
+		case gerr != nil && !gone:
+			continue
+		case !gone && (n.Host != d.cfg.BoxName || n.State != store.Done):
+			continue
+		}
+		since := n.StateAt
+		if gone {
+			since = ln.CreatedAt
+		}
+		if !now && d.cfg.Now().Sub(since) < d.cfg.PruneAfter {
+			continue
+		}
+		out, err := d.cfg.RemoveWorktree(ctx, ln, locals, d.cfg.WorktreesRoot, allowed)
+		if err != nil {
+			lines = append(lines, "kept "+ln.Path+": "+err.Error())
+			continue
+		}
+		lines = append(lines, out...)
+		if !gone {
+			if err := d.hub.DeleteNode(ctx, ln.Path); err != nil && !errors.Is(err, hubclient.ErrNotFound) {
+				lines = append(lines, "forget "+ln.Path+" on the hub: "+err.Error())
+				continue
+			}
+		}
+		if err := d.local.Remove(ln.Path); err != nil {
+			lines = append(lines, "forget "+ln.Path+": "+err.Error())
+			continue
+		}
+		lines = append(lines, "forgot "+ln.Path)
+	}
+	return lines, err
+}
+
+// removeWorktree is prune.RemoveNodeWorktreeIn on the session as this box
+// recorded it: refused outside root or the registry's checkouts.
+func (d *Daemon) removeWorktree(ctx context.Context, n LocalNode, all []LocalNode, root string, allowedRepos []string) ([]string, error) {
+	if root == "" {
+		return nil, &prune.Refusal{Text: "refused: no worktrees root to confine removal to"}
+	}
+	self := d.cfg.BoxName
+	// shortcut: prune still takes v1's mesh.Node; Wave 4A moves it onto LocalNode when internal/mesh goes.
+	mn := func(l LocalNode) mesh.Node {
+		return mesh.Node{Path: l.Path, Role: l.Role, Parent: l.Parent, Repo: l.Repo, RepoPath: l.RepoPath, Branch: l.Branch, Worktree: l.Worktree, Host: self}
+	}
+	nodes := make([]mesh.Node, 0, len(all))
+	for _, l := range all {
+		nodes = append(nodes, mn(l))
+	}
+	return prune.RemoveNodeWorktreeIn(ctx, mn(n), nodes, self, root, allowedRepos)
+}

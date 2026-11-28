@@ -1,0 +1,202 @@
+package boxd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/rickdiculousli/buildermesh/internal/auth"
+	"github.com/rickdiculousli/buildermesh/internal/hub"
+	"github.com/rickdiculousli/buildermesh/internal/runner"
+	"github.com/rickdiculousli/buildermesh/internal/store"
+)
+
+// sessionPass polls the sessions this box started (and only those): it
+// wakes one with unread mail and no turn running, marks a working one with
+// no turn for Grace silent, settles a done T3 thread, and starts a fixer
+// for a family whose leads have all finished with feedback pending.
+func (d *Daemon) sessionPass(ctx context.Context, all bool, names []string) {
+	locals, err := d.local.List()
+	if err != nil {
+		d.log.Warn("sessions: local nodes", "err", err)
+	}
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	for _, ln := range locals {
+		if ctx.Err() != nil {
+			return
+		}
+		if all || want[ln.Path] {
+			d.pollNode(ctx, ln)
+		}
+	}
+	d.startFixers(ctx)
+}
+
+func (d *Daemon) pollNode(ctx context.Context, ln LocalNode) {
+	n, ok := d.cache.Node(ln.Path)
+	if !ok || n.Host != d.cfg.BoxName || d.cfg.Runner == nil || ln.RunnerThread == "" {
+		return // gone from the hub, or never this box's to run
+	}
+	switch n.State {
+	case store.Done:
+		d.settle(ctx, ln, n)
+		return
+	case store.Stopped, store.Landing:
+		return
+	}
+	st, err := d.cfg.Runner.Status(ctx, ln.RunnerThread)
+	if err != nil {
+		d.log.Debug("sessions: status", "node", ln.Path, "err", err)
+		return
+	}
+	if !st.Known || st.Running {
+		return
+	}
+	if d.wake(ctx, ln) {
+		return
+	}
+	if n.State == store.Working && d.cfg.Now().Sub(n.StateAt) > d.cfg.Grace {
+		text := fmt.Sprintf("no turn running for %s", d.cfg.Grace)
+		if _, err := d.hub.Emit(ctx, n.Path, hub.EventRequest{State: store.Silent, Kind: "silent", Text: text}); err != nil {
+			d.log.Warn("sessions: mark silent", "node", n.Path, "err", err)
+		}
+	}
+}
+
+// wake sends an idle session word of its unread mail, once per message.
+func (d *Daemon) wake(ctx context.Context, ln LocalNode) bool {
+	msgs, err := d.hub.Inbox(ctx, ln.Path, true, 0)
+	if err != nil || len(msgs) == 0 {
+		return false
+	}
+	newest := msgs[len(msgs)-1].ID
+	d.mu.Lock()
+	seen := d.woken[ln.Path]
+	d.mu.Unlock()
+	if newest <= seen {
+		return false
+	}
+	text := fmt.Sprintf("You have %d unread message(s) in your bmesh inbox; read them with `bmesh node inbox` and act on them.", len(msgs))
+	if err := d.cfg.Runner.Send(ctx, ln.RunnerThread, text); err != nil {
+		if !errors.Is(err, runner.ErrRunning) {
+			d.log.Warn("sessions: wake", "node", ln.Path, "err", err)
+		}
+		return false
+	}
+	d.mu.Lock()
+	d.woken[ln.Path] = newest
+	d.mu.Unlock()
+	d.log.Info("sessions: woke", "node", ln.Path, "unread", len(msgs))
+	return true
+}
+
+// settle drops a done node's T3 thread from T3's active list, once.
+func (d *Daemon) settle(ctx context.Context, ln LocalNode, n store.Node) {
+	s, ok := d.cfg.Runner.(runner.Settler)
+	if !ok || !n.SettledAt.IsZero() {
+		return
+	}
+	if err := s.Settle(ctx, ln.RunnerThread); err != nil {
+		d.log.Warn("sessions: settle", "node", n.Path, "err", err)
+		return
+	}
+	now := d.cfg.Now()
+	if _, err := d.hub.UpdateNode(ctx, n.Path, store.NodeUpdate{SettledAt: &now}); err != nil {
+		d.log.Warn("sessions: mark settled", "node", n.Path, "err", err)
+	}
+}
+
+// noteFamily queues a build family to check for a fixer; new feedback
+// lets a family that had one get another.
+func (d *Daemon) noteFamily(family string) {
+	if family == "" {
+		return
+	}
+	d.mu.Lock()
+	d.families[family] = true
+	delete(d.fixing, family)
+	d.mu.Unlock()
+}
+
+// noteFamiliesFromCache queues the family of every lead in the cache, so
+// feedback pending from before a restart still gets its fixer.
+func (d *Daemon) noteFamiliesFromCache() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, n := range d.cache.Nodes() {
+		if n.Role == auth.RoleLead && n.Family != "" {
+			d.families[n.Family] = true
+		}
+	}
+}
+
+func terminal(s store.State) bool { return s == store.Done || s == store.Blocked || s == store.Stopped }
+
+// startFixers starts a fixer (the RPC executor's fix) for each queued
+// family once all its leads are terminal, it has pending feedback, its
+// repo names this box as host, no fixer of it is live, and this box isn't
+// secure.
+func (d *Daemon) startFixers(ctx context.Context) {
+	if d.cfg.BoxRole == auth.BoxSecure || d.cfg.RPC == nil {
+		return
+	}
+	d.mu.Lock()
+	var fams []string
+	for f := range d.families {
+		if !d.fixing[f] {
+			fams = append(fams, f)
+		}
+	}
+	d.mu.Unlock()
+	nodes := d.cache.Nodes()
+	for _, fam := range fams {
+		repo, leads, waiting, fixer := "", 0, false, false
+		for _, n := range nodes {
+			if n.Family != fam && n.Path != fam {
+				continue
+			}
+			switch n.Role {
+			case auth.RoleLead:
+				leads++
+				repo = n.Repo
+				waiting = waiting || !terminal(n.State)
+			case auth.RoleFixer:
+				fixer = fixer || !terminal(n.State)
+			}
+		}
+		if waiting || fixer {
+			continue // check again once the family settles
+		}
+		r, ok := d.cache.Repo(repo)
+		if leads == 0 || !ok || r.Host != d.cfg.BoxName {
+			d.dropFamily(fam)
+			continue
+		}
+		fb, err := d.hub.ListFeedback(ctx, fam, true)
+		if err != nil {
+			continue
+		}
+		if len(fb) == 0 {
+			d.dropFamily(fam)
+			continue
+		}
+		d.mu.Lock()
+		d.fixing[fam] = true
+		d.mu.Unlock()
+		out, err := d.cfg.RPC.Execute(ctx, RPCRequest{Op: "fix", Repo: repo, Family: fam})
+		if err != nil {
+			d.log.Warn("sessions: start fixer", "family", fam, "err", err)
+			continue
+		}
+		d.log.Info("sessions: started fixer", "family", fam, "repo", repo, "out", cut(out, 200))
+	}
+}
+
+func (d *Daemon) dropFamily(fam string) {
+	d.mu.Lock()
+	delete(d.families, fam)
+	d.mu.Unlock()
+}
