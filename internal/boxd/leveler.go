@@ -88,11 +88,11 @@ func clone(ctx context.Context, remote, dir string) error {
 	return os.Rename(tmp, dir)
 }
 
-// secureGate: on a secure box, a repo whose checkout sessions load
+// secureGate: on a secure or admin box, a repo whose checkout sessions load
 // plugins from, or that declares plugins to sync, moves only with the
 // human's approval.
 func (d *Daemon) secureGate(ctx context.Context, r store.Repo, dir string) bool {
-	return d.cfg.BoxRole == auth.BoxSecure && (len(jsonList(r.PluginsJSON)) > 0 || d.cfg.LoadsPlugins(ctx, dir))
+	return auth.IsSecure(d.cfg.BoxRole) && (len(jsonList(r.PluginsJSON)) > 0 || d.cfg.LoadsPlugins(ctx, dir))
 }
 
 // levelState is level-approvals.json: the level approvals this box has

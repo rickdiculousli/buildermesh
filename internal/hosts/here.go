@@ -62,7 +62,7 @@ func HereLine(self string, boxes []store.Box, pending []store.Approval, now time
 			if b.Role == auth.BoxAdmin {
 				head += " (admin)"
 			}
-			if b.Role == auth.BoxSecure {
+			if auth.IsSecure(b.Role) {
 				secure = "yes"
 			}
 			continue

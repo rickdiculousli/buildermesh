@@ -16,7 +16,7 @@ func TestHereLine(t *testing.T) {
 		{Name: "k16", Role: "admin", Online: true},
 		{Name: "pi", Role: "worker", Online: true},
 	}
-	if got, want := HereLine("k16", boxes, nil, now), "this box is k16 (admin); secure: no; on the mesh: ricks-macbook (asleep 2h, secure), pi (awake)"; got != want {
+	if got, want := HereLine("k16", boxes, nil, now), "this box is k16 (admin); secure: yes; on the mesh: ricks-macbook (asleep 2h, secure), pi (awake)"; got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
 	boxes[2].Notes = "mine"

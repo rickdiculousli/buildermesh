@@ -24,7 +24,7 @@ func (d *Daemon) pluginsAtStart(ctx context.Context) {
 	if err != nil {
 		d.log.Warn("plugins: embedded plugin", "err", err)
 	}
-	if d.cfg.BoxRole == auth.BoxSecure {
+	if auth.IsSecure(d.cfg.BoxRole) {
 		return // the leveler syncs each repo once its HEAD is approved
 	}
 	for _, r := range d.cache.Repos() {

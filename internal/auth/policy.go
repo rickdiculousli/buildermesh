@@ -22,6 +22,10 @@ const (
 	BoxSecure = "secure"
 )
 
+// IsSecure is whether a box in role holds plugin-bearing checkouts behind its
+// approval key: every secure box and every admin box (admin implies secure).
+func IsSecure(role string) bool { return role == BoxSecure || role == BoxAdmin }
+
 // Node roles.
 const (
 	RoleLead     = "lead"

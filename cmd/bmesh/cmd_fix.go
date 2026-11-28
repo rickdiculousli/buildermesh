@@ -72,6 +72,11 @@ func (a *app) cmdFix(args []string) error {
 	if a.cfg.Box.Role == auth.BoxSecure {
 		return fail(exitRefused, "refused: %s is a secure box; a fixer never runs on one", a.cfg.BoxName())
 	}
+	if a.cfg.Box.Role == auth.BoxAdmin {
+		if boxes, err := c.ListBoxes(ctx); err == nil && len(boxes) > 1 {
+			return fail(exitRefused, "refused: %s is an admin box on a multi-box mesh; a fixer never runs on one", a.cfg.BoxName())
+		}
+	}
 	nodes, err := c.ListNodes(ctx, store.NodeFilter{Repo: row.Name})
 	if err != nil {
 		return err

@@ -145,9 +145,10 @@ func terminal(s store.State) bool { return s == store.Done || s == store.Blocked
 // startFixers starts a fixer (the RPC executor's fix) for each queued
 // family once all its leads are terminal, it has pending feedback, its
 // repo names this box as host, no fixer of it is live, and this box isn't
-// secure.
+// secure (an admin box on a multi-box mesh is secure too; a single-box
+// admin still runs fixers).
 func (d *Daemon) startFixers(ctx context.Context) {
-	if d.cfg.BoxRole == auth.BoxSecure || d.cfg.RPC == nil {
+	if d.cfg.BoxRole == auth.BoxSecure || (d.cfg.BoxRole == auth.BoxAdmin && len(d.cache.Boxes()) > 1) || d.cfg.RPC == nil {
 		return
 	}
 	d.mu.Lock()
