@@ -49,6 +49,7 @@ func (s *Server) routes() {
 	s.handle("GET /v1/results", s.findResult)
 	s.handle("POST /v1/results", s.putResult)
 	s.handle("GET /v1/leases/{slot}", s.getLease)
+	s.handle("DELETE /v1/leases/{slot}", s.forceRelease)
 	s.handle("POST /v1/leases/{slot}/{op}", s.lease)
 
 	s.handle("GET /v1/approvals", s.listApprovals)
@@ -66,8 +67,12 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /metrics", s.metrics)
 }
 
+// invite is the operator's or admin box's, with the human's say-so.
 func (s *Server) invite(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	if err := auth.CanManageBoxes(p); err != nil {
+		return err
+	}
+	if err := s.requireApproved(r.Context(), p, "invite a box"); err != nil {
 		return err
 	}
 	var req InviteRequest
@@ -119,9 +124,10 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request) {
 		delete(s.invites, req.Box)
 	}
 	s.mu.Unlock()
-	pub, _ := hex.DecodeString(req.PubKey) // VerifyJoinRequest checked it
+	pub, _ := hex.DecodeString(req.PubKey)              // VerifyJoinRequest checked it,
+	approval, _ := hex.DecodeString(req.ApprovalPubKey) // and this when set
 	s.boxMu.Lock()
-	err := s.st.UpsertBox(r.Context(), store.Box{Name: inv.Box, Pubkey: pub, Role: inv.Role, Online: true})
+	err := s.st.UpsertBox(r.Context(), store.Box{Name: inv.Box, Pubkey: pub, ApprovalPubkey: approval, Role: inv.Role, Online: true})
 	s.boxMu.Unlock()
 	if err != nil {
 		s.replyJoin(w, inv, req, http.StatusInternalServerError, JoinPayload{}, err.Error())
@@ -154,8 +160,13 @@ func (s *Server) listBoxes(w http.ResponseWriter, r *http.Request, p auth.Princi
 	return ok(w, boxes)
 }
 
+// deleteBox revokes a box: the operator's or admin box's, with the human's
+// say-so.
 func (s *Server) deleteBox(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	if err := auth.CanManageBoxes(p); err != nil {
+		return err
+	}
+	if err := s.requireApproved(r.Context(), p, "revoke a box"); err != nil {
 		return err
 	}
 	name := r.PathValue("name")

@@ -132,13 +132,15 @@ func macOK(key, b []byte, got string) bool {
 	return hmac.Equal(m.Sum(nil), g)
 }
 
-// JoinRequest is what the new box sends: its name and public key (hex),
-// with a fresh salt the reply is bound to, MACed under the invite.
+// JoinRequest is what the new box sends: its name, its daemon's public key
+// and optionally its approval key (the human's, in the Keychain), both
+// hex, with a fresh salt the reply is bound to, MACed under the invite.
 type JoinRequest struct {
-	Box    string `json:"box"`
-	PubKey string `json:"pubkey"`
-	Salt   string `json:"salt"`
-	MAC    string `json:"mac"`
+	Box            string `json:"box"`
+	PubKey         string `json:"pubkey"`
+	ApprovalPubKey string `json:"approval_pubkey,omitempty"`
+	Salt           string `json:"salt"`
+	MAC            string `json:"mac"`
 }
 
 func (r JoinRequest) bytes() []byte {
@@ -146,6 +148,7 @@ func (r JoinRequest) bytes() []byte {
 	e.str(tagJoinRequest)
 	e.str(r.Box)
 	e.str(r.PubKey)
+	e.str(r.ApprovalPubKey)
 	e.str(r.Salt)
 	return e.b
 }
@@ -171,7 +174,7 @@ func (r JoinReply) bytes(reqSalt string) []byte {
 }
 
 // AuthenticateJoinRequest sets req's Salt and MAC under code; the caller
-// sets Box and PubKey.
+// sets Box, PubKey and any ApprovalPubKey.
 func AuthenticateJoinRequest(code string, req *JoinRequest) error {
 	key, err := joinKey(code, infoJoinRequest)
 	if err != nil {
@@ -216,10 +219,18 @@ func (inv *Invite) VerifyJoinRequest(req JoinRequest, now time.Time) error {
 	if req.Box != inv.Box {
 		return fmt.Errorf("invite %s is for %s, not %s", inv.ID, inv.Box, req.Box)
 	}
-	if b, err := hex.DecodeString(req.PubKey); err != nil || len(b) != ed25519.PublicKeySize || hex.EncodeToString(b) != req.PubKey {
+	if !keyHex(req.PubKey) {
 		return fmt.Errorf("join request: key %q is not %d bytes of lowercase hex", req.PubKey, ed25519.PublicKeySize)
 	}
+	if req.ApprovalPubKey != "" && (!keyHex(req.ApprovalPubKey) || req.ApprovalPubKey == req.PubKey) {
+		return fmt.Errorf("join request: approval key %q is not a second %d-byte lowercase hex key", req.ApprovalPubKey, ed25519.PublicKeySize)
+	}
 	return nil
+}
+
+func keyHex(s string) bool {
+	b, err := hex.DecodeString(s)
+	return err == nil && len(b) == ed25519.PublicKeySize && hex.EncodeToString(b) == s
 }
 
 // AuthenticateJoinReply sets rep's MAC under code, bound to req's salt.

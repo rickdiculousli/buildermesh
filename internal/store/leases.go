@@ -86,3 +86,15 @@ func (s *Store) GetLease(ctx context.Context, slot string) (Lease, bool, error) 
 	return found(one(ctx, s.r, scanLease, "lease "+slot,
 		`SELECT slot, holder, expires_at FROM leases WHERE slot = ? AND expires_at > ?`, slot, s.now().Unix()))
 }
+
+// ForceReleaseLease frees slot whoever holds it (the operator's way out of
+// a holder that died); freeing a free slot is a no-op. It returns the
+// holder it freed, empty when none.
+func (s *Store) ForceReleaseLease(ctx context.Context, slot string) (string, error) {
+	var holder string
+	err := s.w.QueryRowContext(ctx, `DELETE FROM leases WHERE slot = ? RETURNING holder`, slot).Scan(&holder)
+	if isNoRows(err) {
+		return "", nil
+	}
+	return holder, err
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -193,6 +194,31 @@ func TestResolveMissingLeaf(t *testing.T) {
 	}
 	if !Within(filepath.Join(link, "a", "b"), real) || Within(filepath.Join(link, "..", "other"), real) {
 		t.Fatal("within")
+	}
+}
+
+// On darwin and windows a dir spelled in another case is the same dir, so a
+// plugin-loading checkout can't slip past LoadsPlugins by its spelling.
+func TestPathsFoldCase(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "Repo")
+	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	upper, missing := filepath.Join(dir, "REPO"), filepath.Join(dir, "Missing", "x")
+	cases := map[string]bool{
+		"same existing dir":  SamePath(repo, upper),
+		"inside, other case": Within(filepath.Join(upper, "sub"), repo),
+		"same missing path":  SamePath(missing, strings.ToUpper(missing)),
+		"inside missing dir": Within(filepath.Join(missing, "y"), strings.ToUpper(missing)),
+	}
+	for what, got := range cases {
+		if got != foldCase {
+			t.Errorf("%s: %v, want %v on %s", what, got, foldCase, runtime.GOOS)
+		}
+	}
+	if Within(filepath.Join(upper, "..", "other"), repo) {
+		t.Error("a sibling counted as inside")
 	}
 }
 

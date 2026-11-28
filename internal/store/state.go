@@ -23,8 +23,8 @@ var transitions = map[State][]State{
 	Asking:  {Working, Silent, Blocked, Stopped, Done},
 	Silent:  {Working, Asking, Blocked, Stopped, Done},
 	Landing: {Working, Held, Blocked, Stopped, Done},
-	Held:    {Working, Landing, Stopped},
-	Blocked: {Working, Asking, Stopped},
+	Held:    {Working, Landing, Stopped, Done},
+	Blocked: {Working, Asking, Landing, Stopped, Done},
 	Stopped: {Working, Done},
 	Done:    nil,
 }

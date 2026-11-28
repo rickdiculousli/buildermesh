@@ -9,16 +9,17 @@ import (
 
 // Box is one machine on the mesh. Zero T3ExpiresAt means unknown.
 type Box struct {
-	Name        string
-	Pubkey      []byte
-	Role        string // admin | worker | secure
-	OS          string // darwin | linux | windows
-	Version     string
-	Online      bool
-	LastSeen    time.Time
-	T3ExpiresAt time.Time
-	Notes       string
-	ReposJSON   string // disk-verified per-repo status
+	Name           string
+	Pubkey         []byte
+	ApprovalPubkey []byte // the human's key (Keychain); nil when the box has none
+	Role           string // admin | worker | secure
+	OS             string // darwin | linux | windows
+	Version        string
+	Online         bool
+	LastSeen       time.Time
+	T3ExpiresAt    time.Time
+	Notes          string
+	ReposJSON      string // disk-verified per-repo status
 }
 
 // BoxMetrics is one heartbeat's CPU, memory and disk sample.
@@ -43,20 +44,22 @@ type Heartbeat struct {
 	Metrics     *BoxMetrics
 }
 
-const boxCols = `name, pubkey, role, os, version, online, last_seen, t3_expires_at, notes, repos_json`
+const boxCols = `name, pubkey, approval_pubkey, role, os, version, online, last_seen, t3_expires_at, notes, repos_json`
 
 func scanBox(r scanner) (Box, error) {
 	var b Box
 	var online int
 	var last int64
 	var t3 sql.NullInt64
-	err := r.Scan(&b.Name, &b.Pubkey, &b.Role, &b.OS, &b.Version, &online, &last, &t3, &b.Notes, &b.ReposJSON)
+	err := r.Scan(&b.Name, &b.Pubkey, &b.ApprovalPubkey, &b.Role, &b.OS, &b.Version, &online, &last, &t3, &b.Notes, &b.ReposJSON)
 	b.Online, b.LastSeen, b.T3ExpiresAt = online != 0, fromUnix(last), fromNull(t3)
 	return b, err
 }
 
-// UpsertBox writes every field of b, creating the box if absent. A zero
-// LastSeen is now.
+// UpsertBox writes b, creating the box if absent. On an existing box the
+// key, role, online and LastSeen (zero is now) are always written, while an
+// empty approval key, OS, version, T3 expiry, notes or repos keep what is
+// stored, so a box re-joining keeps what it last reported.
 func (s *Store) UpsertBox(ctx context.Context, b Box) error {
 	if b.Name == "" {
 		return fmt.Errorf("upsert box: empty name: %w", ErrInvalid)
@@ -67,11 +70,17 @@ func (s *Store) UpsertBox(ctx context.Context, b Box) error {
 	if b.Pubkey == nil {
 		b.Pubkey = []byte{}
 	}
-	_, err := s.w.ExecContext(ctx, `INSERT INTO boxes(`+boxCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(name) DO UPDATE SET pubkey=excluded.pubkey, role=excluded.role, os=excluded.os,
-			version=excluded.version, online=excluded.online, last_seen=excluded.last_seen,
-			t3_expires_at=excluded.t3_expires_at, notes=excluded.notes, repos_json=excluded.repos_json`,
-		b.Name, b.Pubkey, b.Role, b.OS, b.Version, boolInt(b.Online), b.LastSeen.Unix(), nullTime(b.T3ExpiresAt), b.Notes, or(b.ReposJSON, "{}"))
+	var approval any
+	if len(b.ApprovalPubkey) > 0 {
+		approval = b.ApprovalPubkey
+	}
+	_, err := s.w.ExecContext(ctx, `INSERT INTO boxes(`+boxCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(name) DO UPDATE SET pubkey=excluded.pubkey, approval_pubkey=coalesce(excluded.approval_pubkey, boxes.approval_pubkey),
+			role=excluded.role, os=coalesce(nullif(excluded.os, ''), boxes.os),
+			version=coalesce(nullif(excluded.version, ''), boxes.version), online=excluded.online, last_seen=excluded.last_seen,
+			t3_expires_at=coalesce(excluded.t3_expires_at, boxes.t3_expires_at), notes=coalesce(nullif(excluded.notes, ''), boxes.notes),
+			repos_json=coalesce(nullif(excluded.repos_json, '{}'), boxes.repos_json)`,
+		b.Name, b.Pubkey, approval, b.Role, b.OS, b.Version, boolInt(b.Online), b.LastSeen.Unix(), nullTime(b.T3ExpiresAt), b.Notes, or(b.ReposJSON, "{}"))
 	return err
 }
 

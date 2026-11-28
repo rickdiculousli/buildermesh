@@ -61,8 +61,8 @@ var DefaultRetention = RetentionPolicy{
 }
 
 // PruneRetention deletes rows older than p allows, in one transaction, and
-// returns how many it deleted per table. Queued and running jobs are never
-// pruned.
+// returns how many it deleted per table. Queued and running jobs and
+// unread inbox messages are never pruned.
 func (s *Store) PruneRetention(ctx context.Context, p RetentionPolicy) (map[string]int64, error) {
 	now := s.now()
 	rules := []struct {
@@ -71,7 +71,7 @@ func (s *Store) PruneRetention(ctx context.Context, p RetentionPolicy) (map[stri
 	}{
 		{"box_metrics", "at < ?", p.BoxMetrics},
 		{"events", "at < ?", p.Events},
-		{"inbox", "created_at < ?", p.Inbox},
+		{"inbox", "read_at IS NOT NULL AND created_at < ?", p.Inbox},
 		{"jobs", "finished_at < ? AND status IN ('ok', 'fail', 'cancelled')", p.Jobs},
 		{"usage", "at < ?", p.Usage},
 		{"results", "recorded_at < ?", p.Results},

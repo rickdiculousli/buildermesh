@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Principal kinds.
@@ -39,16 +40,60 @@ var (
 func validBoxRole(r string) bool  { return slices.Contains(boxRoles, r) }
 func validNodeRole(r string) bool { return slices.Contains(nodeRoles, r) }
 
+// ValidNodePath is whether p can name a node: at most 255 bytes of
+// dot-separated segments, each [a-z0-9][a-z0-9_-]*. That rules out every
+// other actor's spelling ("operator", "box:<name>") and any path separator,
+// so a node's path is never mistaken for another principal or a file path.
+func ValidNodePath(p string) bool {
+	if p == "" || len(p) > 255 || p == KindOperator {
+		return false
+	}
+	for _, seg := range strings.Split(p, ".") {
+		if seg == "" || !isLowerAlnum(seg[0]) {
+			return false
+		}
+		for i := 1; i < len(seg); i++ {
+			if c := seg[i]; !isLowerAlnum(c) && c != '-' && c != '_' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ValidRepoName is whether r can name a registry repo: a directory name of
+// at most 100 bytes from [A-Za-z0-9_.-], starting with a letter or digit,
+// with no "..".
+func ValidRepoName(r string) bool {
+	if r == "" || len(r) > 100 || strings.Contains(r, "..") || !isAlnum(r[0]) {
+		return false
+	}
+	for i := 1; i < len(r); i++ {
+		if c := r[i]; !isAlnum(c) && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+func isLowerAlnum(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+func isAlnum(c byte) bool      { return isLowerAlnum(c) || c >= 'A' && c <= 'Z' }
+
 // Principal is who a request speaks for. Box is set for every kind (for an
 // operator, the box they act on); BoxRole for box and node; NodePath,
-// NodeRole and TokenID for node only.
+// NodeRole, TokenID and ExpiresAt for node only. Approved is whether the
+// request carries the human's say-so: signed with the box's approval key
+// rather than its daemon key, or the single-box operator on a box with no
+// approval key.
 type Principal struct {
-	Kind     string
-	Box      string
-	BoxRole  string
-	NodePath string
-	NodeRole string
-	TokenID  string
+	Kind      string
+	Box       string
+	BoxRole   string
+	NodePath  string
+	NodeRole  string
+	TokenID   string
+	ExpiresAt time.Time
+	Approved  bool
 }
 
 // Actor is the from_actor this principal's writes carry: "operator",

@@ -26,9 +26,12 @@ type Config struct {
 	HubKey ed25519.PublicKey
 
 	// LocalToken, when set, accepts loopback requests carrying it as the
-	// operator acting on LocalBox (single-box mode).
+	// operator acting on LocalBox (single-box mode). It is refused once the
+	// hub serves several boxes: MultiBox set, Listen not loopback, or more
+	// than one box joined.
 	LocalToken string
 	LocalBox   string
+	MultiBox   bool
 
 	// Listen is ListenAndServe's "host:port"; plain HTTP only on loopback or
 	// Tailscale addresses unless TLSCert and TLSKey are set.
@@ -42,6 +45,7 @@ type Config struct {
 	Retention        *store.RetentionPolicy
 	KeepAlive        time.Duration // SSE ping interval; default 15 s
 	MaxBodyBytes     int64         // default 8 MiB
+	StaleAfter       time.Duration // a running job unheartbeated this long is reclaimed; default 5 min, at least 1 min
 	Logf             func(format string, a ...any)
 	DefaultInviteTTL time.Duration // default 1 h
 }
@@ -83,6 +87,8 @@ func New(cfg Config) (*Server, error) {
 	def(&cfg.PruneEvery, time.Hour)
 	def(&cfg.KeepAlive, 15*time.Second)
 	def(&cfg.DefaultInviteTTL, time.Hour)
+	def(&cfg.StaleAfter, 5*time.Minute)
+	cfg.StaleAfter = max(cfg.StaleAfter, minStaleAfter)
 	if cfg.MaxBodyBytes <= 0 {
 		cfg.MaxBodyBytes = 8 << 20
 	}
@@ -103,6 +109,10 @@ func New(cfg Config) (*Server, error) {
 	})
 	s.verifier = auth.NewVerifier(s.keys)
 	s.verifier.Now = s.now
+	s.verifier.ApprovalKey = func(box string) (ed25519.PublicKey, bool) {
+		b, err := s.st.GetBox(context.Background(), box)
+		return ed25519.PublicKey(b.ApprovalPubkey), err == nil && len(b.ApprovalPubkey) > 0
+	}
 	s.bc.subs = map[chan struct{}]struct{}{}
 	s.routes()
 	hosts := append([]string(nil), cfg.AllowedHosts...)

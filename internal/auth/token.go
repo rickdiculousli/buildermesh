@@ -85,6 +85,8 @@ func (c Claims) check() error {
 	switch {
 	case c.Box == "" || c.NodePath == "" || c.TokenID == "":
 		return unauth("node token: empty claim")
+	case !ValidNodePath(c.NodePath):
+		return unauth("node token: node path %q", c.NodePath)
 	case !validNodeRole(c.Role):
 		return unauth("node token: role %q", c.Role)
 	case !c.ExpiresAt.After(c.IssuedAt):
@@ -141,5 +143,5 @@ func VerifyNodeToken(token string, keys BoxKeys, now time.Time) (Principal, erro
 	if !now.Before(c.ExpiresAt) {
 		return Principal{}, unauth("node token expired")
 	}
-	return Principal{Kind: KindNode, Box: c.Box, BoxRole: boxRole, NodePath: c.NodePath, NodeRole: c.Role, TokenID: c.TokenID}, nil
+	return Principal{Kind: KindNode, Box: c.Box, BoxRole: boxRole, NodePath: c.NodePath, NodeRole: c.Role, TokenID: c.TokenID, ExpiresAt: c.ExpiresAt}, nil
 }

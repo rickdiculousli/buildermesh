@@ -36,6 +36,9 @@ func (s *Server) putRepo(w http.ResponseWriter, r *http.Request, p auth.Principa
 		return err
 	}
 	name := r.PathValue("name")
+	if !auth.ValidRepoName(name) {
+		return badRequest("%q is not a valid repo name", name)
+	}
 	if repo.Name != "" && repo.Name != name {
 		return badRequest("body names repo %q, path %q", repo.Name, name)
 	}
@@ -47,6 +50,8 @@ func (s *Server) deleteRepo(w http.ResponseWriter, r *http.Request, p auth.Princ
 	return s.editRepo(w, r.Context(), p, RepoEdit{Op: "delete", Name: r.PathValue("name"), By: p.Actor()})
 }
 
+// editRepo applies e directly for the operator and the admin box, but one
+// that creates or changes what a box runs needs the human's say-so too.
 func (s *Server) editRepo(w http.ResponseWriter, ctx context.Context, p auth.Principal, e RepoEdit) error {
 	err := auth.CanManageRepos(p)
 	if errors.Is(err, auth.ErrNeedsApproval) {
@@ -60,10 +65,37 @@ func (s *Server) editRepo(w http.ResponseWriter, ctx context.Context, p auth.Pri
 	if err != nil {
 		return err
 	}
+	if e.Op == "put" {
+		changes, err := s.changesExec(ctx, *e.Repo)
+		if err != nil {
+			return err
+		}
+		if changes {
+			if err := s.requireApproved(ctx, p, "set repo "+e.Name+"'s verify, setup, routines or plugins"); err != nil {
+				return err
+			}
+		}
+	}
 	if err := s.applyRepoEdit(ctx, p.Actor(), e); err != nil {
 		return err
 	}
 	return ok(w, struct{}{})
+}
+
+// execFields are a repo's columns that decide what a box runs.
+func execFields(r store.Repo) [4]string {
+	r = r.Defaults()
+	return [4]string{r.VerifyJSON, r.SetupCmd, r.RoutinesJSON, r.PluginsJSON}
+}
+
+// changesExec is whether writing repo creates or changes its execFields,
+// against the defaults for a new repo.
+func (s *Server) changesExec(ctx context.Context, repo store.Repo) (bool, error) {
+	cur, err := s.st.GetRepo(ctx, repo.Name)
+	if errors.Is(err, store.ErrNotFound) {
+		cur, err = store.Repo{}, nil
+	}
+	return execFields(cur) != execFields(repo), err
 }
 
 // proposeRepoEdit files e as a pending approval on the admin box.
@@ -84,12 +116,15 @@ func (s *Server) proposeRepoEdit(ctx context.Context, e RepoEdit) (string, error
 	if err != nil {
 		return "", err
 	}
-	a, err := s.st.CreateApproval(ctx, store.Approval{Box: admin, Kind: "repo_edit", Target: e.Name,
-		Summary: fmt.Sprintf("%s proposes to %s repo %s", e.By, e.Op, e.Name), PayloadJSON: string(pj)})
+	id := store.NewID()
+	a, err := s.st.CreateApproval(ctx, store.Approval{ID: id, Box: admin, Kind: "repo_edit", Target: e.Name,
+		Summary: fmt.Sprintf("%s proposes to %s repo %s", e.By, e.Op, e.Name), PayloadJSON: string(pj)},
+		event(e.By, "approval.created", "", map[string]any{"id": id, "box": admin, "kind": "repo_edit", "target": e.Name}))
 	if err != nil {
 		return "", err
 	}
-	return a.ID, s.emit(ctx, e.By, "approval.created", "", map[string]any{"id": a.ID, "box": admin, "kind": a.Kind, "target": e.Name})
+	s.bc.notify()
+	return a.ID, nil
 }
 
 // adminBox is the box repo_edit approvals go to: the first admin by name.
@@ -106,25 +141,44 @@ func (s *Server) adminBox(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("no admin box to approve the edit: %w", store.ErrConflict)
 }
 
-// applyRepoEdit writes e and tells the boxes, so they reconcile live.
-func (s *Server) applyRepoEdit(ctx context.Context, actor string, e RepoEdit) error {
+// repoWrite is e as the store writes it, with the event that tells the
+// boxes, so they reconcile live.
+func repoWrite(actor string, e RepoEdit) (store.RepoWrite, store.Event, error) {
 	switch e.Op {
 	case "put":
-		if e.Repo == nil {
-			return badRequest("repo edit without a repo")
+		if e.Repo == nil || e.Repo.Name != e.Name {
+			return store.RepoWrite{}, store.Event{}, badRequest("repo edit of %s without its repo", e.Name)
 		}
-		if err := s.st.UpsertRepo(ctx, *e.Repo); err != nil {
-			return err
-		}
-		return s.emit(ctx, actor, "repo.updated", "", map[string]any{"repo": e.Name})
+		return store.RepoWrite{Put: e.Repo}, event(actor, "repo.updated", "", map[string]any{"repo": e.Name}), nil
 	case "delete":
-		if err := s.st.DeleteRepo(ctx, e.Name); err != nil {
-			return err
-		}
-		return s.emit(ctx, actor, "repo.deleted", "", map[string]any{"repo": e.Name})
+		return store.RepoWrite{Delete: e.Name}, event(actor, "repo.deleted", "", map[string]any{"repo": e.Name}), nil
 	}
-	return badRequest("repo edit op %q", e.Op)
+	return store.RepoWrite{}, store.Event{}, badRequest("repo edit op %q", e.Op)
 }
+
+// applyRepoEdit writes e with its event in one transaction.
+func (s *Server) applyRepoEdit(ctx context.Context, actor string, e RepoEdit) error {
+	rw, ev, err := repoWrite(actor, e)
+	if err != nil {
+		return err
+	}
+	if rw.Put != nil {
+		err = s.st.UpsertRepo(ctx, *rw.Put, ev)
+	} else {
+		err = s.st.DeleteRepo(ctx, rw.Delete, ev)
+	}
+	if err == nil {
+		s.bc.notify()
+	}
+	return err
+}
+
+// Spec id claims: at most maxSpecIDs at once, and a session's floor at most
+// maxSpecJump past the repo's next id.
+const (
+	maxSpecIDs  = 20
+	maxSpecJump = 1000
+)
 
 // claimSpecID reserves spec ids; any principal may, as ideation and leads
 // number their specs.
@@ -133,7 +187,17 @@ func (s *Server) claimSpecID(w http.ResponseWriter, r *http.Request, p auth.Prin
 	if err := decode(r, &req); err != nil {
 		return err
 	}
-	first, err := s.st.ClaimSpecID(r.Context(), r.PathValue("name"), max(1, req.Count), req.Floor)
+	if req.Count == 0 {
+		req.Count = 1
+	}
+	if req.Count < 1 || req.Count > maxSpecIDs {
+		return badRequest("count %d, want 1 to %d", req.Count, maxSpecIDs)
+	}
+	jump := 0
+	if p.Kind == auth.KindNode {
+		jump = maxSpecJump
+	}
+	first, err := s.st.ClaimSpecID(r.Context(), r.PathValue("name"), req.Count, req.Floor, jump)
 	if err != nil {
 		return err
 	}

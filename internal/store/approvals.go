@@ -42,21 +42,28 @@ func scanApproval(r scanner) (Approval, error) {
 	return a, err
 }
 
-// CreateApproval stores a pending approval (a random ID when unset).
-func (s *Store) CreateApproval(ctx context.Context, a Approval) (Approval, error) {
+// CreateApproval stores a pending approval (a random ID when unset),
+// appending evs in the same transaction.
+func (s *Store) CreateApproval(ctx context.Context, a Approval, evs ...Event) (Approval, error) {
 	if a.Box == "" || a.Kind == "" || a.Target == "" {
 		return Approval{}, fmt.Errorf("create approval: box, kind and target are required: %w", ErrInvalid)
 	}
 	if a.ID == "" {
-		a.ID = newID()
+		a.ID = NewID()
 	}
 	a.Status, a.CreatedAt, a.ResolvedAt, a.PayloadJSON = ApprovalPending, s.now(), time.Time{}, or(a.PayloadJSON, "{}")
-	n, err := affected(s.w.ExecContext(ctx, `INSERT INTO approvals(id, box, kind, target, summary, payload_json, status, created_at)
-		VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,
-		a.ID, a.Box, a.Kind, a.Target, a.Summary, a.PayloadJSON, a.Status, a.CreatedAt.Unix()))
-	if err == nil && n == 0 {
-		err = fmt.Errorf("approval %s: %w", a.ID, ErrExists)
-	}
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		n, err := affected(tx.ExecContext(ctx, `INSERT INTO approvals(id, box, kind, target, summary, payload_json, status, created_at)
+			VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,
+			a.ID, a.Box, a.Kind, a.Target, a.Summary, a.PayloadJSON, a.Status, a.CreatedAt.Unix()))
+		if err == nil && n == 0 {
+			err = fmt.Errorf("approval %s: %w", a.ID, ErrExists)
+		}
+		if err != nil {
+			return err
+		}
+		return insertEvents(ctx, tx, a.CreatedAt, evs)
+	})
 	return a, err
 }
 
@@ -82,9 +89,18 @@ func (s *Store) ListApprovals(ctx context.Context, box string, status ApprovalSt
 	return list(ctx, s.r, scanApproval, q+` ORDER BY created_at, rowid`, args...)
 }
 
-// ResolveApproval settles a pending approval. Resolving it again to the same
-// status is a no-op; to a different one is ErrConflict.
-func (s *Store) ResolveApproval(ctx context.Context, id string, status ApprovalStatus) error {
+// RepoWrite is the registry change an approved repo_edit applies: Put a
+// row, or Delete one by name.
+type RepoWrite struct {
+	Put    *Repo
+	Delete string
+}
+
+// ResolveApproval settles a pending approval and, in the same transaction,
+// applies apply when it is approved and appends evs. Resolving it again to
+// the same status is a no-op that applies and appends nothing; to a
+// different one is ErrConflict.
+func (s *Store) ResolveApproval(ctx context.Context, id string, status ApprovalStatus, apply *RepoWrite, evs ...Event) error {
 	if status != ApprovalApproved && status != ApprovalDenied && status != ApprovalExpired {
 		return fmt.Errorf("resolve approval %s: status %q: %w", id, status, ErrInvalid)
 	}
@@ -96,7 +112,21 @@ func (s *Store) ResolveApproval(ctx context.Context, id string, status ApprovalS
 		case a.Status != ApprovalPending:
 			return fmt.Errorf("approval %s is %s: %w", id, a.Status, ErrConflict)
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE approvals SET status = ?, resolved_at = ? WHERE id = ?`, status, s.now().Unix(), id)
-		return err
+		if apply != nil && status == ApprovalApproved {
+			switch {
+			case apply.Put != nil:
+				err = s.upsertRepo(ctx, tx, *apply.Put)
+			case apply.Delete != "":
+				err = deleteRepo(ctx, tx, apply.Delete)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		now := s.now()
+		if _, err = tx.ExecContext(ctx, `UPDATE approvals SET status = ?, resolved_at = ? WHERE id = ?`, status, now.Unix(), id); err != nil {
+			return err
+		}
+		return insertEvents(ctx, tx, now, evs)
 	})
 }

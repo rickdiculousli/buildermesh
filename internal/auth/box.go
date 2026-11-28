@@ -114,10 +114,13 @@ func (f BoxKeysFunc) LookupPubKey(box string) (ed25519.PublicKey, string, bool) 
 // Verifier checks signed box requests. Its zero value isn't usable; make
 // one with NewVerifier. It is safe for concurrent use.
 type Verifier struct {
-	Keys      BoxKeys
-	Skew      time.Duration    // default DefaultSkew
-	MaxNonces int              // default DefaultMaxNonces
-	Now       func() time.Time // default time.Now
+	Keys BoxKeys
+	// ApprovalKey, when set, is a box's approval key (the human's, kept
+	// apart from the daemon's): a request it signs verifies as Approved.
+	ApprovalKey func(box string) (ed25519.PublicKey, bool)
+	Skew        time.Duration    // default DefaultSkew
+	MaxNonces   int              // default DefaultMaxNonces
+	Now         func() time.Time // default time.Now
 
 	mu        sync.Mutex
 	seen      map[string]int64 // box + "/" + nonce -> unix second it may be forgotten after
@@ -144,7 +147,8 @@ func (v *Verifier) now() time.Time {
 }
 
 // Verify checks r's box headers against body (the bytes read from r.Body)
-// and returns the box as a Principal. It refuses an unknown box, a
+// and returns the box as a Principal, Approved when the box's approval key
+// signed it rather than its daemon key. It refuses an unknown box, a
 // timestamp more than Skew from now, a bad signature and a nonce already
 // seen from that box. A nonce is remembered only once its signature
 // verifies, so forged requests can't fill the cache.
@@ -182,13 +186,21 @@ func (v *Verifier) Verify(r *http.Request, body []byte) (Principal, error) {
 	if ts < now-skew || ts > now+skew {
 		return Principal{}, unauth("timestamp %d outside ±%ds of %d", ts, skew, now)
 	}
-	if !ed25519.Verify(pub, requestBytes(r.Method, r.URL.RequestURI(), bodyHash(body), ts, nonce), sig) {
-		return Principal{}, unauth("bad signature from box %q", box)
+	msg := requestBytes(r.Method, r.URL.RequestURI(), bodyHash(body), ts, nonce)
+	approved := false
+	if !ed25519.Verify(pub, msg, sig) {
+		if v.ApprovalKey != nil {
+			ak, ok := v.ApprovalKey(box)
+			approved = ok && len(ak) == ed25519.PublicKeySize && ed25519.Verify(ak, msg, sig)
+		}
+		if !approved {
+			return Principal{}, unauth("bad signature from box %q", box)
+		}
 	}
 	if err := v.remember(box+"/"+nonce, ts+skew, now); err != nil {
 		return Principal{}, err
 	}
-	return Principal{Kind: KindBox, Box: box, BoxRole: role}, nil
+	return Principal{Kind: KindBox, Box: box, BoxRole: role, Approved: approved}, nil
 }
 
 // remember records key until forget, refusing a key already held.

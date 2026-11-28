@@ -41,7 +41,17 @@ type JoinResult struct {
 // sends no credentials: the invite's MAC proves the request, and the
 // reply's MAC proves the hub.
 func (c *Client) Join(ctx context.Context, code, box string, pub ed25519.PublicKey) (JoinResult, error) {
+	return c.JoinWithApprovalKey(ctx, code, box, pub, nil)
+}
+
+// JoinWithApprovalKey is Join that also registers approvalPub, the box's
+// approval key (see ApprovalAuth); nil registers none, and a re-join
+// without one keeps the box's current one.
+func (c *Client) JoinWithApprovalKey(ctx context.Context, code, box string, pub, approvalPub ed25519.PublicKey) (JoinResult, error) {
 	req := auth.JoinRequest{Box: box, PubKey: hex.EncodeToString(pub)}
+	if approvalPub != nil {
+		req.ApprovalPubKey = hex.EncodeToString(approvalPub)
+	}
 	if err := auth.AuthenticateJoinRequest(code, &req); err != nil {
 		return JoinResult{}, err
 	}
@@ -334,6 +344,13 @@ func (c *Client) leaseOp(ctx context.Context, slot, op string, ttl time.Duration
 	var l store.Lease
 	_, err := c.do(ctx, "POST", "/v1/leases/"+seg(slot)+"/"+op, nil, hub.LeaseRequest{TTLSeconds: secs(ttl)}, &l)
 	return l, err
+}
+
+// ForceReleaseLease frees slot whoever holds it: the operator's or the
+// admin box's way out of a holder that died.
+func (c *Client) ForceReleaseLease(ctx context.Context, slot string) error {
+	_, err := c.do(ctx, "DELETE", "/v1/leases/"+seg(slot), nil, nil, nil)
+	return err
 }
 
 // GetLease is slot's live lease; ok is false when it is free.

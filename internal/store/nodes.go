@@ -3,9 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/rickdiculousli/buildermesh/internal/auth"
 )
 
 // Node is one lead, executor, round, engineer, fixer or routine session.
@@ -53,11 +56,16 @@ func scanNode(r scanner) (Node, error) {
 	return n, err
 }
 
-// CreateNode inserts n (state idle when unset) and returns it as stored.
-// A node already at n.Path is ErrExists.
-func (s *Store) CreateNode(ctx context.Context, n Node) (Node, error) {
+// CreateNode inserts n (state idle when unset) and returns it as stored,
+// appending evs in the same transaction. A node already at n.Path is
+// ErrExists. Path and a set Parent must be auth.ValidNodePath, a set Repo
+// auth.ValidRepoName.
+func (s *Store) CreateNode(ctx context.Context, n Node, evs ...Event) (Node, error) {
 	if n.Path == "" || n.Role == "" || n.Host == "" {
 		return Node{}, fmt.Errorf("create node %q: path, role and host are required: %w", n.Path, ErrInvalid)
+	}
+	if !auth.ValidNodePath(n.Path) || n.Parent != "" && !auth.ValidNodePath(n.Parent) || n.Repo != "" && !auth.ValidRepoName(n.Repo) {
+		return Node{}, fmt.Errorf("create node %q: bad path, parent %q or repo %q: %w", n.Path, n.Parent, n.Repo, ErrInvalid)
 	}
 	if n.State == "" {
 		n.State = Idle
@@ -70,15 +78,21 @@ func (s *Store) CreateNode(ctx context.Context, n Node) (Node, error) {
 	}
 	now := s.now()
 	n.StateAt, n.CreatedAt, n.UpdatedAt = now, now, now
-	c, err := affected(s.w.ExecContext(ctx, `INSERT INTO nodes(`+nodeCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(path) DO NOTHING`,
-		n.Path, n.Role, n.Parent, n.Family, n.Repo, nullInt(n.SpecID), n.Host, n.Branch, n.RunnerKind, n.RunnerThread, n.Model,
-		n.State, n.StateText, now.Unix(), n.HoldGate, n.HoldText, n.ReadyPhase, n.ReadyText, nullTime(n.SettledAt), now.Unix(), now.Unix()))
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		c, err := affected(tx.ExecContext(ctx, `INSERT INTO nodes(`+nodeCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(path) DO NOTHING`,
+			n.Path, n.Role, n.Parent, n.Family, n.Repo, nullInt(n.SpecID), n.Host, n.Branch, n.RunnerKind, n.RunnerThread, n.Model,
+			n.State, n.StateText, now.Unix(), n.HoldGate, n.HoldText, n.ReadyPhase, n.ReadyText, nullTime(n.SettledAt), now.Unix(), now.Unix()))
+		if err != nil {
+			return err
+		}
+		if c == 0 {
+			return fmt.Errorf("node %s: %w", n.Path, ErrExists)
+		}
+		return insertEvents(ctx, tx, now, evs)
+	})
 	if err != nil {
 		return Node{}, err
-	}
-	if c == 0 {
-		return Node{}, fmt.Errorf("node %s: %w", n.Path, ErrExists)
 	}
 	return n, nil
 }
@@ -178,12 +192,12 @@ func (s *Store) SetReady(ctx context.Context, path, phase, text string) error {
 // Transition moves a node to a new state and records why as one event.
 type Transition struct {
 	Path           string
-	To             State
+	To             State  // empty keeps the node's state as it is when the move commits (a progress update)
 	Actor          string // the event's from_actor
 	Kind           string // the event's kind: started, progress, ask, blocked, stopped, done, ...
 	Text           string // becomes the node's state_text and the event's text
-	PayloadJSON    string
-	IdempotencyKey string // optional; a repeat returns the first event's seq and dup
+	PayloadJSON    string // a JSON object or empty; the event's payload also gets "node" and "state" (the state moved to)
+	IdempotencyKey string // optional; a repeat from the same Actor returns the first event's seq and dup
 }
 
 // TransitionNode checks the move is legal, updates the node and appends its
@@ -193,9 +207,15 @@ func (s *Store) TransitionNode(ctx context.Context, t Transition) (seq int64, du
 	if t.Kind == "" || t.Actor == "" {
 		return 0, false, fmt.Errorf("transition %s: kind and actor are required: %w", t.Path, ErrInvalid)
 	}
+	payload := map[string]json.RawMessage{}
+	if t.PayloadJSON != "" {
+		if err := json.Unmarshal([]byte(t.PayloadJSON), &payload); err != nil || payload == nil {
+			return 0, false, fmt.Errorf("transition %s: payload is not a JSON object: %w", t.Path, ErrInvalid)
+		}
+	}
 	now := s.now()
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		if seq, dup, err = existingEvent(ctx, tx, t.IdempotencyKey); err != nil || dup {
+		if seq, dup, err = existingEvent(ctx, tx, t.Actor, t.IdempotencyKey); err != nil || dup {
 			return err
 		}
 		var from State
@@ -205,14 +225,21 @@ func (s *Store) TransitionNode(ctx context.Context, t Transition) (seq int64, du
 			}
 			return err
 		}
-		if !Legal(from, t.To) {
-			return fmt.Errorf("node %s: %s -> %s: %w", t.Path, from, t.To, ErrIllegalTransition)
+		to := t.To
+		if to == "" {
+			to = from
+		}
+		if !Legal(from, to) {
+			return fmt.Errorf("node %s: %s -> %s: %w", t.Path, from, to, ErrIllegalTransition)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE nodes SET state = ?, state_text = ?, state_at = ?, updated_at = ? WHERE path = ?`,
-			t.To, t.Text, now.Unix(), now.Unix(), t.Path); err != nil {
+			to, t.Text, now.Unix(), now.Unix(), t.Path); err != nil {
 			return err
 		}
-		seq, err = insertEvent(ctx, tx, Event{At: now, From: t.Actor, Kind: t.Kind, Text: t.Text, PayloadJSON: t.PayloadJSON, IdempotencyKey: t.IdempotencyKey})
+		payload["node"], _ = json.Marshal(t.Path)
+		payload["state"], _ = json.Marshal(to)
+		pj, _ := json.Marshal(payload)
+		seq, err = insertEvent(ctx, tx, Event{At: now, From: t.Actor, Kind: t.Kind, Text: t.Text, PayloadJSON: string(pj), IdempotencyKey: t.IdempotencyKey})
 		return err
 	})
 	return seq, dup, err

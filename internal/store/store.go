@@ -178,8 +178,8 @@ func affected(res sql.Result, err error) (int64, error) {
 	return res.RowsAffected()
 }
 
-// newID is a random 128-bit hex id.
-func newID() string {
+// NewID is a random 128-bit hex id, the form of job and approval ids.
+func NewID() string {
 	b := make([]byte, 16)
 	rand.Read(b)
 	return hex.EncodeToString(b)

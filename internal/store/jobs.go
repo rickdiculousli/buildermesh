@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/rickdiculousli/buildermesh/internal/auth"
 )
 
 // JobStatus is where a job stands.
@@ -51,22 +53,29 @@ func scanJob(r scanner) (Job, error) {
 	return j, err
 }
 
-// EnqueueJob queues j (a random ID when unset) and returns it as stored.
-func (s *Store) EnqueueJob(ctx context.Context, j Job) (Job, error) {
+// EnqueueJob queues j (a random ID when unset) and returns it as stored,
+// appending evs in the same transaction.
+func (s *Store) EnqueueJob(ctx context.Context, j Job, evs ...Event) (Job, error) {
 	if j.Queue == "" || j.Requester == "" {
 		return Job{}, fmt.Errorf("enqueue job: queue and requester are required: %w", ErrInvalid)
 	}
 	if j.ID == "" {
-		j.ID = newID()
+		j.ID = NewID()
 	}
 	j.Status, j.CreatedAt, j.PayloadJSON = JobQueued, s.now(), or(j.PayloadJSON, "{}")
 	j.ClaimedBy, j.HeartbeatAt, j.Output, j.ResultKey, j.FinishedAt = "", time.Time{}, "", "", time.Time{}
-	n, err := affected(s.w.ExecContext(ctx, `INSERT INTO jobs(id, queue, repo, commit_sha, tree_hash, payload_json, requester, status, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,
-		j.ID, j.Queue, j.Repo, j.CommitSHA, j.TreeHash, j.PayloadJSON, j.Requester, j.Status, j.CreatedAt.Unix()))
-	if err == nil && n == 0 {
-		err = fmt.Errorf("job %s: %w", j.ID, ErrExists)
-	}
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		n, err := affected(tx.ExecContext(ctx, `INSERT INTO jobs(id, queue, repo, commit_sha, tree_hash, payload_json, requester, status, created_at)
+			VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,
+			j.ID, j.Queue, j.Repo, j.CommitSHA, j.TreeHash, j.PayloadJSON, j.Requester, j.Status, j.CreatedAt.Unix()))
+		if err == nil && n == 0 {
+			err = fmt.Errorf("job %s: %w", j.ID, ErrExists)
+		}
+		if err != nil {
+			return err
+		}
+		return insertEvents(ctx, tx, j.CreatedAt, evs)
+	})
 	return j, err
 }
 
@@ -199,13 +208,25 @@ func scanResult(r scanner) (Result, error) {
 	return x, err
 }
 
-// PutResult records r at now, replacing any result under the same key.
+// trustedRecorder is whether a result's recorder is a box daemon or the
+// operator, whose results a session's may never replace.
+func trustedRecorder(by string) bool { return by == "operator" || strings.HasPrefix(by, "box:") }
+
+// PutResult records r at now, replacing any result under the same key,
+// except that a result a box or the operator recorded is never replaced by
+// anyone else's: that is auth.ErrForbidden.
 func (s *Store) PutResult(ctx context.Context, r Result) error {
 	if r.Key == "" || r.Kind == "" || r.TreeHash == "" || r.RecordedBy == "" {
 		return fmt.Errorf("put result: key, kind, tree hash and recorder are required: %w", ErrInvalid)
 	}
-	_, err := s.w.ExecContext(ctx, `INSERT OR REPLACE INTO results(`+resultCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		r.Key, r.Kind, r.Repo, r.TreeHash, r.PatchID, r.Model, boolInt(r.OK), r.Output, r.RecordedBy, s.now().Unix())
+	n, err := affected(s.w.ExecContext(ctx, `INSERT INTO results(`+resultCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(key) DO UPDATE SET kind=excluded.kind, repo=excluded.repo, tree_hash=excluded.tree_hash, patch_id=excluded.patch_id,
+			model=excluded.model, ok=excluded.ok, output=excluded.output, recorded_by=excluded.recorded_by, recorded_at=excluded.recorded_at
+		WHERE ? OR NOT (results.recorded_by = 'operator' OR results.recorded_by LIKE 'box:%')`,
+		r.Key, r.Kind, r.Repo, r.TreeHash, r.PatchID, r.Model, boolInt(r.OK), r.Output, r.RecordedBy, s.now().Unix(), trustedRecorder(r.RecordedBy)))
+	if err == nil && n == 0 {
+		err = fmt.Errorf("result %s was recorded by a box or the operator; %s may not replace it: %w", r.Key, r.RecordedBy, auth.ErrForbidden)
+	}
 	return err
 }
 

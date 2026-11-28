@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rickdiculousli/buildermesh/internal/auth"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
@@ -29,7 +30,9 @@ const maxFrame = 16 << 20
 // reconnected with exponential backoff from the last seq handle took, so
 // nothing is missed or repeated. It returns ctx's error when ctx ends,
 // handle's error when handle fails (that event is offered again on the next
-// Subscribe from the same seq), or the hub's refusal when it answers 4xx.
+// Subscribe from the same seq), or the hub's refusal when it answers 4xx;
+// except that a box-signed stream retries a 401 with the backoff, as a
+// laptop waking with a skewed clock or a full replay cache recovers.
 func (c *Client) Subscribe(ctx context.Context, afterSeq int64, handle func(store.Event) error) error {
 	minB, maxB := c.MinBackoff, c.MaxBackoff
 	if minB <= 0 {
@@ -40,7 +43,7 @@ func (c *Client) Subscribe(ctx context.Context, afterSeq int64, handle func(stor
 	}
 	last, backoff := afterSeq, minB
 	for {
-		connected, err := c.streamOnce(ctx, &last, handle)
+		connected, boxSigned, err := c.streamOnce(ctx, &last, handle)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -49,7 +52,8 @@ func (c *Client) Subscribe(ctx context.Context, afterSeq int64, handle func(stor
 			return he.err
 		}
 		var ae *Error
-		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusTooManyRequests {
+		if errors.As(err, &ae) && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusTooManyRequests &&
+			!(ae.Status == http.StatusUnauthorized && boxSigned) {
 			return err
 		}
 		if connected {
@@ -67,8 +71,8 @@ func (c *Client) Subscribe(ctx context.Context, afterSeq int64, handle func(stor
 }
 
 // streamOnce reads one connection until it ends; connected is whether the
-// hub accepted it.
-func (c *Client) streamOnce(ctx context.Context, last *int64, handle func(store.Event) error) (connected bool, err error) {
+// hub accepted it, boxSigned whether c.Auth signed it with a box key.
+func (c *Client) streamOnce(ctx context.Context, last *int64, handle func(store.Event) error) (connected, boxSigned bool, err error) {
 	idle := c.IdleTimeout
 	if idle <= 0 {
 		idle = 60 * time.Second
@@ -77,17 +81,18 @@ func (c *Client) streamOnce(ctx context.Context, last *int64, handle func(store.
 	defer cancel()
 	req, err := c.request(ctx, "GET", "/v1/stream", url.Values{"after_seq": {strconv.FormatInt(*last, 10)}}, nil, true)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
+	boxSigned = req.Header.Get(auth.HeaderSignature) != ""
 	req.Header.Set("Accept", "text/event-stream")
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return false, err
+		return false, boxSigned, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return false, apiError(resp.StatusCode, data)
+		return false, boxSigned, apiError(resp.StatusCode, data)
 	}
 	// A stream silent past idle (a sleeping laptop, a dead route) is dropped.
 	timer := time.AfterFunc(idle, cancel)
@@ -101,7 +106,7 @@ func (c *Client) streamOnce(ctx context.Context, last *int64, handle func(store.
 		if line == "" {
 			if data.Len() > 0 {
 				if err := dispatch(data.String(), last, handle); err != nil {
-					return true, err
+					return true, boxSigned, err
 				}
 			}
 			data.Reset()
@@ -119,9 +124,9 @@ func (c *Client) streamOnce(ctx context.Context, last *int64, handle func(store.
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return true, err
+		return true, boxSigned, err
 	}
-	return true, io.ErrUnexpectedEOF
+	return true, boxSigned, io.ErrUnexpectedEOF
 }
 
 func dispatch(data string, last *int64, handle func(store.Event) error) error {

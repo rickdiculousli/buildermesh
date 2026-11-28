@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
+
+	"github.com/rickdiculousli/buildermesh/internal/auth"
 )
 
 // Repo is one registry row. Empty JSON fields take the schema's defaults.
@@ -41,13 +44,36 @@ func scanRepo(r scanner) (Repo, error) {
 	return p, err
 }
 
-// UpsertRepo writes p, creating it if absent. The spec id counter only moves
-// forward: an update keeps the larger of the stored and given NextSpecID.
-func (s *Store) UpsertRepo(ctx context.Context, p Repo) error {
+// UpsertRepo writes p, creating it if absent, and appends evs in the same
+// transaction. The spec id counter only moves forward: an update keeps the
+// larger of the stored and given NextSpecID. Name must be
+// auth.ValidRepoName.
+func (s *Store) UpsertRepo(ctx context.Context, p Repo, evs ...Event) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		if err := s.upsertRepo(ctx, tx, p); err != nil {
+			return err
+		}
+		return insertEvents(ctx, tx, s.now(), evs)
+	})
+}
+
+// Defaults is p with its empty JSON and setup fields as the store fills them.
+func (p Repo) Defaults() Repo {
+	p.VerifyJSON, p.SurfacesJSON, p.RoutinesJSON = or(p.VerifyJSON, "[]"), or(p.SurfacesJSON, "[]"), or(p.RoutinesJSON, `["verify","review"]`)
+	p.CodeJSON, p.PluginsJSON, p.SetupInputsJSON = or(p.CodeJSON, "[]"), or(p.PluginsJSON, "[]"), or(p.SetupInputsJSON, "[]")
+	p.SetupTimeout = or(p.SetupTimeout, "10m")
+	return p
+}
+
+func (s *Store) upsertRepo(ctx context.Context, q querier, p Repo) error {
 	if p.Name == "" || p.Path == "" || p.Mode == "" {
 		return fmt.Errorf("upsert repo %q: name, path and mode are required: %w", p.Name, ErrInvalid)
 	}
-	_, err := s.w.ExecContext(ctx, `INSERT INTO repos(`+repoCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	if !auth.ValidRepoName(p.Name) {
+		return fmt.Errorf("upsert repo %q: not a valid repo name: %w", p.Name, ErrInvalid)
+	}
+	p = p.Defaults()
+	_, err := q.ExecContext(ctx, `INSERT INTO repos(`+repoCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(name) DO UPDATE SET path=excluded.path, mode=excluded.mode, remote=excluded.remote, host=excluded.host,
 			ux_host=excluded.ux_host, pin=excluded.pin, auto_clone=excluded.auto_clone, verify_json=excluded.verify_json,
 			surfaces_json=excluded.surfaces_json, routines_json=excluded.routines_json, code_json=excluded.code_json,
@@ -55,8 +81,7 @@ func (s *Store) UpsertRepo(ctx context.Context, p Repo) error {
 			setup_timeout=excluded.setup_timeout, next_spec_id=max(repos.next_spec_id, excluded.next_spec_id),
 			updated_at=excluded.updated_at`,
 		p.Name, p.Path, p.Mode, p.Remote, p.Host, p.UXHost, p.Pin, boolInt(p.AutoClone),
-		or(p.VerifyJSON, "[]"), or(p.SurfacesJSON, "[]"), or(p.RoutinesJSON, `["verify","review"]`), or(p.CodeJSON, "[]"),
-		or(p.PluginsJSON, "[]"), p.SetupCmd, or(p.SetupInputsJSON, "[]"), or(p.SetupTimeout, "10m"),
+		p.VerifyJSON, p.SurfacesJSON, p.RoutinesJSON, p.CodeJSON, p.PluginsJSON, p.SetupCmd, p.SetupInputsJSON, p.SetupTimeout,
 		max(1, p.NextSpecID), s.now().Unix())
 	return err
 }
@@ -69,8 +94,18 @@ func (s *Store) ListRepos(ctx context.Context) ([]Repo, error) {
 	return list(ctx, s.r, scanRepo, `SELECT `+repoCols+` FROM repos ORDER BY name`)
 }
 
-func (s *Store) DeleteRepo(ctx context.Context, name string) error {
-	n, err := affected(s.w.ExecContext(ctx, `DELETE FROM repos WHERE name = ?`, name))
+// DeleteRepo removes repo name and appends evs in the same transaction.
+func (s *Store) DeleteRepo(ctx context.Context, name string, evs ...Event) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		if err := deleteRepo(ctx, tx, name); err != nil {
+			return err
+		}
+		return insertEvents(ctx, tx, s.now(), evs)
+	})
+}
+
+func deleteRepo(ctx context.Context, q querier, name string) error {
+	n, err := affected(q.ExecContext(ctx, `DELETE FROM repos WHERE name = ?`, name))
 	if err == nil && n == 0 {
 		err = fmt.Errorf("repo %s: %w", name, ErrNotFound)
 	}
@@ -78,18 +113,29 @@ func (s *Store) DeleteRepo(ctx context.Context, name string) error {
 }
 
 // ClaimSpecID reserves count consecutive spec ids for repo, none below floor
-// (the highest id already in git plus one), and returns the first.
-func (s *Store) ClaimSpecID(ctx context.Context, repo string, count, floor int) (int, error) {
+// (the highest id already in git plus one), and returns the first. A
+// positive maxJump refuses a floor more than maxJump past the repo's next
+// id, so a caller can't burn the id space.
+func (s *Store) ClaimSpecID(ctx context.Context, repo string, count, floor, maxJump int) (int, error) {
 	if count < 1 {
 		return 0, fmt.Errorf("claim spec id: count %d: %w", count, ErrInvalid)
 	}
 	var next int
-	err := s.w.QueryRowContext(ctx, `UPDATE repos SET next_spec_id = max(next_spec_id, ?) + ?, updated_at = ?
-		WHERE name = ? RETURNING next_spec_id`, floor, count, s.now().Unix(), repo).Scan(&next)
-	if err != nil {
-		if isNoRows(err) {
-			return 0, fmt.Errorf("repo %s: %w", repo, ErrNotFound)
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `SELECT next_spec_id FROM repos WHERE name = ?`, repo).Scan(&next); err != nil {
+			if isNoRows(err) {
+				return fmt.Errorf("repo %s: %w", repo, ErrNotFound)
+			}
+			return err
 		}
+		if maxJump > 0 && floor > next+maxJump {
+			return fmt.Errorf("claim spec id: floor %d is more than %d past repo %s's next id %d: %w", floor, maxJump, repo, next, ErrInvalid)
+		}
+		next = max(next, floor) + count
+		_, err := tx.ExecContext(ctx, `UPDATE repos SET next_spec_id = ?, updated_at = ? WHERE name = ?`, next, s.now().Unix(), repo)
+		return err
+	})
+	if err != nil {
 		return 0, err
 	}
 	return next - count, nil

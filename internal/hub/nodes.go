@@ -1,8 +1,8 @@
 package hub
 
 import (
-	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
@@ -34,12 +34,27 @@ func (s *Server) getNode(w http.ResponseWriter, r *http.Request, p auth.Principa
 // hold and landing request have their own routes and checks.
 var hubSetFields = map[string]bool{"hold_gate": true, "hold_text": true, "ready_phase": true, "ready_text": true, "settled_at": true}
 
+// The kinds a node may use: events about itself and messages it sends.
+// Dotted event kinds (repo.updated, approval.resolved, ...) and the release
+// message are the hub's, the box daemons' and the operator's.
+var (
+	nodeEventKinds = []string{"started", "progress", "ask", "blocked", "stopped", "done"}
+	nodeInboxKinds = []string{"message", "report", "reply"}
+	// nodeReadyPhases are those a node sets on itself; landed and refused
+	// are the lander's word.
+	nodeReadyPhases = []string{"", "queued", "cancelled"}
+)
+
 // createNode adds a node. A node or box that names no host creates it on its
-// own box; naming one, even its own, counts as setting the daemon's host.
+// own box; naming one, even its own, counts as setting the daemon's host. A
+// lead's executor takes its place in the tree from the lead's own row.
 func (s *Server) createNode(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	var n store.Node
 	if err := decode(r, &n); err != nil {
 		return err
+	}
+	if !auth.ValidNodePath(n.Path) {
+		return badRequest("%q is not a valid node path", n.Path)
 	}
 	fields := []string{"path", "role"}
 	for col, set := range map[string]bool{
@@ -64,14 +79,20 @@ func (s *Server) createNode(w http.ResponseWriter, r *http.Request, p auth.Princ
 				return forbidden("node %s may not set %s on a new node", p.NodePath, f)
 			}
 		}
+		lead, err := s.st.GetNode(r.Context(), p.NodePath)
+		if err != nil {
+			return err
+		}
+		if n.Branch == "" || n.Branch == "main" {
+			return badRequest("executor %s needs its own branch, not %q", n.Path, n.Branch)
+		}
+		n.Parent, n.Family, n.Repo, n.SpecID, n.Host, n.State = lead.Path, lead.Family, lead.Repo, lead.SpecID, lead.Host, store.Idle
 	}
-	n, err := s.st.CreateNode(r.Context(), n)
+	n, err := s.st.CreateNode(r.Context(), n, event(p.Actor(), "node.created", "", map[string]any{"node": n.Path, "host": n.Host, "role": n.Role}))
 	if err != nil {
 		return err
 	}
-	if err := s.emit(r.Context(), p.Actor(), "node.created", "", map[string]any{"node": n.Path, "host": n.Host, "role": n.Role}); err != nil {
-		return err
-	}
+	s.bc.notify()
 	return ok(w, n)
 }
 
@@ -126,7 +147,8 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request, p auth.Princ
 	return ok(w, struct{}{})
 }
 
-// nodeEvent moves a node's state and records the event in one transaction.
+// nodeEvent moves a node's state and records the event in one transaction;
+// no State keeps the state the node has when it commits.
 func (s *Server) nodeEvent(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	var req EventRequest
 	if err := decode(r, &req); err != nil {
@@ -143,21 +165,11 @@ func (s *Server) nodeEvent(w http.ResponseWriter, r *http.Request, p auth.Princi
 	if err := auth.CanEmitEvent(p, n.Path, n.Host, actor); err != nil {
 		return err
 	}
-	to := req.State
-	if to == "" {
-		to = n.State
+	if p.Kind == auth.KindNode && !slices.Contains(nodeEventKinds, req.Kind) {
+		return forbidden("node %s may not emit a %q event, only %v", p.NodePath, req.Kind, nodeEventKinds)
 	}
-	payload := map[string]json.RawMessage{}
-	if req.PayloadJSON != "" {
-		if err := json.Unmarshal([]byte(req.PayloadJSON), &payload); err != nil {
-			return badRequest("payload is not a JSON object: %v", err)
-		}
-	}
-	payload["node"], _ = json.Marshal(n.Path)
-	payload["state"], _ = json.Marshal(to)
-	pj, _ := json.Marshal(payload)
-	seq, dup, err := s.st.TransitionNode(r.Context(), store.Transition{Path: n.Path, To: to, Actor: actor, Kind: req.Kind,
-		Text: req.Text, PayloadJSON: string(pj), IdempotencyKey: req.IdempotencyKey})
+	seq, dup, err := s.st.TransitionNode(r.Context(), store.Transition{Path: n.Path, To: req.State, Actor: actor, Kind: req.Kind,
+		Text: req.Text, PayloadJSON: req.PayloadJSON, IdempotencyKey: req.IdempotencyKey})
 	if err != nil {
 		return err
 	}
@@ -210,6 +222,9 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	}
 	if err := auth.CanSetReady(p, n.Path, n.Host); err != nil {
 		return err
+	}
+	if p.Kind == auth.KindNode && !slices.Contains(nodeReadyPhases, req.Phase) {
+		return forbidden("node %s may not set its ready phase to %q", p.NodePath, req.Phase)
 	}
 	if err := s.st.SetReady(r.Context(), n.Path, req.Phase, req.Text); err != nil {
 		return err
@@ -268,6 +283,9 @@ func (s *Server) sendInbox(w http.ResponseWriter, r *http.Request, p auth.Princi
 	}
 	if req.Kind == "" {
 		req.Kind = "message"
+	}
+	if p.Kind == auth.KindNode && !slices.Contains(nodeInboxKinds, req.Kind) {
+		return forbidden("node %s may not send a %q message, only %v", p.NodePath, req.Kind, nodeInboxKinds)
 	}
 	to := r.PathValue("path")
 	id, dup, err := s.st.SendInbox(r.Context(), store.InboxMsg{To: to, From: from, Kind: req.Kind, Body: req.Body,

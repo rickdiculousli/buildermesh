@@ -14,6 +14,7 @@ var migrations = []struct {
 	sql     string
 }{
 	{1, schemaV1},
+	{2, schemaV2},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -255,4 +256,11 @@ CREATE TABLE box_metrics (
 	PRIMARY KEY (box, at)
 );
 CREATE INDEX box_metrics_at ON box_metrics(at);
+`
+
+// schemaV2 gives each box an optional approval key, the human's, apart from
+// its daemon's; and indexes events by kind for the landing counter.
+const schemaV2 = `
+ALTER TABLE boxes ADD COLUMN approval_pubkey BLOB;
+CREATE INDEX events_kind ON events(kind, seq);
 `

@@ -126,10 +126,12 @@ func TestLegal(t *testing.T) {
 		{Idle, Working, true},
 		{Working, Landing, true},
 		{Landing, Done, true},
-		{Held, Done, false},
+		{Held, Done, true},
+		{Blocked, Done, true},
 		{Done, Working, false},
 		{Done, Done, false},
-		{Blocked, Landing, false},
+		{Blocked, Landing, true},
+		{Stopped, Landing, false},
 		{"bogus", Working, false},
 		{Working, "bogus", false},
 	} {
@@ -193,12 +195,12 @@ func TestRepos(t *testing.T) {
 		t.Fatalf("defaults: %+v", r)
 	}
 
-	first, err := s.ClaimSpecID(ctx, "bm", 3, 0)
+	first, err := s.ClaimSpecID(ctx, "bm", 3, 0, 0)
 	must(t, err)
 	if first != 1 {
 		t.Fatalf("first claim = %d", first)
 	}
-	first, err = s.ClaimSpecID(ctx, "bm", 1, 50) // git already has 049
+	first, err = s.ClaimSpecID(ctx, "bm", 1, 50, 0) // git already has 049
 	must(t, err)
 	if first != 50 {
 		t.Fatalf("floored claim = %d", first)
@@ -209,9 +211,9 @@ func TestRepos(t *testing.T) {
 	if r.NextSpecID != 51 || r.Host != "k16" || r.AutoClone {
 		t.Fatalf("after edit: %+v", r)
 	}
-	_, err = s.ClaimSpecID(ctx, "bm", 0, 0)
+	_, err = s.ClaimSpecID(ctx, "bm", 0, 0, 0)
 	wantErr(t, err, ErrInvalid)
-	_, err = s.ClaimSpecID(ctx, "nope", 1, 0)
+	_, err = s.ClaimSpecID(ctx, "nope", 1, 0, 0)
 	wantErr(t, err, ErrNotFound)
 
 	must(t, s.UpsertRepo(ctx, Repo{Name: "aa", Path: "p", Mode: "dormant"}))
@@ -234,7 +236,7 @@ func TestClaimSpecIDConcurrent(t *testing.T) {
 		for range workers {
 			wg.Go(func() {
 				for range each {
-					id, err := s.ClaimSpecID(ctx, "bm", 2, 0)
+					id, err := s.ClaimSpecID(ctx, "bm", 2, 0, 0)
 					if err != nil {
 						t.Error(err)
 						return
@@ -389,10 +391,16 @@ func TestEvents(t *testing.T) {
 		}
 		seqs = append(seqs, seq)
 	}
-	seq, dup, err := s.AppendEvent(ctx, Event{From: "z", Kind: "other", IdempotencyKey: "landed2"})
+	seq, dup, err := s.AppendEvent(ctx, Event{From: "a", Kind: "other", IdempotencyKey: "landed2"})
 	must(t, err)
 	if !dup || seq != seqs[2] {
 		t.Fatalf("dup = %v seq = %d", dup, seq)
+	}
+	// A key is scoped to its actor: another actor's same key is its own.
+	zseq, dup, err := s.AppendEvent(ctx, Event{From: "z", Kind: "other", IdempotencyKey: "landed2"})
+	must(t, err)
+	if dup || zseq == seqs[2] {
+		t.Fatalf("another actor's key collided: dup = %v seq = %d", dup, zseq)
 	}
 	// Events without a key never collide.
 	for range 2 {
@@ -410,6 +418,9 @@ func TestEvents(t *testing.T) {
 	fromB, _ := s.ListEvents(ctx, 0, 0, EventFilter{From: "b", Kinds: []string{"progress"}})
 	if len(fromB) != 2 || fromB[1].Seq != seqs[3] {
 		t.Fatalf("from b: %+v", fromB)
+	}
+	if z, _ := s.ListEvents(ctx, zseq-1, 1, EventFilter{}); len(z) != 1 || z[0].IdempotencyKey != "landed2" {
+		t.Fatalf("z's event reads back %+v", z)
 	}
 	toOp, _ := s.ListEvents(ctx, 0, 0, EventFilter{To: "op"})
 	if len(toOp) != 4 {
@@ -677,11 +688,11 @@ func TestApprovals(t *testing.T) {
 		t.Fatalf("pending: %+v", pending)
 	}
 	c.Add(time.Minute)
-	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved))
-	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved))
-	wantErr(t, s.ResolveApproval(ctx, a.ID, ApprovalDenied), ErrConflict)
-	wantErr(t, s.ResolveApproval(ctx, a.ID, ApprovalPending), ErrInvalid)
-	wantErr(t, s.ResolveApproval(ctx, "nope", ApprovalDenied), ErrNotFound)
+	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, nil))
+	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, nil))
+	wantErr(t, s.ResolveApproval(ctx, a.ID, ApprovalDenied, nil), ErrConflict)
+	wantErr(t, s.ResolveApproval(ctx, a.ID, ApprovalPending, nil), ErrInvalid)
+	wantErr(t, s.ResolveApproval(ctx, "nope", ApprovalDenied, nil), ErrNotFound)
 	got, _ := s.GetApproval(ctx, a.ID)
 	if got.Status != ApprovalApproved || !got.ResolvedAt.Equal(c.Now()) {
 		t.Fatalf("resolved: %+v", got)
@@ -745,11 +756,14 @@ func TestPruneRetention(t *testing.T) {
 		must(t, s.HeartbeatBox(ctx, Heartbeat{Box: "k16", Metrics: &BoxMetrics{}}))
 		_, _, err := s.AppendEvent(ctx, Event{From: "a", Kind: "progress"})
 		must(t, err)
-		_, _, err = s.SendInbox(ctx, InboxMsg{To: "a", From: "b", Kind: "message"})
+		read, _, err := s.SendInbox(ctx, InboxMsg{To: "a", From: "b", Kind: "message"})
+		must(t, err)
+		must(t, s.MarkInboxRead(ctx, read))
+		_, _, err = s.SendInbox(ctx, InboxMsg{To: "a", From: "b", Kind: "message"}) // stays unread
 		must(t, err)
 		_, err = s.AddUsage(ctx, Usage{Box: "k16", Model: "opus", InputTokens: 10})
 		must(t, err)
-		must(t, s.PutResult(ctx, Result{Key: newID(), Kind: "verify", TreeHash: "t", RecordedBy: "k16"}))
+		must(t, s.PutResult(ctx, Result{Key: NewID(), Kind: "verify", TreeHash: "t", RecordedBy: "k16"}))
 		done, err := s.EnqueueJob(ctx, Job{Queue: "q", Requester: "r"})
 		must(t, err)
 		must(t, s.CancelJob(ctx, done.ID))
@@ -773,6 +787,9 @@ func TestPruneRetention(t *testing.T) {
 	jobs, _ := s.ListJobs(ctx, JobFilter{})
 	if len(jobs) != 3 {
 		t.Fatalf("jobs left %d, want the fresh pair and the old queued one", len(jobs))
+	}
+	if inbox, _ := s.ListInbox(ctx, "a", false, 0); len(inbox) != 3 {
+		t.Fatalf("inbox left %d, want the fresh pair and the old unread one", len(inbox))
 	}
 	u, _ := s.ListUsage(ctx, time.Time{})
 	if len(u) != 1 || u[0].InputTokens != 10 || !u[0].At.Equal(c.Now()) {

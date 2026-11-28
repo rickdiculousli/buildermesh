@@ -78,6 +78,14 @@ func BoxAuth(box string, priv ed25519.PrivateKey) Auth {
 	}
 }
 
+// ApprovalAuth signs each request with the box's approval key, the human's
+// (Keychain) key the box registered at join: the hub reads such a request
+// as approved, which inviting and revoking boxes, resolving approvals and
+// setting what a repo runs need once the box has one.
+func ApprovalAuth(box string, approvalPriv ed25519.PrivateKey) Auth {
+	return BoxAuth(box, approvalPriv)
+}
+
 // NodeTokenAuth sends a node token (BMESH_TOKEN) as a bearer token.
 func NodeTokenAuth(token string) Auth {
 	return func(req *http.Request, _ []byte, _ time.Time) error {

@@ -21,18 +21,34 @@ func asSelf(p auth.Principal, field, got string) (string, error) {
 }
 
 // checkQueue: routine.<kind> takes jobs from anyone; box.<name> (remote
-// commands on a box) only from a box daemon or the operator.
+// commands on a box) from that box's own daemon, the admin box or the
+// operator.
 func checkQueue(p auth.Principal, queue string) error {
 	switch {
 	case strings.HasPrefix(queue, "routine.") && len(queue) > len("routine."):
 		return nil
 	case strings.HasPrefix(queue, "box.") && len(queue) > len("box."):
-		if p.Kind == auth.KindNode {
+		switch {
+		case p.Kind == auth.KindNode:
 			return forbidden("node %s may not queue box commands", p.NodePath)
+		case p.Kind == auth.KindBox && p.BoxRole != auth.BoxAdmin && queue != "box."+p.Box:
+			return forbidden("box %s may not queue commands for %s", p.Box, queue)
 		}
 		return nil
 	}
 	return badRequest("queue %q, want routine.<kind> or box.<name>", queue)
+}
+
+// Hub policy for jobs and leases, whatever a caller asks.
+const (
+	minStaleAfter = time.Minute      // the shortest heartbeat silence that reclaims a job
+	maxLeaseTTL   = 30 * time.Minute // a holder renews for longer
+)
+
+// protectedSlot is a lease only a box daemon or the operator may hold: a
+// repo's landing and a node's landing request.
+func protectedSlot(slot string) bool {
+	return strings.HasPrefix(slot, "land.") || strings.HasPrefix(slot, "ready.")
 }
 
 func (s *Server) enqueue(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
@@ -47,12 +63,13 @@ func (s *Server) enqueue(w http.ResponseWriter, r *http.Request, p auth.Principa
 	if err := checkQueue(p, j.Queue); err != nil {
 		return err
 	}
-	if j, err = s.st.EnqueueJob(r.Context(), j); err != nil {
+	if j.ID == "" {
+		j.ID = store.NewID()
+	}
+	if j, err = s.st.EnqueueJob(r.Context(), j, event(p.Actor(), "job.queued", "", map[string]any{"id": j.ID, "queue": j.Queue, "repo": j.Repo})); err != nil {
 		return err
 	}
-	if err := s.emit(r.Context(), p.Actor(), "job.queued", "", map[string]any{"id": j.ID, "queue": j.Queue, "repo": j.Repo}); err != nil {
-		return err
-	}
+	s.bc.notify()
 	return ok(w, j)
 }
 
@@ -82,8 +99,9 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request, p auth.Principal
 }
 
 // claim hands the caller the next job on a queue: a routine queue to any box
-// daemon, box.<name> only to that box. Nodes never work queues. 204 when
-// the queue is empty.
+// daemon, box.<name> only to that box. Nodes never work queues. A running
+// job unheartbeated for the hub's StaleAfter, or the caller's longer one,
+// is reclaimed. 204 when the queue is empty.
 func (s *Server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	var req ClaimRequest
 	if err := decode(r, &req); err != nil {
@@ -98,7 +116,8 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	if name, isBox := strings.CutPrefix(req.Queue, "box."); isBox && !isBoxOrOperatorOn(p, name) {
 		return forbidden("%s may not work box %s's queue", p.Actor(), name)
 	}
-	j, found, err := s.st.ClaimJob(r.Context(), req.Queue, p.Actor(), time.Duration(req.StaleAfterSeconds)*time.Second)
+	stale := max(s.cfg.StaleAfter, time.Duration(req.StaleAfterSeconds)*time.Second)
+	j, found, err := s.st.ClaimJob(r.Context(), req.Queue, p.Actor(), stale)
 	if err != nil {
 		return err
 	}
@@ -173,7 +192,8 @@ func (s *Server) findResult(w http.ResponseWriter, r *http.Request, p auth.Princ
 }
 
 // putResult records a result under the caller's own name, so a lander can
-// tell a box's routine result from one a session wrote.
+// tell a box's routine result from one a session wrote; a session never
+// replaces a box's or the operator's (the store refuses it).
 func (s *Server) putResult(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	var res store.Result
 	if err := decode(r, &res); err != nil {
@@ -201,13 +221,20 @@ func (s *Server) getLease(w http.ResponseWriter, r *http.Request, p auth.Princip
 }
 
 // lease is POST /v1/leases/{slot}/acquire|renew|release, held by the
-// caller's own actor. A held slot is 409 lease_held.
+// caller's own actor for at most maxLeaseTTL. A held slot is 409
+// lease_held. Nodes may not touch the land.* and ready.* slots.
 func (s *Server) lease(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	var req LeaseRequest
 	if err := decode(r, &req); err != nil {
 		return err
 	}
 	slot, ttl := r.PathValue("slot"), time.Duration(req.TTLSeconds)*time.Second
+	if p.Kind == auth.KindNode && protectedSlot(slot) {
+		return forbidden("node %s may not hold lease %s", p.NodePath, slot)
+	}
+	if ttl > maxLeaseTTL {
+		return badRequest("lease ttl %s is past the %s cap; renew instead", ttl, maxLeaseTTL)
+	}
 	var l store.Lease
 	var err error
 	switch r.PathValue("op") {
@@ -227,6 +254,25 @@ func (s *Server) lease(w http.ResponseWriter, r *http.Request, p auth.Principal)
 		return err
 	}
 	return ok(w, l)
+}
+
+// forceRelease is DELETE /v1/leases/{slot}: the operator or the admin box
+// frees a slot whoever holds it, for a holder that died holding it.
+func (s *Server) forceRelease(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
+	if err := auth.CanManageBoxes(p); err != nil {
+		return err
+	}
+	slot := r.PathValue("slot")
+	holder, err := s.st.ForceReleaseLease(r.Context(), slot)
+	if err != nil {
+		return err
+	}
+	if holder != "" {
+		if err := s.emit(r.Context(), p.Actor(), "lease.released", "", map[string]any{"slot": slot, "holder": holder}); err != nil {
+			return err
+		}
+	}
+	return ok(w, struct{}{})
 }
 
 func (s *Server) listApprovals(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
@@ -257,18 +303,20 @@ func (s *Server) createApproval(w http.ResponseWriter, r *http.Request, p auth.P
 	if a.Kind == "repo_edit" {
 		return forbidden("repo_edit approvals are raised by editing the repo")
 	}
-	a, err := s.st.CreateApproval(r.Context(), a)
+	if a.ID == "" {
+		a.ID = store.NewID()
+	}
+	a, err := s.st.CreateApproval(r.Context(), a, event(p.Actor(), "approval.created", "", map[string]any{"id": a.ID, "box": a.Box, "kind": a.Kind, "target": a.Target}))
 	if err != nil {
 		return err
 	}
-	if err := s.emit(r.Context(), p.Actor(), "approval.created", "", map[string]any{"id": a.ID, "box": a.Box, "kind": a.Kind, "target": a.Target}); err != nil {
-		return err
-	}
+	s.bc.notify()
 	return ok(w, a)
 }
 
-// resolve settles an approval; an approved repo_edit is applied first, so a
-// retry after a failure applies it again and then settles it.
+// resolve settles an approval, with the human's say-so; an approved
+// repo_edit is applied in the same transaction. Resolving it again to the
+// same status is a no-op; to another is a conflict.
 func (s *Server) resolve(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	var req ResolveRequest
 	if err := decode(r, &req); err != nil {
@@ -281,14 +329,12 @@ func (s *Server) resolve(w http.ResponseWriter, r *http.Request, p auth.Principa
 	if err := auth.CanResolveApproval(p, a.Box); err != nil {
 		return err
 	}
-	if a.Status != store.ApprovalPending {
-		// Same status again is a no-op; another is a conflict.
-		if err := s.st.ResolveApproval(r.Context(), a.ID, req.Status); err != nil {
-			return err
-		}
-		return ok(w, struct{}{})
+	if err := s.requireApproved(r.Context(), p, "resolve an approval"); err != nil {
+		return err
 	}
-	if a.Kind == "repo_edit" && req.Status == store.ApprovalApproved {
+	var apply *store.RepoWrite
+	var evs []store.Event
+	if a.Kind == "repo_edit" && req.Status == store.ApprovalApproved && a.Status == store.ApprovalPending {
 		if err := auth.CanManageRepos(p); err != nil {
 			return err
 		}
@@ -296,16 +342,17 @@ func (s *Server) resolve(w http.ResponseWriter, r *http.Request, p auth.Principa
 		if err := json.Unmarshal([]byte(a.PayloadJSON), &e); err != nil || e.Name != a.Target {
 			return badRequest("approval %s carries no valid repo edit", a.ID)
 		}
-		if err := s.applyRepoEdit(r.Context(), p.Actor(), e); err != nil {
+		rw, ev, err := repoWrite(p.Actor(), e)
+		if err != nil {
 			return err
 		}
+		apply, evs = &rw, append(evs, ev)
 	}
-	if err := s.st.ResolveApproval(r.Context(), a.ID, req.Status); err != nil {
+	evs = append(evs, event(p.Actor(), "approval.resolved", "", map[string]any{"id": a.ID, "box": a.Box, "kind": a.Kind, "status": req.Status}))
+	if err := s.st.ResolveApproval(r.Context(), a.ID, req.Status, apply, evs...); err != nil {
 		return err
 	}
-	if err := s.emit(r.Context(), p.Actor(), "approval.resolved", "", map[string]any{"id": a.ID, "box": a.Box, "kind": a.Kind, "status": req.Status}); err != nil {
-		return err
-	}
+	s.bc.notify()
 	return ok(w, struct{}{})
 }
 
@@ -337,6 +384,9 @@ func (s *Server) addFeedback(w http.ResponseWriter, r *http.Request, p auth.Prin
 	return ok(w, f)
 }
 
+// drain hands a family's pending feedback to whoever acts on it: the
+// operator, a box daemon, or the family's own lead or fixer (a node whose
+// family, or whose path, is it).
 func (s *Server) drain(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	var req DrainRequest
 	if err := decode(r, &req); err != nil {
@@ -344,6 +394,16 @@ func (s *Server) drain(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	}
 	if req.Family == "" {
 		return badRequest("drain needs a family")
+	}
+	if p.Kind == auth.KindNode {
+		n, err := s.st.GetNode(r.Context(), p.NodePath)
+		if err != nil {
+			return err
+		}
+		mine := n.Family == req.Family || n.Path == req.Family
+		if !mine || p.NodeRole != auth.RoleLead && p.NodeRole != auth.RoleFixer {
+			return forbidden("%s %s may not drain family %s's feedback", p.NodeRole, p.NodePath, req.Family)
+		}
 	}
 	fs, err := s.st.DrainFeedback(r.Context(), req.Family)
 	if err != nil {

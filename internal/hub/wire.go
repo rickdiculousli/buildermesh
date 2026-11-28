@@ -68,7 +68,8 @@ type ApprovalPending struct {
 	ApprovalID string
 }
 
-// ClaimSpecIDRequest reserves Count (default 1) spec ids, none below Floor.
+// ClaimSpecIDRequest reserves Count (default 1, at most 20) spec ids, none
+// below Floor; a node's Floor may be at most 1000 past the repo's next id.
 type ClaimSpecIDRequest struct {
 	Count int
 	Floor int
@@ -81,7 +82,8 @@ type ClaimSpecIDReply struct {
 
 // EventRequest moves a node to State (empty: stays where it is, a progress
 // update) and records Kind as one event. Actor, when set, must be the
-// caller's own actor.
+// caller's own actor. A node's Kind is one of started, progress, ask,
+// blocked, stopped and done.
 type EventRequest struct {
 	State          store.State
 	Kind           string
@@ -105,14 +107,14 @@ type HoldRequest struct {
 
 // ReadyRequest records where a node's landing request stands.
 type ReadyRequest struct {
-	Phase string // "" | queued | refused | landed | cancelled
+	Phase string // "" | queued | refused | landed | cancelled; a node sets only "", queued or cancelled
 	Text  string
 }
 
 // InboxRequest sends a message; From, when set, must be the caller's actor.
 type InboxRequest struct {
 	From           string
-	Kind           string // default message
+	Kind           string // default message; a node sends only message, report or reply
 	Body           string
 	MetaJSON       string
 	IdempotencyKey string
@@ -125,7 +127,8 @@ type InboxReply struct {
 }
 
 // ClaimRequest asks for the oldest job on Queue, reclaiming a running one
-// whose heartbeat is StaleAfterSeconds old (0 never reclaims).
+// whose heartbeat is StaleAfterSeconds old, or the hub's StaleAfter when
+// that is longer (default 5 minutes).
 type ClaimRequest struct {
 	Queue             string
 	StaleAfterSeconds int64
@@ -138,7 +141,7 @@ type CompleteRequest struct {
 	ResultKey string
 }
 
-// LeaseRequest is an acquire's or renew's time to live.
+// LeaseRequest is an acquire's or renew's time to live, at most 30 minutes.
 type LeaseRequest struct {
 	TTLSeconds int64
 }

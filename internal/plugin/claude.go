@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -293,15 +294,41 @@ func Resolve(p string) string {
 	}
 }
 
-// SamePath reports whether a and b name one dir, symlinks resolved.
-func SamePath(a, b string) bool { return Resolve(a) == Resolve(b) }
+// foldCase is whether paths compare case-insensitively: macOS's APFS and
+// Windows' NTFS are by default, so /Users/x/Repo and /users/x/repo are one
+// dir there and a check that tells them apart fails open.
+// shortcut: assumes the default case-insensitive volume on darwin and
+// windows; a case-sensitive one reads two dirs differing in case as one.
+var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
-// Within reports whether p is dir or inside it.
+// fold is p as SamePath and Within compare it.
+func fold(p string) string {
+	if foldCase {
+		return strings.ToLower(p)
+	}
+	return p
+}
+
+// SamePath reports whether a and b name one dir, symlinks resolved: the
+// same file when both exist, else the same path (case folded on darwin
+// and windows).
+func SamePath(a, b string) bool {
+	a, b = Resolve(a), Resolve(b)
+	if fa, err := os.Stat(a); err == nil {
+		if fb, err := os.Stat(b); err == nil {
+			return os.SameFile(fa, fb)
+		}
+	}
+	return fold(a) == fold(b)
+}
+
+// Within reports whether p is dir or inside it (case folded on darwin and
+// windows).
 func Within(p, dir string) bool {
-	p, dir = Resolve(p), Resolve(dir)
-	if p == dir {
+	if SamePath(p, dir) {
 		return true
 	}
+	p, dir = fold(Resolve(p)), fold(Resolve(dir))
 	rel, err := filepath.Rel(dir, p)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

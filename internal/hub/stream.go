@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -41,13 +42,16 @@ func (b *broadcaster) notify() {
 	}
 }
 
+// event is an event from actor with payload, for a store write to append
+// in its own transaction; the caller wakes the streams once it commits.
+func event(from, kind, to string, payload map[string]any) store.Event {
+	pj, _ := json.Marshal(payload) // maps of strings, numbers and slices always marshal
+	return store.Event{From: from, To: to, Kind: kind, PayloadJSON: string(pj)}
+}
+
 // emit appends an event from actor and wakes the streams.
 func (s *Server) emit(ctx context.Context, from, kind, to string, payload map[string]any) error {
-	pj, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	_, _, err = s.st.AppendEvent(ctx, store.Event{From: from, To: to, Kind: kind, PayloadJSON: string(pj)})
+	_, _, err := s.st.AppendEvent(ctx, event(from, kind, to, payload))
 	s.bc.notify()
 	return err
 }
@@ -58,7 +62,8 @@ const streamBatch = 500
 // stream is GET /v1/stream?after_seq=N: every event after N in order, then
 // each new one as it is appended, as SSE frames "id: <seq>", "event:
 // <kind>", "data: <store.Event JSON>", with ": ping" comments between.
-// A Last-Event-ID header later than after_seq wins.
+// A Last-Event-ID header later than after_seq wins. Each ping rechecks the
+// caller, so a revoked box or an expired node token loses its stream.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	after, err := queryInt(r, "after_seq")
 	if err != nil {
@@ -116,6 +121,12 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, p auth.Principal
 		case <-ping.C:
 			// The tick also rereads the log, catching rows another writer
 			// appended without a wake.
+			if err := s.stillValid(ctx, p); err != nil {
+				if !errors.Is(err, auth.ErrUnauthenticated) && ctx.Err() == nil {
+					s.cfg.Logf("hub: stream for %s: %v", p.Actor(), err)
+				}
+				return nil
+			}
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return nil
 			}

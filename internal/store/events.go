@@ -26,19 +26,36 @@ func scanEvent(r scanner) (Event, error) {
 	var e Event
 	var at int64
 	err := r.Scan(&e.Seq, &at, &e.From, &e.To, &e.Kind, &e.Text, &e.PayloadJSON, &e.IdempotencyKey)
-	e.At = fromUnix(at)
+	e.At, e.IdempotencyKey = fromUnix(at), unscoped(e.IdempotencyKey)
 	return e, err
 }
 
-// AppendEvent appends e at now. A repeated IdempotencyKey appends nothing and
-// returns the original seq with dup true.
+// scopedKey is an idempotency key as stored: the writer's actor, NUL, the
+// key; so one actor's key never matches another's. Empty stays empty.
+func scopedKey(actor, key string) string {
+	if key == "" {
+		return ""
+	}
+	return actor + "\x00" + key
+}
+
+// unscoped is a stored key without its actor.
+func unscoped(k string) string {
+	if _, key, ok := strings.Cut(k, "\x00"); ok {
+		return key
+	}
+	return k
+}
+
+// AppendEvent appends e at now. A repeated IdempotencyKey from the same
+// From appends nothing and returns the original seq with dup true.
 func (s *Store) AppendEvent(ctx context.Context, e Event) (seq int64, dup bool, err error) {
 	if e.From == "" || e.Kind == "" {
 		return 0, false, fmt.Errorf("append event: from and kind are required: %w", ErrInvalid)
 	}
 	e.At = s.now()
 	err = s.write(ctx, func(tx *sql.Tx) error {
-		if seq, dup, err = existingEvent(ctx, tx, e.IdempotencyKey); err != nil || dup {
+		if seq, dup, err = existingEvent(ctx, tx, e.From, e.IdempotencyKey); err != nil || dup {
 			return err
 		}
 		seq, err = insertEvent(ctx, tx, e)
@@ -47,14 +64,15 @@ func (s *Store) AppendEvent(ctx context.Context, e Event) (seq int64, dup bool, 
 	return seq, dup, err
 }
 
-// existingEvent is the seq already holding key, if any. Run under the write
-// lock, so no other writer can insert the key between this and insertEvent.
-func existingEvent(ctx context.Context, tx *sql.Tx, key string) (int64, bool, error) {
+// existingEvent is the seq already holding actor's key, if any. Run under
+// the write lock, so no other writer can insert the key between this and
+// insertEvent.
+func existingEvent(ctx context.Context, tx *sql.Tx, actor, key string) (int64, bool, error) {
 	if key == "" {
 		return 0, false, nil
 	}
 	var seq int64
-	err := tx.QueryRowContext(ctx, `SELECT seq FROM events WHERE idempotency_key = ?`, key).Scan(&seq)
+	err := tx.QueryRowContext(ctx, `SELECT seq FROM events WHERE idempotency_key = ?`, scopedKey(actor, key)).Scan(&seq)
 	if isNoRows(err) {
 		return 0, false, nil
 	}
@@ -63,11 +81,26 @@ func existingEvent(ctx context.Context, tx *sql.Tx, key string) (int64, bool, er
 
 func insertEvent(ctx context.Context, tx *sql.Tx, e Event) (int64, error) {
 	res, err := tx.ExecContext(ctx, `INSERT INTO events(at, from_actor, to_actor, kind, text, payload_json, idempotency_key)
-		VALUES(?,?,?,?,?,?,?)`, e.At.Unix(), e.From, e.To, e.Kind, e.Text, or(e.PayloadJSON, "{}"), nullStr(e.IdempotencyKey))
+		VALUES(?,?,?,?,?,?,?)`, e.At.Unix(), e.From, e.To, e.Kind, e.Text, or(e.PayloadJSON, "{}"), nullStr(scopedKey(e.From, e.IdempotencyKey)))
 	if err != nil {
 		return 0, err
 	}
 	return res.LastInsertId()
+}
+
+// insertEvents appends evs at now inside tx, for a write whose events must
+// commit with it or not at all. Their idempotency keys are ignored.
+func insertEvents(ctx context.Context, tx *sql.Tx, now time.Time, evs []Event) error {
+	for _, e := range evs {
+		if e.From == "" || e.Kind == "" {
+			return fmt.Errorf("event: from and kind are required: %w", ErrInvalid)
+		}
+		e.At, e.IdempotencyKey = now, ""
+		if _, err := insertEvent(ctx, tx, e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // EventFilter narrows ListEvents; zero fields match everything.
@@ -117,19 +150,19 @@ func scanInbox(r scanner) (InboxMsg, error) {
 	var created int64
 	var read sql.NullInt64
 	err := r.Scan(&m.ID, &m.To, &m.From, &m.Kind, &m.Body, &m.MetaJSON, &created, &read, &m.IdempotencyKey)
-	m.CreatedAt, m.ReadAt = fromUnix(created), fromNull(read)
+	m.CreatedAt, m.ReadAt, m.IdempotencyKey = fromUnix(created), fromNull(read), unscoped(m.IdempotencyKey)
 	return m, err
 }
 
-// SendInbox queues m for m.To. A repeated IdempotencyKey sends nothing and
-// returns the original id with dup true.
+// SendInbox queues m for m.To. A repeated IdempotencyKey from the same From
+// sends nothing and returns the original id with dup true.
 func (s *Store) SendInbox(ctx context.Context, m InboxMsg) (id int64, dup bool, err error) {
 	if m.To == "" || m.From == "" || m.Kind == "" {
 		return 0, false, fmt.Errorf("send inbox: to, from and kind are required: %w", ErrInvalid)
 	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		if m.IdempotencyKey != "" {
-			err := tx.QueryRowContext(ctx, `SELECT id FROM inbox WHERE idempotency_key = ?`, m.IdempotencyKey).Scan(&id)
+			err := tx.QueryRowContext(ctx, `SELECT id FROM inbox WHERE idempotency_key = ?`, scopedKey(m.From, m.IdempotencyKey)).Scan(&id)
 			if err == nil {
 				dup = true
 				return nil
@@ -139,7 +172,7 @@ func (s *Store) SendInbox(ctx context.Context, m InboxMsg) (id int64, dup bool, 
 			}
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO inbox(to_path, from_actor, kind, body, meta_json, created_at, idempotency_key)
-			VALUES(?,?,?,?,?,?,?)`, m.To, m.From, m.Kind, m.Body, or(m.MetaJSON, "{}"), s.now().Unix(), nullStr(m.IdempotencyKey))
+			VALUES(?,?,?,?,?,?,?)`, m.To, m.From, m.Kind, m.Body, or(m.MetaJSON, "{}"), s.now().Unix(), nullStr(scopedKey(m.From, m.IdempotencyKey)))
 		if err != nil {
 			return err
 		}
