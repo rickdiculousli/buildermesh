@@ -55,23 +55,10 @@ func SettleRound(eng, ux mesh.State) (state, text string, ok bool) {
 // as done with nothing to pitch.
 func RoundStates(n mesh.Node, states map[string]mesh.State) (eng, ux mesh.State) {
 	eng, ux = states[n.Path+".eng"], states[n.Path+".ux"]
-	if !slices.Contains(RoundChildren(n), "ux") {
+	if !slices.Contains(n.Children, "ux") {
 		ux = mesh.State{State: "done"}
 	}
 	return eng, ux
-}
-
-// RoundChildren are the threads round n started: its Children, or, on a
-// round from before they were recorded, eng alone for an idea round and
-// eng and ux for any other.
-func RoundChildren(n mesh.Node) []string {
-	switch {
-	case len(n.Children) > 0:
-		return n.Children
-	case n.Idea:
-		return []string{"eng"}
-	}
-	return []string{"eng", "ux"}
 }
 
 // Pitch joins the children's ranked lists: the engineer's lines, then the

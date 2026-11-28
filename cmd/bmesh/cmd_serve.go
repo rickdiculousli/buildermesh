@@ -23,7 +23,6 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/runner"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
 	"github.com/rickdiculousli/buildermesh/internal/session"
-	"github.com/rickdiculousli/buildermesh/internal/upgrade"
 	"github.com/rickdiculousli/buildermesh/internal/web"
 )
 
@@ -71,9 +70,6 @@ func (a *app) cmdServe(args []string) error {
 	if err != nil {
 		fmt.Fprintf(a.stderr, "bmesh serve: no binary path, so no [update]: %v\n", err)
 		exe = ""
-	}
-	if line := upgrade.Pending(config.StateDir(), buildVersion().Release); line != "" {
-		fmt.Fprintf(a.stderr, "bmesh serve: %s\n", line)
 	}
 	if remove, err := selfupdate.WriteProc(config.StateDir(), "serve", buildVersion()); err != nil {
 		fmt.Fprintf(a.stderr, "bmesh serve: no serve.json: %v\n", err)
@@ -205,7 +201,6 @@ func serve(ctx context.Context, cfg *config.Config, listen string, stderr io.Wri
 	defer stopDaemon()
 	daemonDone := make(chan error, 1)
 	log := slog.New(slog.NewTextHandler(stderr, nil))
-	quota := &web.Quota{Command: cfg.Quota.Command, Client: c, Host: host} // one gate for the map's strip and the daemon's reminders
 	claudeDir, _ := session.ClaudeDir(os.Getenv)
 	go func() {
 		t3Token := ""
@@ -217,7 +212,6 @@ func serve(ctx context.Context, cfg *config.Config, listen string, stderr io.Wri
 			T3Token: t3Token, StateDir: config.StateDir(), ConfigDir: cfg.ConfigDir(), HostsEvery: serveHostsEvery,
 			Log:       log,
 			Checkouts: cfg.Expand(cfg.Runner.Checkouts), ClaudeBin: claude, ClaudeDir: claudeDir,
-			Quota:    quota,
 			Revision: buildVersion().Revision, Release: buildVersion().Release, Tag: buildTag(), RevTime: buildVersion().Time, Label: buildVersion().String(), Module: buildModule(), Exe: exe,
 			Restart:    func() { restarting.Store(true); restart() },
 			Supervised: os.Getenv("BMESH_SUPERVISED") == "1",
@@ -225,7 +219,7 @@ func serve(ctx context.Context, cfg *config.Config, listen string, stderr io.Wri
 	}()
 
 	srv := &http.Server{
-		Handler: web.Handler(c, serveHistory, web.Options{Cfg: cfg, Host: host, Log: log, Quota: quota, Dir: webDir}), ReadHeaderTimeout: 10 * time.Second,
+		Handler: web.Handler(c, serveHistory, web.Options{Cfg: cfg, Host: host, Log: log, Dir: webDir}), ReadHeaderTimeout: 10 * time.Second,
 		// Requests end with ctx, so open event streams don't hold Shutdown.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}

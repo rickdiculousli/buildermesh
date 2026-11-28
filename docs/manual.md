@@ -7,8 +7,8 @@ Every `bmesh` command with its flags, output and refusals, then the model behind
 - [Synopsis](#synopsis)
 - [Setup and updates](#setup-and-updates): [`bmesh init`](#bmesh-init) · [`bmesh serve`](#bmesh-serve) · [`bmesh hub`](#bmesh-hub) · [`bmesh config check`](#bmesh-config-check) · [`bmesh t3 login`](#bmesh-t3-login) · [`bmesh version`](#bmesh-version) · [`bmesh update`](#bmesh-update) · [`bmesh plugin`](#bmesh-plugin)
 - [Proposals and builds](#proposals-and-builds): [`bmesh ideate`](#bmesh-ideate) · [`bmesh spec`](#bmesh-spec) · [`bmesh build`](#bmesh-build) · [`bmesh lead start`](#bmesh-lead-start) · [`bmesh hold`, `unhold`, `held`](#bmesh-hold-unhold-held) · [`bmesh feedback`](#bmesh-feedback) · [`bmesh fix`](#bmesh-fix) · [`bmesh release`](#bmesh-release) · [`bmesh scaffold`](#bmesh-scaffold)
-- [Nodes](#nodes): [`bmesh whoami`](#bmesh-whoami) · [`bmesh context`](#bmesh-context) · [`bmesh audit`](#bmesh-audit) · [`bmesh usage`](#bmesh-usage) · [`bmesh started`, `progress`, `blocked`, `ask`, `done`](#bmesh-started-progress-blocked-ask-done) · [`bmesh send`](#bmesh-send) · [`bmesh inbox`](#bmesh-inbox) · [`bmesh thread-status`](#bmesh-thread-status) · [`bmesh mesh-status`](#bmesh-mesh-status) · [`bmesh watch`](#bmesh-watch) · [`bmesh executor`](#bmesh-executor) · [`bmesh node`](#bmesh-node)
-- [Checks and landing](#checks-and-landing): [`bmesh routine`](#bmesh-routine) · [`bmesh result`](#bmesh-result) · [`bmesh lock-lease`](#bmesh-lock-lease) · [`bmesh run`](#bmesh-run) · [`bmesh setup`](#bmesh-setup) · [`bmesh land`](#bmesh-land) · [`bmesh ready`](#bmesh-ready)
+- [Nodes](#nodes): [`bmesh whoami`](#bmesh-whoami) · [`bmesh context`](#bmesh-context) · [`bmesh usage`](#bmesh-usage) · [`bmesh started`, `progress`, `blocked`, `ask`, `done`](#bmesh-started-progress-blocked-ask-done) · [`bmesh send`](#bmesh-send) · [`bmesh inbox`](#bmesh-inbox) · [`bmesh thread-status`](#bmesh-thread-status) · [`bmesh mesh-status`](#bmesh-mesh-status) · [`bmesh watch`](#bmesh-watch) · [`bmesh executor`](#bmesh-executor) · [`bmesh node`](#bmesh-node)
+- [Checks and landing](#checks-and-landing): [`bmesh routine`](#bmesh-routine) · [`bmesh result`](#bmesh-result) · [`bmesh lock-lease`](#bmesh-lock-lease) · [`bmesh setup`](#bmesh-setup) · [`bmesh land`](#bmesh-land) · [`bmesh ready`](#bmesh-ready)
 - [Boxes](#boxes): [`bmesh hosts`](#bmesh-hosts) · [`bmesh sync`](#bmesh-sync) · [`bmesh prune`](#bmesh-prune) · [`bmesh repos`](#bmesh-repos)
 - [Concepts](#concepts): [Several boxes](#several-boxes) · [Updates](#updates) · [Upgrading](#upgrading) · [Runners](#runners) · [Build families](#build-families) · [Holds](#holds) · [Briefs](#briefs) · [The fixer](#the-fixer) · [The ledger](#the-ledger) · [Routines](#routines) ([Setup](#setup), [Checkups](#checkups)) · [Hosts](#hosts) · [The plugin](#the-plugin) · [Names](#names)
 - [Config](#config): [config.toml](#configtoml) · [repos.toml](#repostoml) · [Pushes](#pushes) · [Quota reminders](#quota-reminders) · [Add-ons](#add-ons) ([t3-done](#t3-done)) · [Map](#map) · [Upgrade notes](#upgrade-notes)
@@ -1356,83 +1356,6 @@ With `nudge_every = 0` the first advice reads `You'll hear again at <the next le
 
 Internals: [internals](internals.md#session-context)
 
-### `bmesh audit`
-
-```
-bmesh audit [<node path> | --session <id>] [--json]
-```
-
-Prints what a Claude Code session did, request by request, beside what it said: the first lines of its replies as written, the rung of the work skill's ladder its actions imply, and what it read before its first action. It reads only the session's transcript and the session's repo; with `--session` or no argument it needs no daemon and no hub.
-
-| Argument | Session |
-|---|---|
-| none | the session it runs in (`CLAUDE_CODE_SESSION_ID`) |
-| `<node path>` | the session the node's `started` kept on its record (see [`bmesh started`](#bmesh-started-progress-blocked-ask-done)) |
-| `--session <id>` | that session, on this box |
-
-**The transcript** is `<CLAUDE_CONFIG_DIR, else ~/.claude>/projects/*/<id>.jsonl` (the newest when two match), as [`bmesh context`](#bmesh-context) finds it. The main thread's lines are read once each (a resumed session writes earlier lines again); lines marked `isSidechain` and the files in `<id>/subagents/` are its subagents', summed apart. A **request** is a message the main thread got that isn't a tool's result: the operator's, or one a harness sent for them; a slash command's record, a background task's notice, an interrupt and a compaction's summary are not requests.
-
-**What it said.** The first line that isn't blank of the request's first reply, as written (clipped to 120 characters), and, when it had more than one reply, of its last (`said last`). A request with no reply says `nothing`. Nothing is matched against what it did: the two are printed side by side, to read.
-
-**What it did.** The rung its actions imply, by the first of these rules that holds:
-
-| Rule | Rung |
-|---|---|
-| a `bmesh build` or `bmesh lead start` succeeded | leads |
-| a `bmesh ideate` succeeded | round |
-| a `git push` to `main` (a refspec whose destination is `main` or `refs/heads/main`) succeeded, and no new file under `docs/proposals/` went with it (a Write that created one, or a command that writes one through `>`, `cp` or `mv`) | here |
-| its last reply ends on a question (its last paragraph has a `?`) and nothing was pushed | plan |
-| none of these | answer |
-
-Commands are read from the Bash calls the main thread made, and its subagents' (a change handed to a subagent is pushed from the subagent's transcript: its facts are the request's it started in, the newest that began before the subagent's first line), with quotes, heredocs, redirects, `bash -c` and `ssh`'s command line taken as a shell takes them; a call whose result is an error did nothing.
-
-**What it read before it acted.** A request's first action is its first call that changes something: an Edit or Write, a `git commit` or `git push`, or a `bmesh` command that starts or changes something (every command but one with `--help`, `-h`, `--dry-run` or `--check` (save `spec steps --check`, which ticks steps), the reports `started`, `progress`, `ask`, `blocked` and `held`, and the reads: `mesh-status`, `inbox`, `watch`, `context`, `audit`, `usage`, `whoami`, `thread-status`, `version`, `help`, `plugin`, `repos` and `repos show`, `hosts`, `hosts replies`, `hosts held` and `hosts ping`, `spec list`, `show`, `steps` (not with `--check`), `template` and `next-id`, `routine list` and `wait`, `executor list`, `feedback list`, `config` and `config check`). Before it, each call's output, in words (whitespace-separated):
-
-- a skill loaded: its name and the words of its text;
-- a file read: the Read tool's, or a Bash call that is only one `cat`, `sed -n 'a,bp'`, `head` or `tail` of one file: its path, `whole` or the lines, and its words;
-- a `bmesh` command that reads: the command and its output's words;
-- the rest, summed: `other tool output: <n> calls, <w> words`.
-
-With the context, in tokens, of the model call that took the action.
-
-**The rules it had**: the rule sets on the `bmesh:rules` marker of the `AGENTS.md` at the top of the checkout the session ran in (the transcript's first `cwd`); a customized block's, from the sets its body says it came from. When that checkout is gone (a worktree removed after the session) or has no `AGENTS.md`, the rules read `unknown (<cwd> is gone or its checkout has no AGENTS.md)`.
-
-**Output.**
-
-```
-audit c2d31921 (claude, /home/me/.claude/projects/-home-me-app/c2d31921-38a1-416e-b71c-605e4fc78615.jsonl)
-ran in /home/me/app; rules: core, design
-main thread: 54 calls, context 189k at the last, 6741k read; subagents: 1, 16 calls, 981k read
-implied rung, first rule that holds: build or lead start: leads; ideate: round; a push to main with no new file under docs/proposals/: here; a last reply ending on a question with nothing pushed: plan; none of these: answer
-
-turn 1 2026-10-24T18:56:22.753Z "the cart total shows -5.00 when the cart is empty"
-  said: "Making it here, XS: one line in cart/cart.go"
-  said last: "Fixed: an empty cart with a discount totals 0.00. Pushed; origin/main contains it."
-  did: here (pushed to main, no new spec)
-  first action: Edit /home/me/app/cart/cart.go, at context 52k; read before it:
-    skill buildermesh:work, 1980 words
-    bmesh mesh-status, 4 words
-    file /home/me/app/cart/cart.go (whole), 210 words
-    other tool output: 3 calls, 120 words
-```
-
-A request with no action reads `no action that changes something; read:`. `--json` prints the record: `session`, `transcript`, `cwd`, `agents` (the `AGENTS.md` read, when there is one), `rules`, `calls`, `tokens`, `read`, `subagents` (`count`, `calls`, `read`) and `turns`, each with `n`, `at`, `words`, `said` (when it replied), `said_last` (when it replied more than once), `implied`, `rule`, `facts` (`Leads`, `Round`, `PushedMain`, `NewSpec`, `EndsAsking`), `read` (`kind` `skill`, `file` or `bmesh`, `name`, `range`, `words`), `other` (`calls`, `words`), `acted` and `context` (when it acted).
-
-With no argument and no session it can read: `audit: no session bmesh can read (Claude Code names its session in CLAUDE_CODE_SESSION_ID)`, exit 0.
-
-**Refusals.**
-
-| When | Exit | Message |
-|---|---|---|
-| Two arguments, or a path and `--session` | 2 | `usage: bmesh audit [<node path> \| --session <id>] [--json]` |
-| The path doesn't parse | 2 | `node "<path>": <why>` |
-| The node is not registered | 1 | `node <path> is not registered` |
-| The node's record names no session | 3 | `refused: <path>'s record names no session (its started ran outside Claude Code, under another node, or before bmesh 101); find its transcript on <host> and run bmesh audit --session <id> there` |
-| The node ran on another box | 3 | `refused: <path> ran on <host>, not this box (<this>); run bmesh audit <path> on <host>` |
-| No transcript of the session on this box | 1 | `no transcript of session <id> on this box (projects/*/<id>.jsonl under CLAUDE_CONFIG_DIR, else ~/.claude)` |
-
-Internals: [internals](internals.md#audit)
-
 ### `bmesh usage`
 
 ```
@@ -2088,18 +2011,6 @@ See also: [Jobs](#jobs), [`bmesh routine wait`](#bmesh-routine-wait), [Results](
 
 Internals: [internals](internals.md#queueing)
 
-#### `bmesh routine go`
-
-```
-bmesh routine go <kind>
-```
-
-Tells the kind's pooled instances to start on the jobs they hold, without waiting for `batch_idle`. A go any box fetched starts every box's held batch.
-
-**Output.** `sent <id>`.
-
-See also: [Modes](#modes).
-
 #### `bmesh routine wait`
 
 ```
@@ -2262,42 +2173,6 @@ Takes, renews and gives back leases on a repo's slots (see [Leases](#leases)). I
 See also: [Leases](#leases).
 
 Internals: [internals](internals.md#leases)
-
-### `bmesh run`
-
-```
-bmesh run [--timeout D] [--no-stall] -- <cmd...>
-```
-
-Waits on an agent's long command, bounds it, and ends it once it stops moving. Like `lock-lease run`, the command is argv (a pipeline is `sh -c '…'`), run in the cwd in its own process group (on Unix, a session of its own), its output passing through as it comes. It needs no mesh. A lead runs a command it expects to take over 2 minutes in the background as `bmesh run -- <cmd>` and ends its turn; an executor runs one in the foreground as `bmesh run --timeout 9m -- <cmd>`, so the call returns once the command stops moving.
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--timeout D` | 20m | the bound: past it the group is ended |
-| `--no-stall` | off | keep a quiet run going until `--timeout`: for work outside the group (a Gradle daemon, adb's server, a container engine, a Playwright browser, which launches detached) |
-
-**Checkups.** Every 2 minutes (every 5 when `--timeout` is an hour or more) it looks at the run and prints one line on stderr: `bmesh run 4m: 37 lines, cpu 61s: <newest line>`, with `; quiet 4m` added while the run is quiet. A run that ends before its first checkup is never looked at. See [Checkups](#checkups).
-
-**A stall** is two quiet checkups in a row: 4 to 6 minutes after a hang began (10 to 15 at the 5-minute cadence), since the checkup the hang began in may still have seen output. It ends the run: the group gets SIGQUIT first, so Go and the JVM print their stacks, then SIGKILL 10 s later. A timeout ends the run the same way. On Windows nothing is ended for a stall (no CPU is read there), only at the timeout.
-
-**Exit.** The command's own code. 5 when bmesh ended the run, with `bmesh run: stalled: no output and no CPU for 4m; last line: <line>` or `bmesh run: timed out after 20m; last line: <line>` on stderr. On SIGINT or SIGTERM it kills the group and exits 1 (`interrupted`). A stalled or timed-out end means: read its last lines (a Go or JVM stack is there), find what it waited on, and fix that before running it again.
-
-**The `run` event.** From a node (one resolves, as [How a command finds its node](#synopsis) says), it publishes a `run` event under the node at the start, at each checkup and at the end. Like `land`'s, it sets no state but counts as the node's activity, so a node waiting on its command isn't silent. It carries the program's base name (`go`, `./gradlew` as typed when it names a path in the cwd) and a `key`, a sha256 of the argv and of the cwd relative to the worktree's top, and never the args or an output line: the stream is readable by any holder of the hub's token. Its text is `go 4m: 37 lines, cpu 61s` (`; quiet 4m` while quiet), and at the end `go: ok after 3m12s`, `go: exit 1 after 40s`, `go: stalled after 4m` or `go: timed out after 20m`. With no node, or no hub, it runs all the same and publishes nothing. [`bmesh watch`](#bmesh-watch) prints a `run` event only when the run ended stalled or timed out.
-
-**Refusals.** The usage line prints after `bmesh: `; the rest as shown.
-
-| When | Exit | Message |
-|---|---|---|
-| no `--`, no command after it, or a positional before it | 2 | `usage: bmesh run [--timeout D] [--no-stall] -- <cmd...>` |
-| `--timeout` not positive | 2 | `bmesh run: --timeout must be positive` |
-| the command is bmesh (named `bmesh`, its own executable, or `bmesh` on PATH) | 2 | `bmesh run: bmesh <cmd> bounds itself; run it as it is` |
-| the command can't start | 1 | `bmesh run: <error>` |
-
-`land`, `routine run`, `routine wait` and `watch` wait silently by design, and every bmesh command bounds itself.
-
-See also: [Checkups](#checkups), [`bmesh lock-lease`](#bmesh-lock-lease).
-
-Internals: [internals](internals.md#checkups)
 
 ### `bmesh setup`
 

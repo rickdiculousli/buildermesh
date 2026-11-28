@@ -37,8 +37,6 @@ func whyRunner(kind string) string {
 		return "Each lead and proposal round is a claude session started for you"
 	case "t3":
 		return "Each lead and proposal round is a thread in this box's T3 Code"
-	case "tmux":
-		return "Each lead and proposal round is claude in a tmux window"
 	}
 	return "The program that runs each lead and proposal round"
 }

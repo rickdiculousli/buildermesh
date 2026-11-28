@@ -21,7 +21,7 @@ func TestLoadMissingFileIsDefaults(t *testing.T) {
 	if c.Mesh.Listen != "127.0.0.1:4222" || c.Liveness.PollEvery != 60*time.Second ||
 		c.Liveness.WakeEvery != 10*time.Minute || c.Notify.DigestEvery != time.Hour ||
 		c.Spec.Glob != "docs/proposals/{id}-*.md" || c.Models != (ModelsConfig{Lead: "claude-opus-5-5", LeadEffort: "high", Proposer: "claude-opus-5-5", ProposerEffort: "xhigh"}) ||
-		c.Runner.TmuxSession != "bmesh" || c.Runner.T3Server != "http://127.0.0.1:3773" ||
+		c.Runner.T3Server != "http://127.0.0.1:3773" ||
 		c.Runner.Checkouts != "~/.bmesh/checkouts" || c.Runner.Claude != "claude" {
 		t.Fatalf("defaults wrong: %+v", c)
 	}
@@ -68,9 +68,8 @@ func TestLoadFixture(t *testing.T) {
 		"mesh.listen": {c.Mesh.Listen, "127.0.0.1:4333"},
 		"host":        {c.Host.Name, "Box-One"},
 		"serve":       {c.Serve.Listen, "127.0.0.1:3999"},
-		"kind":        {c.Runner.Kind, "tmux"},
+		"kind":        {c.Runner.Kind, "claude"},
 		"t3_server":   {c.Runner.T3Server, "http://box-one:3773"},
-		"tmux":        {c.Runner.TmuxSession, "mesh"},
 		"worktrees":   {c.Runner.Worktrees, "~/wt"},
 		"checkouts":   {c.Runner.Checkouts, "~/co"},
 		"claude":      {c.Runner.Claude, "claude --debug"},

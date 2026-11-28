@@ -1,5 +1,5 @@
 // Package web serves the map: a page, the JSON it reads (the node tree, a
-// lead's page, the routines, the strip, the timeline and token use) and the mesh's events as
+// lead's page, the routines and the specs) and the mesh's events as
 // server-sent events.
 package web
 
@@ -51,10 +51,7 @@ type Options struct {
 	Host string
 	Now  func() time.Time
 	Log  *slog.Logger
-	// Quota is the gate the strip reads through; nil = one of its own from
-	// [quota] command. serve shares one with the daemon's reminder.
-	Quota *Quota
-	Dir   string
+	Dir  string
 }
 
 // asset serves a page file with its content type: the embedded body, or
@@ -105,7 +102,7 @@ func meshTable(dir string) http.HandlerFunc {
 }
 
 // Handler serves / (the page, with /js/ and /map.css), /api/nodes, /api/tree, /api/lead/{path},
-// /api/routines, /api/strip, /api/timeline, /api/usage, /api/usage/agent, /api/specs, /api/hosts, /api/landing and /events, whose replay starts hist before the
+// /api/routines, /api/specs and /events, whose replay starts hist before the
 // request unless ?since=RFC3339 says otherwise.
 func Handler(c *mesh.Client, hist time.Duration, opts Options) http.Handler {
 	s := newServer(c, opts)
@@ -118,13 +115,7 @@ func Handler(c *mesh.Client, hist time.Duration, opts Options) http.Handler {
 	mux.HandleFunc("GET /api/tree", s.tree)
 	mux.HandleFunc("GET /api/lead/{path}", s.lead)
 	mux.HandleFunc("GET /api/routines", s.routines)
-	mux.HandleFunc("GET /api/strip", s.strip)
-	mux.HandleFunc("GET /api/timeline", s.timeline)
-	mux.HandleFunc("GET /api/usage", s.usageAPI)
-	mux.HandleFunc("GET /api/usage/agent", s.usageAgent)
 	mux.HandleFunc("GET /api/specs", s.specsAPI)
-	mux.HandleFunc("GET /api/hosts", s.hostsAPI)
-	mux.HandleFunc("GET /api/landing", s.landingAPI)
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) { events(w, r, c, hist) })
 	return mux
 }

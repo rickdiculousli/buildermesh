@@ -247,7 +247,7 @@ func cloneMain(repoPath, clones, dir string) error {
 }
 
 // UpdateLockPath is the lock `bmesh update` holds from before its swap to
-// the end of its walk: <state dir>/update.lock.
+// its end: <state dir>/update.lock.
 func UpdateLockPath(stateDir string) string { return filepath.Join(stateDir, "update.lock") }
 
 // Prev is where Install keeps the binary it replaces: bmesh.prev beside it.

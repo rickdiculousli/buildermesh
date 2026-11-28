@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -13,32 +12,11 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
 )
 
-// landRelease lands spec id of kind on the demo repo's main as a lead would:
-// a code commit, then the spec's `NNN: done at` commit, both pushed. It
-// returns the code commit.
+// landRelease lands spec id of kind on the demo repo's main as land does,
+// its code in code-<id>.txt (landTrailers). It returns the commit.
 func landRelease(t *testing.T, repo, id, kind string) string {
 	t.Helper()
-	return landReleaseWith(t, repo, id, kind, "")
-}
-
-// landReleaseWith is landRelease with more of the spec's body after its
-// Proposal.
-func landReleaseWith(t *testing.T, repo, id, kind, more string) string {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(repo, "code-"+id+".txt"), []byte(id), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	meshtest.Git(t, repo, "add", "-A")
-	meshtest.Git(t, repo, "commit", "-qm", "build "+id)
-	code := gitOut(t, "-C", repo, "rev-parse", "HEAD")
-	text := "---\nid: " + id + "\ntitle: Spec " + id + "\nkind: " + kind + "\nsize: S\nstatus: done\nmerged: " + code + "\n---\n\n## Proposal\nx\n" + more
-	if err := os.WriteFile(filepath.Join(repo, "docs", "proposals", id+"-spec.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	meshtest.Git(t, repo, "add", "-A")
-	meshtest.Git(t, repo, "commit", "-qm", id+": done at "+code[:8])
-	meshtest.Git(t, repo, "push", "-q", "origin", "main")
-	return code
+	return landTrailers(t, repo, id, kind, "code-"+id+".txt")
 }
 
 // landTrailers lands spec id of kind as land does now: one commit with
@@ -135,7 +113,7 @@ func TestRelease(t *testing.T) {
 	if out, errs, exit := runCLI(t, nil, "release", "demo"); exit != 0 || !strings.HasPrefix(out, "released demo v0.1.1 at ") || !strings.HasSuffix(out, " (021)\n") {
 		t.Fatalf("refinement: %d %q %q", exit, out, errs)
 	}
-	landTrailers(t, repo, "022", "feature", "code-022.txt") // landed with trailers, beside old landings
+	landTrailers(t, repo, "022", "feature", "code-022.txt")
 	landRelease(t, repo, "023", "refinement")
 	if out, _, exit := runCLI(t, nil, "release", "demo", "--dry-run", "--patch"); exit != 0 || !strings.HasPrefix(out, "would release demo v0.1.2 at ") {
 		t.Fatalf("--patch: %d %q", exit, out)
@@ -173,11 +151,11 @@ func TestRelease(t *testing.T) {
 		t.Fatalf("describe at the tag: %q", got)
 	}
 	past := landRelease(t, repo, "025", "refinement")
-	if got := selfupdate.Describe(repo, "main"); got != "v0.2.1+2" {
+	if got := selfupdate.Describe(repo, "main"); got != "v0.2.1+1" {
 		t.Fatalf("describe past the tag: %q (code %s)", got, past[:8])
 	}
-	v := selfupdate.Version{Revision: past, Time: "2026-10-16T22:38:04Z", Release: "v0.2.1+2"}
-	if v.String() != "v0.2.1+2 ("+past[:8]+" 2026-10-16T22:38:04Z)" {
+	v := selfupdate.Version{Revision: past, Time: "2026-10-16T22:38:04Z", Release: "v0.2.1+1"}
+	if v.String() != "v0.2.1+1 ("+past[:8]+" 2026-10-16T22:38:04Z)" {
 		t.Fatalf("version %q", v.String())
 	}
 
@@ -248,78 +226,6 @@ func commitFile(t *testing.T, repo, rel, body, msg string) {
 	meshtest.Git(t, repo, "add", "-A")
 	meshtest.Git(t, repo, "commit", "-qm", msg)
 	meshtest.Git(t, repo, "push", "-q", "origin", "main")
-}
-
-func TestReleaseOwnRepoChecksUpgradeNotes(t *testing.T) {
-	_, repo, _ := proposeSetup(t, "")
-	t.Setenv("VERIFY_LOG", filepath.Join(t.TempDir(), "verify.log"))
-	withRevision(t, "") // the binary's module is example.com/bm
-	commitFile(t, repo, "go.mod", "module example.com/bm\n\ngo 1.22\n", "go.mod")
-	verifyKind(t, repo, "echo all good", "Add the verify kind")
-	landReleaseWith(t, repo, "030", "feature", "\n## Upgrading\nRestart the hub once.\n\n## Needs from the operator\n")
-	landReleaseWith(t, repo, "031", "refinement", "\n## Upgrading\nNothing for an install.\n")
-	landReleaseWith(t, repo, "032", "refinement", "\n## Upgrading\nSet the new key.\n")
-	tags := func() string { return gitOut(t, "-C", repo, "ls-remote", "--tags", "origin") }
-
-	// Steps and no notes: refused, --dry-run too.
-	missing := "bmesh: refused: 030, 032 have Upgrading steps and docs/upgrading/v0.1.0.toml is missing: " +
-		"distil their ## Upgrading sections into the fewest true steps there (the manual's Upgrade notes), " +
-		"commit it to main as Upgrade notes v0.1.0, push, and release again\n"
-	for _, args := range [][]string{{"release", "demo"}, {"release", "demo", "--dry-run"}} {
-		if _, errs, exit := runCLI(t, nil, args...); exit != exitRefused || errs != missing {
-			t.Fatalf("%v: %d %q", args, exit, errs)
-		}
-	}
-
-	// Notes that don't parse, then notes naming a key this binary lacks.
-	commitFile(t, repo, "docs/upgrading/v0.1.0.toml", "[[step]]\nkind = \"jump\"\n", "Upgrade notes v0.1.0")
-	if _, errs, exit := runCLI(t, nil, "release", "demo"); exit != exitRefused ||
-		!strings.HasPrefix(errs, "bmesh: refused: docs/upgrading/v0.1.0.toml: step 1 (jump): kind \"jump\"") {
-		t.Fatalf("unparsed: %d %q", exit, errs)
-	}
-	commitFile(t, repo, "docs/upgrading/v0.1.0.toml", "[[step]]\nkind = \"ask\"\nkey = \"[runner] foo\"\nquestion = \"Foo?\"\ndefault = \"a\"\n", "Upgrade notes v0.1.0")
-	if _, errs, exit := runCLI(t, nil, "release", "demo"); exit != exitRefused ||
-		errs != "bmesh: refused: docs/upgrading/v0.1.0.toml names keys this binary doesn't know: [runner] foo\n" {
-		t.Fatalf("unknown key: %d %q", exit, errs)
-	}
-	if tags() != "" {
-		t.Fatal("a refused release tagged")
-	}
-
-	// Valid notes: released, and the tag message carries them.
-	notes := "summary = \"Restart the hub.\"\n\n[[step]]\nkind = \"run\"\ncommand = \"bmesh hub restart\"\nwhy = \"the hub runs the old binary\"\nwhen = '[runner] kind == \"t3\"'\n"
-	commitFile(t, repo, "docs/upgrading/v0.1.0.toml", notes, "Upgrade notes v0.1.0")
-	head := gitOut(t, "-C", repo, "rev-parse", "main")
-	out, errs, exit := runCLI(t, nil, "release", "demo", "--dry-run")
-	want := "demo v0.1.0\n\n030 Spec 030\n031 Spec 031\n032 Spec 032\n\nUpgrading to v0.1.0 (docs/upgrading/v0.1.0.toml):\nRestart the hub.\n" +
-		"1. the hub runs the old binary: `bmesh hub restart` when [runner] kind == \"t3\""
-	if exit != 0 || !strings.HasSuffix(out, "\n\n"+want+"\n") {
-		t.Fatalf("dry run: %d %q %q", exit, out, errs)
-	}
-	if out, errs, exit := runCLI(t, nil, "release", "demo"); exit != 0 || out != "released demo v0.1.0 at "+head[:8]+" (030, 031, 032)\n" {
-		t.Fatalf("release: %d %q %q", exit, out, errs)
-	}
-	if msg := gitOut(t, "-C", repo, "tag", "--list", "--format=%(contents)", "v0.1.0"); msg != want {
-		t.Fatalf("message %q", msg)
-	}
-
-	// A spec with steps and only "nothing" since: no notes needed.
-	landReleaseWith(t, repo, "033", "refinement", "\n## Upgrading\nnothing\n")
-	if out, errs, exit := runCLI(t, nil, "release", "demo", "--dry-run"); exit != 0 || !strings.HasSuffix(out, "\n\ndemo v0.1.1\n\n033 Spec 033\n") {
-		t.Fatalf("nothing: %d %q %q", exit, out, errs)
-	}
-
-	// Another repo (go.mod declares another module): steps need no notes.
-	readBuildInfo = func() (*debug.BuildInfo, bool) {
-		return &debug.BuildInfo{Main: debug.Module{Path: "example.com/other"}}, true
-	}
-	code := landReleaseWith(t, repo, "034", "refinement", "\n## Upgrading\nSet the new key.\n")
-	if out, errs, exit := runCLI(t, nil, "release", "demo"); exit != 0 || out != "released demo v0.1.1 at "+code[:8]+" (033, 034)\n" {
-		t.Fatalf("other repo: %d %q %q", exit, out, errs)
-	}
-	if msg := gitOut(t, "-C", repo, "tag", "--list", "--format=%(contents)", "v0.1.1"); msg != "demo v0.1.1\n\n033 Spec 033\n034 Spec 034" {
-		t.Fatalf("other repo message %q", msg)
-	}
 }
 
 func TestSpecTemplateUpgradingOnlyInOwnRepo(t *testing.T) {

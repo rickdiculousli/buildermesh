@@ -292,23 +292,11 @@ func TestNodeForgetIdle(t *testing.T) {
 	if _, errs, code := forget("app-006", nil); code != 3 || errs != "bmesh: refused: app-006 is idle and names no host\n" {
 		t.Fatalf("no host: %d %q", code, errs)
 	}
-	idle("app-005", mesh.Node{Runner: mesh.NodeRunner{Kind: "tmux", Thread: "w"}})
-	if _, errs, code := forget("app-005", nil); code != 3 || errs != "bmesh: refused: app-005 is idle and its runner is \"tmux\", not this box's t3; run it on "+testHost+"\n" {
+	idle("app-005", mesh.Node{Runner: mesh.NodeRunner{Kind: "claude", Thread: "w"}})
+	if _, errs, code := forget("app-005", nil); code != 3 || errs != "bmesh: refused: app-005 is idle and its runner is \"claude\", not this box's t3; run it on "+testHost+"\n" {
 		t.Fatalf("other kind: %d %q", code, errs)
 	}
 
-	// A runner that can't tell (tmux: Known false): refused.
-	cfg := os.Getenv("BMESH_CONFIG")
-	body, err := os.ReadFile(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cfg, []byte(strings.Replace(string(body), "kind = \"t3\"", "kind = \"tmux\"", 1)), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, errs, code := forget("app-005", nil); code != 3 || errs != "bmesh: refused: app-005 is idle and its thread may be running; stop it first\n" {
-		t.Fatalf("unknown: %d %q", code, errs)
-	}
 	for _, p := range []string{"app-002", "app-003", "app-004", "app-005"} {
 		if _, ok, _ := mesh.GetNode(ctx, c, p); !ok {
 			t.Fatalf("%s forgotten", p)
@@ -476,7 +464,7 @@ func TestNodeStopLeadAndExecutors(t *testing.T) {
 func TestNodeStopRound(t *testing.T) {
 	c, fake := leadSetup(t)
 	ctx := t.Context()
-	putNode(t, c, ctx, mesh.Node{Path: "app-round-3", Role: "round", Repo: "app", Host: testHost})
+	putNode(t, c, ctx, mesh.Node{Path: "app-round-3", Role: "round", Repo: "app", Host: testHost, Children: []string{"eng", "ux"}})
 	stateAt(t, c, "app-round-3", "silent", time.Now())
 	for _, ch := range []string{"eng", "ux"} {
 		p, th := "app-round-3."+ch, "mcp:th-"+ch
@@ -541,16 +529,19 @@ func TestNodeStopOnAnotherBoxWithHostsOff(t *testing.T) {
 // thread when it wakes.
 func TestNodeStopOnAnotherBox(t *testing.T) {
 	tb := twoBoxSetup(t)
-	fake, err := filepath.Abs(filepath.Join("..", "..", "testdata", "fake-tmux.sh"))
-	if err != nil {
-		t.Fatal(err)
+	// Each thread has a queued turn in the claude runner's state: an
+	// interrupt drops it.
+	queued := func(thread string) string {
+		return filepath.Join(os.Getenv("BMESH_CACHE_DIR"), "bmesh", "claude", thread, "queue", "1")
 	}
-	log := filepath.Join(t.TempDir(), "tmux.log")
-	t.Setenv("BMESH_TMUX_COMMAND", fake)
-	t.Setenv("FAKE_TMUX_LOG", log)
-	escapes := func() int {
-		b, _ := os.ReadFile(log)
-		return strings.Count(string(b), "Escape")
+	interrupted := func() int {
+		n := 0
+		for _, th := range []string{"app-001", "app-round-1.eng", "app-round-1.ux"} {
+			if _, err := os.Stat(queued(th)); os.IsNotExist(err) {
+				n++
+			}
+		}
+		return n
 	}
 	for _, n := range []mesh.Node{
 		{Path: "app-001", Role: "lead"},
@@ -560,7 +551,13 @@ func TestNodeStopOnAnotherBox(t *testing.T) {
 	} {
 		n.Host = "mac"
 		if n.Role != "round" {
-			n.Runner = mesh.NodeRunner{Kind: "tmux", Thread: n.Path}
+			n.Runner = mesh.NodeRunner{Kind: "claude", Thread: n.Path}
+			if err := os.MkdirAll(filepath.Dir(queued(n.Path)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(queued(n.Path), []byte("next turn\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := mesh.PutNode(tb.ctx, tb.c, n); err != nil {
 			t.Fatal(err)
@@ -576,7 +573,7 @@ func TestNodeStopOnAnotherBox(t *testing.T) {
 	if s, _, _ := mesh.ReadState(tb.ctx, tb.c, "app-001"); s.State != "blocked" || s.Text != "stopped by k16: enough" {
 		t.Fatalf("state %+v", s)
 	}
-	if n := escapes(); n != 1 {
+	if n := interrupted(); n != 1 {
 		t.Fatalf("%d interrupts on mac", n)
 	}
 
@@ -595,7 +592,7 @@ func TestNodeStopOnAnotherBox(t *testing.T) {
 		t.Fatalf("asleep state %+v", s)
 	}
 	serveBox(t, tb.mac)
-	waitFor(t, "mac interrupts both threads", func() bool { return escapes() == 3 })
+	waitFor(t, "mac interrupts both threads", func() bool { return interrupted() == 3 })
 }
 
 // wipeFixture is a lead with two executors (one with a worktree merged

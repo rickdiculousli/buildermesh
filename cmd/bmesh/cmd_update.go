@@ -3,16 +3,15 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
 	"github.com/rickdiculousli/buildermesh/internal/config"
+	"github.com/rickdiculousli/buildermesh/internal/plugin"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
-	"github.com/rickdiculousli/buildermesh/internal/upgrade"
 )
 
 // userCacheDir and executable are config.CacheDir and os.Executable; tests
@@ -22,105 +21,35 @@ var (
 	executable   = os.Executable
 )
 
-const updateUsage = "usage: bmesh update [--repo R] [--latest] [--plan] [--answer KEY=VALUE]... [--defaults] [--apply [--yes]] | update --notice"
-
-// answers is --answer, repeatable: KEY=VALUE.
-type answers map[string]string
-
-func (m answers) String() string { return "" }
-
-func (m answers) Set(s string) error {
-	k, v, ok := strings.Cut(s, "=")
-	if !ok || strings.TrimSpace(k) == "" {
-		return fmt.Errorf("--answer %q: want KEY=VALUE", s)
-	}
-	m[strings.TrimSpace(k)] = v
-	return nil
-}
-
-// walkFlags is how a walk answers and runs: what update passes on to the
-// new binary's walk.
-type walkFlags struct {
-	answers        answers
-	defaults       bool
-	apply, yes     bool
-	plan           bool
-	from, to, dir  string // --walk and --plan: the range and the repo main is read from
-	walk, preSwap  bool
-	fromSet, toSet bool
-}
-
-// args are the flags that carry f to another binary's walk.
-func (f walkFlags) args() []string {
-	var out []string
-	for k, v := range f.answers {
-		out = append(out, "--answer", k+"="+v)
-	}
-	if f.defaults {
-		out = append(out, "--defaults")
-	}
-	if f.apply {
-		out = append(out, "--apply")
-	}
-	if f.yes {
-		out = append(out, "--yes")
-	}
-	return out
-}
+const updateUsage = "usage: bmesh update [--repo R] [--latest] | update --notice"
 
 // cmdUpdate builds what [update] track follows on the update repo's main
 // (the newest release, or the code head) over this binary, as the daemon's
 // [update] does, without a daemon; --latest goes to the code head this
 // once. With no repo to build from it installs from the module's main.
-// Between the build and the swap the new binary walks the upgrade notes of
-// the releases in between (walk); --plan prints them. --notice prints the
-// daemon's notice and nothing else.
+// --notice prints the daemon's notice and nothing else. --write-plugin is
+// what update runs on the new binary after the swap.
 func (a *app) cmdUpdate(args []string) error {
 	fs := a.flags("update")
 	repoFlag := fs.String("repo", "", "registry name of the repo to build from (default [update] repo)")
 	latest := fs.Bool("latest", false, "go to main's code head this once, whatever [update] track says")
 	notice := fs.Bool("notice", false, "print the daemon's notice (<state dir>/update.txt) and never touch the network")
-	w := walkFlags{answers: answers{}}
-	fs.Var(w.answers, "answer", "answer an upgrade ask: KEY=VALUE (the key as the ask names it, with or without its [section]); repeatable")
-	fs.BoolVar(&w.defaults, "defaults", false, "take every upgrade ask's default")
-	fs.BoolVar(&w.apply, "apply", false, "run the upgrade notes' run and check steps without asking")
-	fs.BoolVar(&w.yes, "yes", false, "with --apply and no terminal: run the steps that ask first")
-	fs.BoolVar(&w.plan, "plan", false, "print the upgrade steps between this binary and the target (--json: as JSON) and change nothing")
-	fs.BoolVar(&w.walk, "walk", false, "walk the upgrade notes from --from to this binary (what update runs on the new binary)")
-	fs.BoolVar(&w.preSwap, "before-swap", false, "with --walk: check the config and answer the asks only, before the swap")
-	fs.StringVar(&w.from, "from", "", "with --walk or --plan: the revision (or release) walked from; \"\" is a box with no record")
-	fs.StringVar(&w.to, "to", "", "with --walk or --plan: the revision walked to (default this binary's)")
-	fs.StringVar(&w.dir, "dir", "", "with --walk or --plan: the repo (a checkout, or the bare upstream) main's notes are read from")
+	writeOnly := fs.Bool("write-plugin", false, "write the plugin this binary carries (what update runs on the new binary after the swap)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	fs.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "from":
-			w.fromSet = true
-		case "to":
-			w.toSet = true
-		}
-	})
-	walkOnly := w.walk || w.preSwap || w.fromSet || w.toSet || w.dir != ""
-	switch {
-	case len(pos) != 0, *notice && (*repoFlag != "" || *latest || w.plan || w.apply || w.defaults || len(w.answers) > 0 || walkOnly),
-		w.preSwap && !w.walk, w.walk && w.plan, w.yes && !w.apply,
-		walkOnly && !w.walk && !w.plan, (w.walk || w.plan && walkOnly) && (*repoFlag != "" || *latest):
+	if len(pos) != 0 || (*notice || *writeOnly) && (*repoFlag != "" || *latest) || *notice && *writeOnly {
 		return fail(exitUsage, updateUsage)
 	}
 	if *notice {
 		if line := selfupdate.ReadNotice(config.StateDir()); line != "" {
 			fmt.Fprintln(a.stdout, line)
 		}
-		if line := upgrade.Pending(config.StateDir(), buildVersion().Release); line != "" {
-			fmt.Fprintln(a.stdout, "bmesh: "+line)
-		}
 		return nil
 	}
-	if w.walk || w.plan && walkOnly {
-		return a.walkGiven(w)
+	if *writeOnly {
+		return a.writePlugin(plugin.Dir(config.StateDir()))
 	}
 	if err := a.loadConfig(); err != nil {
 		return err
@@ -156,31 +85,24 @@ func (a *app) cmdUpdate(args []string) error {
 			return selfupdate.InstallModule(context.Background(), src.dir, src.module, exe, t, gate)
 		}
 	}
-	return a.updateTo(exe, src.dir, src.name, t, w, install)
+	return a.updateTo(exe, src.dir, src.name, t, install)
 }
 
 // updateTo compares this binary with t in dir and runs install when it is
 // behind (or of unknown commit, a tag dir doesn't know included), printing
 // `<old> -> <new>` (selfupdate.Label); the binary that is t prints `up to
 // date`, one with t in its history `ahead of <t>, up to date`, and one t
-// doesn't contain is refused.
-// The build is gated by its own walk of the notes' asks (`<new> update
-// --walk --before-swap`), which checks the config with the new binary and
-// keeps this one when it fails; after the swap the new binary walks the
-// rest, writing the plugin it carries first (cmdPlugin). A current binary resumes a walk left unfinished, or walks the notes
-// still pending since this box's record. --plan prints the walk instead.
-// It holds <state dir>/update.lock throughout, so the daemon never
-// restarts onto the binary mid-walk.
-func (a *app) updateTo(exe, dir, from string, t selfupdate.Target, w walkFlags, install func(selfupdate.Gate) error) error {
-	if !w.plan {
-		// Held from before the swap to the end of the walk, so the daemon
-		// restarts onto the new binary only once its walk is done.
-		unlock, err := selfupdate.LockUpdate(config.StateDir())
-		if err != nil {
-			return err
-		}
-		defer unlock()
+// doesn't contain is refused. The build is gated by its own `config check`,
+// which keeps this binary when it fails; after the swap the new binary
+// writes the plugin it carries (`update --write-plugin`). It holds
+// <state dir>/update.lock throughout, so the daemon never restarts onto
+// the binary mid-swap.
+func (a *app) updateTo(exe, dir, from string, t selfupdate.Target, install func(selfupdate.Gate) error) error {
+	unlock, err := selfupdate.LockUpdate(config.StateDir())
+	if err != nil {
+		return err
 	}
+	defer unlock()
 	tagged := buildVersion().Own()
 	own := selfupdate.OwnCommit(dir, tagged)
 	label := selfupdate.Label(dir, own)
@@ -193,50 +115,47 @@ func (a *app) updateTo(exe, dir, from string, t selfupdate.Target, w walkFlags, 
 			selfupdate.Label(dir, t.Commit), label)
 	}
 	if stand == selfupdate.Current || stand == selfupdate.Ahead {
-		r, ok := a.pendingWalk(dir, own)
-		if w.plan {
-			if !ok {
-				r = walkRange{dir: dir, from: own, to: own}
-			}
-			return a.printPlan(r)
-		}
 		if stand == selfupdate.Current {
 			fmt.Fprintln(a.stdout, "up to date")
 		} else {
 			fmt.Fprintf(a.stdout, "ahead of %s, up to date\n", selfupdate.Label(dir, t.Commit))
 		}
-		if ok {
-			if err := a.walk(r, w, phaseAll); err != nil {
-				return err
-			}
-		} else if _, have := upgrade.ReadInstalled(config.StateDir()); !have {
-			a.recordInstalled(dir, own)
-		}
 		a.restartLine(dir, own)
 		a.hubLine()
 		return clearNotice()
 	}
-	r := walkRange{dir: dir, from: own, to: t.Commit}
-	if w.plan {
-		return a.printPlan(r)
+	gate := func(built string) error {
+		if err := a.runNew(built, io.Discard, "config", "check"); err != nil {
+			return fail(exitRefused, "keeping this binary")
+		}
+		return nil
 	}
-	gate := func(built string) error { return a.childWalk(built, r, w, true) }
 	var refused *selfupdate.Refused
 	if err := install(gate); errors.As(err, &refused) {
 		return fail(exitRefused, "update: %v", err)
 	} else if err != nil {
 		return err
 	}
-	if tagged != "" {
-		_ = upgrade.WritePrevious(config.StateDir(), tagged)
-	}
 	fmt.Fprintf(a.stdout, "%s -> %s\n", label, selfupdate.Label(dir, t.Commit))
-	if err := a.childWalk(exe, r, w, false); err != nil {
-		return err
+	if err := a.runNew(exe, a.stdout, "update", "--write-plugin"); err != nil {
+		// The swap stands; the daemon writes the plugin at its restart.
+		fmt.Fprintf(a.stderr, "bmesh: write the plugin: %v\n", err)
 	}
 	a.restartLine(dir, t.Commit)
 	a.hubLine()
 	return clearNotice()
+}
+
+// runNew runs bin (the binary being installed) with this config and args,
+// its stdout to stdout, its stdin and stderr through this process's.
+func (a *app) runNew(bin string, stdout io.Writer, args ...string) error {
+	pre := []string{}
+	if a.configPath != "" {
+		pre = append(pre, "--config", a.configPath)
+	}
+	cmd := exec.Command(bin, append(pre, args...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = a.stdin, stdout, a.stderr
+	return cmd.Run()
 }
 
 // hubLine prints the line naming this box's bmesh hub when it runs an
@@ -266,31 +185,60 @@ func (a *app) module() string {
 	return ""
 }
 
-// childWalk runs bin's own walk of r (the new binary's: the one being
-// replaced may predate the walk, so the binary that walks is always the
-// one being installed): before the swap, `update --walk --before-swap`
-// checks the config and answers the asks, and its failure keeps this
-// binary; after it, `update --walk` runs the rest. Its output and its
-// questions go through this process's.
-func (a *app) childWalk(bin string, r walkRange, w walkFlags, preSwap bool) error {
-	args := []string{}
-	if a.configPath != "" {
-		args = append(args, "--config", a.configPath)
+// updateSrc is where update reads main.
+type updateSrc struct {
+	name   string // the registry row, or the module
+	dir    string // its main checkout, or the bare upstream repo
+	ref    string // main there
+	module string // set when dir is the module's upstream
+}
+
+// updateSource is where update reads main: repo's registry row (default
+// [update] repo, else the row this binary's module is from), its
+// bmesh-owned main checkout, else the module's main fetched into the bare
+// upstream repo; locked until unlock.
+func (a *app) updateSource(repo string) (src updateSrc, unlock func(), err error) {
+	if err := a.loadConfig(); err != nil {
+		return src, nil, err
 	}
-	args = append(args, "update", "--walk", "--from", r.from, "--to", r.to, "--dir", r.dir)
-	if preSwap {
-		args = append(args, "--before-swap")
+	name := repo
+	if name == "" {
+		name = a.cfg.Update.Repo
 	}
-	args = append(args, w.args()...)
-	cmd := exec.Command(bin, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = a.stdin, a.stdout, a.stderr
-	err := cmd.Run()
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		if preSwap {
-			return fail(ee.ExitCode(), "keeping this binary")
+	if name == "" {
+		name = a.ownRepo()
+	}
+	if name == "" {
+		module := buildModule()
+		if module == "" {
+			return src, nil, fail(exitRefused, "no repo to update from: pass --repo or set [update] repo")
 		}
-		return fail(ee.ExitCode(), "")
+		cache, err := userCacheDir()
+		if err != nil {
+			return src, nil, fmt.Errorf("no cache dir for %s's main: %w", module, err)
+		}
+		src = updateSrc{name: module, dir: selfupdate.UpstreamDir(cache), ref: "refs/heads/main", module: module}
+		if _, unlock, err = selfupdate.FetchUpstream(src.dir, module); err != nil {
+			return src, nil, fmt.Errorf("read %s's main: %w", module, err)
+		}
+		return src, unlock, nil
 	}
-	return err
+	if _, ok := a.cfg.Repos[name]; !ok {
+		return src, nil, fail(exitRefused, "update repo %q is not in the registry (bmesh repos)", name)
+	}
+	_, repoPath, err := a.cfg.RepoPath(name)
+	if err != nil {
+		return src, nil, err
+	}
+	clones := ""
+	if cache, err := userCacheDir(); err == nil {
+		clones = filepath.Join(cache, "bmesh", "update")
+	} else if a.cfg.Runner.Checkouts == "" {
+		return src, nil, fmt.Errorf("no checkouts root and no cache dir: %w", err)
+	}
+	dir, unlock, err := selfupdate.MainCheckout(repoPath, a.cfg.Expand(a.cfg.Runner.Checkouts), clones, name)
+	if err != nil {
+		return src, nil, err
+	}
+	return updateSrc{name: name, dir: dir, ref: "HEAD"}, unlock, nil
 }

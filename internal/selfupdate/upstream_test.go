@@ -66,11 +66,10 @@ func TestSameComparesByPrefix(t *testing.T) {
 	}
 }
 
-// history is a repo whose main has two landed specs, a fix between them,
-// and a landing whose commit it doesn't know: 030's code commit followed
-// by its old `done at` ledger commit, 031's landed with its trailers. It
-// returns the repo and its commits by name: base, c030, fix, c031 (the
-// code head) and main.
+// history is a repo whose main has two landed specs with their trailers,
+// a fix between them, and a landing past the code head that changed no
+// code (099), which no binary behind the code head is told of. It returns the repo and its commits by name: base, c030,
+// fix, c031 (the code head) and main.
 func history(t *testing.T) (string, map[string]string) {
 	t.Helper()
 	dir, shas := repo(t, "base")
@@ -88,12 +87,12 @@ func history(t *testing.T) (string, map[string]string) {
 		meshtest.Git(t, dir, "commit", "-q", "--allow-empty", "-m", msg)
 		at[name] = head(t, dir)
 	}
-	commit("c030", "A quieter map", map[string]string{"q": "q"})
-	commit("", "030: done at "+at["c030"][:8], map[string]string{"docs/proposals/030-quiet.md": "---\nid: 030\ntitle: A quieter map\nstatus: done\n---\n"})
+	commit("c030", "A quieter map\n\nSpec: 030\nVerified: verify ok t:00000000", map[string]string{"q": "q",
+		"docs/proposals/030-quiet.md": "---\nid: 030\ntitle: A quieter map\nstatus: done\n---\n"})
 	commit("fix", "A fix", map[string]string{"f": "fix"})
 	commit("c031", "The notice\n\nSpec: 031\nVerified: review fail t:0011aabb m:claude-opus-5-5 at:882e6c94; verify ok t:00000000", map[string]string{"n": "n",
 		"docs/proposals/031-notice.md": "---\nid: 031\ntitle: The notice\nstatus: done\n---\n"})
-	commit("main", "099: done at 00000000", nil) // a commit this repo doesn't know
+	commit("main", "A ledger edit\n\nSpec: 099", nil) // no spec file for 099 on main
 	return dir, at
 }
 
@@ -112,7 +111,7 @@ func TestNoticeCountsAndNamesTheSpecs(t *testing.T) {
 		return line
 	}
 	// Code commits only: the ledger commits between them don't count.
-	want := "bmesh: 3 commits behind main (landed since: 030 A quieter map, 031 The notice, 099); run bmesh update"
+	want := "bmesh: 3 commits behind main (landed since: 030 A quieter map, 031 The notice); run bmesh update"
 	if got := notice(at["base"], latest); got != want {
 		t.Fatalf("%q\nwant %q", got, want)
 	}
@@ -121,10 +120,10 @@ func TestNoticeCountsAndNamesTheSpecs(t *testing.T) {
 		t.Fatalf("12 hex: %q", got)
 	}
 	// A spec whose code the binary has is not named again.
-	if got := notice(at["c030"], latest); got != "bmesh: 2 commits behind main (landed since: 031 The notice, 099); run bmesh update" {
+	if got := notice(at["c030"], latest); got != "bmesh: 2 commits behind main (landed since: 031 The notice); run bmesh update" {
 		t.Fatalf("from 030: %q", got)
 	}
-	if got := notice(at["fix"], latest); got != "bmesh: 1 commit behind main (landed since: 031 The notice, 099); run bmesh update" {
+	if got := notice(at["fix"], latest); got != "bmesh: 1 commit behind main (landed since: 031 The notice); run bmesh update" {
 		t.Fatalf("one behind: %q", got)
 	}
 	// Current, ahead (a ledger commit past the code head), unknown, or off
@@ -142,10 +141,10 @@ func TestNoticeCountsAndNamesTheSpecs(t *testing.T) {
 	if err != nil || rel.Commit != at["c031"] || rel.Tag != "v0.2.0" || rel.NoTag {
 		t.Fatalf("release %+v %v", rel, err)
 	}
-	if got := notice(at["c030"], rel); got != "bmesh: v0.2.0 is out (you run v0.1.0: 031, 099); run bmesh update" {
+	if got := notice(at["c030"], rel); got != "bmesh: v0.2.0 is out (you run v0.1.0: 031); run bmesh update" {
 		t.Fatalf("release: %q", got)
 	}
-	if got, want := notice(at["fix"], rel), "bmesh: v0.2.0 is out (you run v0.1.0+2 ("+at["fix"][:8]+"): 031, 099); run bmesh update"; got != want {
+	if got, want := notice(at["fix"], rel), "bmesh: v0.2.0 is out (you run v0.1.0+1 ("+at["fix"][:8]+"): 031); run bmesh update"; got != want {
 		t.Fatalf("release past a tag: %q\nwant %q", got, want)
 	}
 	if got := notice(at["main"], rel); got != "" {

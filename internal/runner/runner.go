@@ -1,6 +1,5 @@
 // Package runner starts and observes the agent sessions behind nodes: a T3
-// Code thread (T3), claude in a tmux window (Tmux) or headless claude -p
-// turns (Claude).
+// Code thread (T3) or headless claude -p turns (Claude).
 package runner
 
 import (
@@ -34,7 +33,7 @@ type Started struct {
 }
 
 // Status is one reading of a session. Known is false when the runner cannot
-// tell whether the session is mid-turn (tmux). Waiting is a turn held on a
+// tell whether the session is mid-turn. Waiting is a turn held on a
 // question or approval; UsageLimit a newest turn that failed on a usage
 // limit, LimitResetAt when it resets ("" = unknown). Stopped is a newest
 // turn the user ended (an interrupt), StoppedRun naming it. Only T3 sets
@@ -92,8 +91,6 @@ func New(cfg *config.Config) (Runner, error) {
 			r.Timeout = d
 		}
 		return r, nil
-	case "tmux":
-		return Tmux{Session: cfg.Runner.TmuxSession, Worktrees: cfg.Expand(cfg.Runner.Worktrees)}, nil
 	case "claude":
 		return Claude{Claude: cfg.Runner.Claude, Worktrees: cfg.Expand(cfg.Runner.Worktrees)}, nil
 	}

@@ -15,31 +15,22 @@ const (
 	VerifiedTrailer = "Verified"
 )
 
-// legacyDoneRE matches the subject of the record commit bmesh land wrote
-// before trailers: `NNN: done at <sha8>`.
-var legacyDoneRE = regexp.MustCompile(`^([0-9]{3,}): done at ([0-9a-f]{7,40})`)
-
 // idRE is a Spec trailer's value: a spec id. Another value names no
 // landing.
 var idRE = regexp.MustCompile(`^[0-9]{1,6}$`)
 
 // Landed is what one commit says of a landing. Spec is its Spec trailer's
 // id as three digits and Verified its Verified trailer ("" when it has
-// none, or a Spec trailer that is no id); Legacy is the id of a
-// `NNN: done at <sha8>` subject, and LegacyAt the commit that subject
-// names.
+// none, or a Spec trailer that is no id).
 type Landed struct {
-	Commit, Subject  string
-	Spec, Verified   string
-	Legacy, LegacyAt string
+	Commit, Subject string
+	Spec, Verified  string
 }
 
-// Landing is one spec landed in a range of commits: its id and the commit
-// it landed at (the trailered commit itself, or the merged commit an old
-// `NNN: done at` subject names); Legacy marks the old kind.
+// Landing is one spec landed in a range of commits: its id and the
+// trailered commit it landed at.
 type Landing struct {
 	ID, At string
-	Legacy bool
 }
 
 // ReadLanded reads rev's subject and trailers in repoPath.
@@ -53,7 +44,7 @@ func ReadLanded(ctx context.Context, repoPath, rev string) (Landed, error) {
 
 // Landings is the specs landed in revs (a git revision range, or a commit
 // and its history), oldest first, each id once: a commit's Spec trailer
-// names one, and so does an old `NNN: done at` subject.
+// names one.
 func Landings(ctx context.Context, dir, revs string) ([]Landing, error) {
 	out, err := gitCtx(ctx, dir, "log", "--reverse", "--format="+landedFormat, "--end-of-options", revs)
 	if err != nil {
@@ -67,18 +58,9 @@ func Landings(ctx context.Context, dir, revs string) ([]Landing, error) {
 			continue
 		}
 		l := parseLanded(rec)
-		var x Landing
-		switch {
-		case l.Spec != "":
-			x = Landing{ID: l.Spec, At: l.Commit}
-		case l.Legacy != "":
-			x = Landing{ID: l.Legacy, At: l.LegacyAt, Legacy: true}
-		default:
-			continue
-		}
-		if !seen[x.ID] {
-			seen[x.ID] = true
-			all = append(all, x)
+		if l.Spec != "" && !seen[l.Spec] {
+			seen[l.Spec] = true
+			all = append(all, Landing{ID: l.Spec, At: l.Commit})
 		}
 	}
 	return all, nil
@@ -96,9 +78,6 @@ func parseLanded(rec string) Landed {
 	l := Landed{Commit: f[0], Subject: f[1], Verified: lastValue(f[3])}
 	if v := lastValue(f[2]); idRE.MatchString(v) {
 		l.Spec = NormID(v)
-	}
-	if m := legacyDoneRE.FindStringSubmatch(l.Subject); m != nil {
-		l.Legacy, l.LegacyAt = m[1], m[2]
 	}
 	return l
 }

@@ -249,14 +249,9 @@ const passLanded = "pass bmesh done --commit the commit bmesh land printed as la
 // commit's tree (any args), or a carried entry by a model result at the
 // tree it names whose patch-id is the commit's diff from an ancestor on
 // main, or an entry left behind by later commits (at:) by a result at its
-// own tree, and a Spec trailer naming the node's spec. A commit whose subject
-// is the old `NNN: done at <sha8>` record is checked as it was: against
-// the spec on main (checkLegacyDone).
+// own tree, and a Spec trailer naming the node's spec.
 func (a *app) checkSpecDone(ctx context.Context, n mesh.Node, commit string) error {
 	l, lerr := spec.ReadLanded(ctx, n.RepoPath, commit)
-	if lerr == nil && l.Spec == "" && l.Legacy != "" {
-		return a.checkLegacyDone(ctx, n)
-	}
 	on, ref, err := spec.OnMain(ctx, n.RepoPath, commit, true)
 	if err != nil {
 		return err
@@ -281,21 +276,6 @@ func (a *app) checkSpecDone(ctx context.Context, n mesh.Node, commit string) err
 		return fail(exitRefused, "not done: %s landed spec %s, not %s; %s for spec %s", short8(l.Commit), l.Spec, want, passLanded, want)
 	}
 	return nil
-}
-
-// checkLegacyDone is done's check of a lead that landed with the release
-// before, whose land wrote a `NNN: done at` record commit: the node's
-// spec on main reads done with merged, and its verified line passes
-// checkEntries for merged.
-func (a *app) checkLegacyDone(ctx context.Context, n mesh.Node) error {
-	d, err := spec.CheckDone(n.RepoPath, a.cfg.Spec.Glob, n.Spec)
-	if err != nil {
-		return err
-	}
-	if !d.OK {
-		return fail(exitRefused, "not done: %s", d.Why)
-	}
-	return a.checkEntries(ctx, n.RepoPath, d.Merged, d.Verified)
 }
 
 // checkEntries refuses a verified line that is empty, has a failing entry,

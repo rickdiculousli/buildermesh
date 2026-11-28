@@ -3,7 +3,7 @@
 # queue it with --effort medium for M, --effort high for L or larger; an XS or
 # S change is done on verify alone. A job's --model may name another entry;
 # add it to the list first.
-mode = "pooled"
+mode = "fresh"
 models = ["claude-opus-5-5"]
 allow = ["Bash(git diff:*)", "Bash(git log:*)"]
 prompt = """

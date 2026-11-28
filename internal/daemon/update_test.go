@@ -15,7 +15,6 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/meshtest"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
-	"github.com/rickdiculousli/buildermesh/internal/upgrade"
 )
 
 // ufix is a routine fixture whose repo "app" is also the [update] repo: the
@@ -197,9 +196,8 @@ func TestUpdateHandsRunningJobBack(t *testing.T) {
 	runs := filepath.Join(t.TempDir(), "runs")
 	alive := filepath.Join(t.TempDir(), "alive")
 	u := updateSetup(t, map[string]string{".bmesh/routines/slow.toml": `
-mode = "pooled"
+mode = "fresh"
 timeout = "1m"
-batch_idle = "1s"
 command = "echo $BMESH_JOB >> ` + runs + `; if [ $(wc -l < ` + runs + `) -ge 2 ]; then echo slow $BMESH_JOB; else sleep 30; echo late >> ` + alive + `; fi"
 `})
 	ackWaitExtra = time.Minute // AckWait 2m
@@ -222,9 +220,9 @@ command = "echo $BMESH_JOB >> ` + runs + `; if [ $(wc -l < ` + runs + `) -ge 2 ]
 		}
 	}
 	u.start(t)
-	u.waitStarted(t, "routine.slow.testhost-cmd-1", 1)
+	u.waitReady(t, "testhost", "slow")
 
-	id1 := u.queue(t, mesh.Job{Kind: "slow", Go: true})
+	id1 := u.queue(t, mesh.Job{Kind: "slow"})
 	waitFor(t, 10*time.Second, "the job running", func() bool { return len(lines(t, runs)) == 1 })
 	u.land(t, "a.txt")
 	u.restarted(t, 15*time.Second) // well before the run's 30s
@@ -314,15 +312,14 @@ func upstreamSetup(t *testing.T, upstream bool) *ufix {
 
 func (u *ufix) notice() string { return selfupdate.ReadNotice(u.d.StateDir) }
 
-// landSpec lands spec 001 on app's main as a lead would: its code, then
-// the spec with its `001: done at` ledger commit. It returns the code
-// commit, main's code head.
+// landSpec lands spec 001 on app's main as land does: its code and the
+// spec in one commit carrying its Spec trailer. It returns that commit,
+// main's code head.
 func (u *ufix) landSpec(t *testing.T) string {
 	t.Helper()
-	code := u.land(t, "first.txt")
-	meshtest.CommitFiles(t, u.repo, map[string]string{"docs/proposals/001-first.md": "---\nid: 001\ntitle: The first\n---\n"})
-	meshtest.Git(t, u.repo, "commit", "-q", "--allow-empty", "-m", "001: done at "+code[:8])
-	return code
+	meshtest.CommitFiles(t, u.repo, map[string]string{"first.txt": "first.txt", "docs/proposals/001-first.md": "---\nid: 001\ntitle: The first\n---\n"})
+	meshtest.Git(t, u.repo, "commit", "-q", "--amend", "-m", "Land 001\n\nSpec: 001")
+	return meshtest.Git(t, u.repo, "rev-parse", "HEAD")
 }
 
 const behindOne = "bmesh: 1 commit behind main (landed since: 001 The first); run bmesh update"
@@ -649,9 +646,6 @@ func TestUpdateKeepsANewerBinaryOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.d.StateDir = t.TempDir()
-	if err := upgrade.WriteInstalled(u.d.StateDir, upgrade.Record{Version: "v0.2.0+1", Revision: head}); err != nil { // update's walk recorded it
-		t.Fatal(err)
-	}
 	u.start(t) // this daemon still runs the revision before the release
 	u.restarted(t, 20*time.Second)
 	if l := lines(t, u.goLog); len(l) != 0 {
@@ -659,133 +653,48 @@ func TestUpdateKeepsANewerBinaryOnDisk(t *testing.T) {
 	}
 }
 
-// fakeNew makes the binary the update builds answer `config check` and
-// `update --plan --json` from a script: exit config's code (printing why),
-// and print plan as the plan.
-func fakeNew(t *testing.T, config int, plan string) {
+// fakeNew makes the binary the update builds answer `config check` from a
+// script: exit config's code (printing why).
+func fakeNew(t *testing.T, config int) {
 	t.Helper()
 	script := filepath.Join(t.TempDir(), "new.sh")
 	body := "#!/bin/sh\ncase \"$*\" in\n*config\\ check*) [ " + strconv.Itoa(config) + " = 0 ] || { echo 'bmesh: config check failed: config x: [runner] t3_server is empty' >&2; exit " + strconv.Itoa(config) + "; } ;;\n" +
-		"*update\\ --plan*) printf '%s\\n' '" + plan + "' ;;\nesac\nexit 0\n"
+		"esac\nexit 0\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("FAKE_GO_BMESH", "sh "+script)
 }
 
-// The new binary's checks hold the swap: a config it rejects, or notes
-// with an ask; the daemon logs it once and leaves it as the notice.
+// The new binary's config check holds the swap; the daemon logs it once
+// and leaves it as the notice.
 func TestUpdateHeldByTheNewBinary(t *testing.T) {
-	for _, tc := range []struct {
-		name, plan, want, step string
-		config                 int
-	}{
-		{"config", `{}`, "config check failed: config x: [runner] t3_server is empty; keeping this binary",
-			"In a terminal on " + testHost + ": bmesh update shows the same refusal; fix what it names, then run it again.", 3},
-		{"asks", `{"asks":2,"steps":1,"confirm":1}`, "waits on bmesh update (2 asks, 1 step that asks first)",
-			"In a terminal on " + testHost + ": bmesh update, which asks you them.", 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			u := updateSetup(t, map[string]string{})
-			u.d.StateDir = t.TempDir()
-			ntfy := newFakeNtfy(t)
-			u.d.Cfg.Notify.Ntfy = ntfy.URL
-			fakeNew(t, tc.config, tc.plan)
-			u.start(t)
-			next := u.land(t, "a.txt")
-			deadline := time.Now().Add(20 * time.Second)
-			for !strings.Contains(u.log.String(), tc.want) && time.Now().Before(deadline) {
-				time.Sleep(100 * time.Millisecond)
-			}
-			u.noRestart(t, 500*time.Millisecond)
-			if b, _ := os.ReadFile(u.exe); string(b) != "old" {
-				t.Fatalf("binary %q; log:\n%s", b, u.log.String())
-			}
-			if n := strings.Count(u.log.String(), tc.want); n != 1 {
-				t.Fatalf("%d lines with %q; log:\n%s", n, tc.want, u.log.String())
-			}
-			if got := selfupdate.ReadNotice(u.d.StateDir); !strings.Contains(got, next[:8]) || !strings.Contains(got, tc.want) {
-				t.Fatalf("notice %q", got)
-			}
-			// The push says what to run, and where.
-			if got := ntfy.waitRequests(t, 1); got[0].Title != "⏳ Update waits • "+testHost ||
-				!strings.Contains(got[0].Body, tc.want+". "+tc.step) {
-				t.Fatalf("push %+v", got)
-			}
-		})
-	}
-}
-
-// A swap whose walk has nothing to do records the new binary as installed
-// and the old one as previous.
-func TestUpdateSwapRecordsInstalledAndPrevious(t *testing.T) {
+	want := "config check failed: config x: [runner] t3_server is empty; keeping this binary"
+	step := "In a terminal on " + testHost + ": bmesh update shows the same refusal; fix what it names, then run it again."
 	u := updateSetup(t, map[string]string{})
 	u.d.StateDir = t.TempDir()
-	old := u.d.Revision
-	fakeNew(t, 0, `{"asks":0,"steps":0}`)
+	ntfy := newFakeNtfy(t)
+	u.d.Cfg.Notify.Ntfy = ntfy.URL
+	fakeNew(t, 3)
 	u.start(t)
 	next := u.land(t, "a.txt")
-	u.restarted(t, 20*time.Second)
-	if got := upgrade.ReadPrevious(u.d.StateDir); got != old {
-		t.Fatalf("previous %q, want %s", got, old)
+	deadline := time.Now().Add(20 * time.Second)
+	for !strings.Contains(u.log.String(), want) && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
 	}
-	if rec, ok := upgrade.ReadInstalled(u.d.StateDir); !ok || rec.Revision != next {
-		t.Fatalf("installed %+v %v", rec, ok)
+	u.noRestart(t, 500*time.Millisecond)
+	if b, _ := os.ReadFile(u.exe); string(b) != "old" {
+		t.Fatalf("binary %q; log:\n%s", b, u.log.String())
 	}
-}
-
-// A swap while this box still owes an earlier release's notes plans from
-// where it last walked to (the record, else previous), so a release with
-// no steps of its own neither records itself installed nor moves previous,
-// and the pending line still names the release the box lags at.
-func TestUpdateKeepsNotesStillPending(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		record bool
-	}{{"record", true}, {"previous", false}} {
-		t.Run(tc.name, func(t *testing.T) {
-			u := updateSetup(t, map[string]string{})
-			u.d.StateDir = t.TempDir()
-			u.d.Cfg.Update.Track = "release"
-			lag := u.d.Revision
-			u.tag(t, "v0.1.0", lag)
-			own := u.land(t, "a.txt")
-			u.tag(t, "v0.2.0", own)
-			u.d.Revision = own
-			if tc.record {
-				if err := upgrade.WriteInstalled(u.d.StateDir, upgrade.Record{Version: "v0.1.0", Revision: lag, At: "2026-10-23T05:00:00Z"}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := upgrade.WritePrevious(u.d.StateDir, lag); err != nil {
-				t.Fatal(err)
-			}
-			// v0.2.0's notes have a step; v0.3.0's have none.
-			script := filepath.Join(t.TempDir(), "new.sh")
-			body := "#!/bin/sh\ncase \"$*\" in\n*--from\\ " + lag + "*) echo '{\"steps\":1}' ;;\n*update\\ --plan*) echo '{}' ;;\nesac\nexit 0\n"
-			if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("FAKE_GO_BMESH", "sh "+script)
-			u.start(t)
-			next := u.land(t, "b.txt")
-			u.tag(t, "v0.3.0", next)
-			u.restarted(t, 20*time.Second)
-			u.runs(t, next)
-			rec, ok := upgrade.ReadInstalled(u.d.StateDir)
-			if ok != tc.record || (ok && rec.Revision != lag) {
-				t.Fatalf("installed %+v %v, want %s", rec, ok, lag[:8])
-			}
-			if got := upgrade.ReadPrevious(u.d.StateDir); got != lag {
-				t.Fatalf("previous %q, want %s", got, lag)
-			}
-			want := "upgrade notes pending since v0.1.0: run bmesh update"
-			if !tc.record {
-				want = "upgrade notes pending since " + upgrade.First + ": run bmesh update"
-			}
-			if got := upgrade.Pending(u.d.StateDir, "v0.3.0"); got != want {
-				t.Fatalf("pending %q, want %q", got, want)
-			}
-		})
+	if n := strings.Count(u.log.String(), want); n != 1 {
+		t.Fatalf("%d lines with %q; log:\n%s", n, want, u.log.String())
+	}
+	if got := selfupdate.ReadNotice(u.d.StateDir); !strings.Contains(got, next[:8]) || !strings.Contains(got, want) {
+		t.Fatalf("notice %q", got)
+	}
+	// The push says what to run, and where.
+	if got := ntfy.waitRequests(t, 1); got[0].Title != "⏳ Update waits • "+testHost ||
+		!strings.Contains(got[0].Body, want+". "+step) {
+		t.Fatalf("push %+v", got)
 	}
 }

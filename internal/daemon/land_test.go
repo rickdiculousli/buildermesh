@@ -223,25 +223,6 @@ func TestLandAfterThePushRunsDoneOnce(t *testing.T) {
 	}
 }
 
-// A land of the release before left its `NNN: done at` record commit
-// pushed: it is found on main all the same, from the spec on origin/main.
-func TestLandAfterAnOldPushRunsDoneOnce(t *testing.T) {
-	f := newLandFix(t)
-	ctx := context.Background()
-	merged := f.git(t, "rev-parse", "HEAD")
-	f.write(t, filepath.Join(f.wt, "docs", "proposals", "080-thing.md"), "---\nid: 80\nstatus: done\nmerged: "+merged+"\n---\nbody\n")
-	for _, args := range [][]string{{"commit", "-qam", "080: done at " + short8(merged)}, {"push", "-q", "origin", "HEAD:main"}} {
-		if out, err := gitOut(ctx, f.wt, args...); err != nil {
-			t.Fatalf("git %v: %s", args, out)
-		}
-	}
-	f.pass()
-	rec := f.git(t, "rev-parse", "HEAD")
-	if got := f.steps(); len(got) != 1 || !strings.HasPrefix(got[0], "done built it; landed "+rec[:8]) {
-		t.Fatalf("steps %q", got)
-	}
-}
-
 // One that died after done, before the wake, only wakes.
 func TestLandAfterDoneOnlyWakes(t *testing.T) {
 	f := newLandFix(t)

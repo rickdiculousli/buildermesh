@@ -9,9 +9,8 @@ name = "Box-One"
 [serve]
 listen = "127.0.0.1:3999"
 [runner]
-kind = "tmux"
+kind = "claude"
 t3_server = "http://box-one:3773"
-tmux_session = "mesh"
 worktrees = "~/wt"
 checkouts = "~/co"
 claude = "claude --debug"

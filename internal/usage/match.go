@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/audit"
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
 )
 
@@ -34,7 +33,7 @@ func head(path string) first {
 	sc := bufio.NewScanner(fh)
 	sc.Buffer(make([]byte, 0, 1<<16), 16<<20)
 	for n := 0; n < 200 && sc.Scan(); n++ {
-		var l audit.Line
+		var l line
 		if json.Unmarshal(sc.Bytes(), &l) != nil {
 			continue
 		}
@@ -172,21 +171,9 @@ func (p *pass) assignSub(path string, e *entry) bool {
 	}
 	var meta struct {
 		Description string `json:"description"`
-		ToolUseID   string `json:"toolUseId"`
 	}
 	if b, err := os.ReadFile(strings.TrimSuffix(path, ".jsonl") + ".meta.json"); err == nil {
 		json.Unmarshal(b, &meta)
-	}
-	if parent.Role == Coordinator {
-		phase, ok := parent.Spawned[meta.ToolUseID]
-		if !ok {
-			st, err := os.Stat(mainPath)
-			if err == nil && parent.Off < st.Size() {
-				return false // the call that started it is still to be read
-			}
-			phase = cmpOr(parent.Phase, Design)
-		}
-		e.Fixed = phase
 	}
 	e.Agent, e.Role, e.Repo, e.Session = parent.Agent, parent.Role, parent.Repo, parent.Session
 	e.Sub = strings.TrimPrefix(strings.TrimSuffix(filepath.Base(path), ".jsonl"), "agent-")

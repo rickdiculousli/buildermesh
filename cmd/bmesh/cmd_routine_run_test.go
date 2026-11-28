@@ -146,8 +146,8 @@ func TestInlineRefusesNonInlineWithoutHere(t *testing.T) {
 	kindRepo(t, map[string]string{"verify": "command = \"touch \\\"$MARK\\\"\"\n"})
 	mark := marker(t)
 	_, errs, code := runCLI(t, nil, "routine", "run", "verify")
-	if code != 3 || errs != "bmesh: kind verify is pooled; queue it, or pass --here to run it in this worktree\n" || exists(mark) {
-		t.Fatalf("pooled: %d %q", code, errs)
+	if code != 3 || errs != "bmesh: kind verify is fresh; queue it, or pass --here to run it in this worktree\n" || exists(mark) {
+		t.Fatalf("fresh: %d %q", code, errs)
 	}
 	if _, errs, code := runCLI(t, nil, "routine", "run", "verify", "--here"); code != 0 || !exists(mark) {
 		t.Fatalf("--here: %d %q", code, errs)
@@ -203,7 +203,7 @@ func TestInlineHoldsSlotLease(t *testing.T) {
 		code := run([]string{"routine", "run", "game"}, strings.NewReader(""), &out, &errb)
 		res <- [3]any{code, out.String(), errb.String()}
 	}()
-	meshtest.Until(t, "the run to wait", func() bool { return out.String() == "waiting for game (held by someone); #1\n" })
+	meshtest.Until(t, "the run to wait", func() bool { return out.String() == "waiting for game (held by someone)\n" })
 	if exists(mark) {
 		t.Fatal("the command ran under a held slot")
 	}
@@ -226,7 +226,7 @@ func TestInlineHoldsSlotLease(t *testing.T) {
 	}
 	select {
 	case r := <-res:
-		if r[0] != 0 || r[1] != "waiting for game (held by someone); #1\nplayed\ngame ok t:"+tree[:8]+" (recorded)\n" || r[2] != "" {
+		if r[0] != 0 || r[1] != "waiting for game (held by someone)\nplayed\ngame ok t:"+tree[:8]+" (recorded)\n" || r[2] != "" {
 			t.Fatalf("run: %v", r)
 		}
 	case <-time.After(10 * time.Second):
@@ -315,7 +315,7 @@ func TestInlineModelRunThatNeverAnsweredRecordsNothing(t *testing.T) {
 	t.Setenv("FAKE_EXIT", "1")
 	t.Setenv("FAKE_RESULT", "Failed to authenticate: OAuth session expired")
 	kindRepo(t, map[string]string{
-		"review": "mode = \"pooled\"\nmodels = [\"m1\"]\nprompt = \"End with VERDICT: ok or VERDICT: fail.\"\n",
+		"review": "mode = \"fresh\"\nmodels = [\"m1\"]\nprompt = \"End with VERDICT: ok or VERDICT: fail.\"\n",
 	})
 	tree := gitOut(t, "rev-parse", "HEAD^{tree}")
 

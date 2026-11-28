@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,20 +29,19 @@ import (
 
 // Tunables; tests shorten them.
 var (
-	kindRescan   = time.Minute            // how often each repo's main is read for kinds
-	ackWaitExtra = time.Minute            // a kind consumer's AckWait (and lease ttl) beyond the kind's timeout
-	busyNakDelay = 30 * time.Second       // a job whose slot is busy is redelivered after this
-	fetchWait    = time.Second            // the longest one fetch blocks, so a stop is seen
-	drainWait    = 500 * time.Millisecond // after a batch, how long an instance waits for a further queued job
-	deferBase    = 2 * time.Second        // a deferred job's first redelivery delay, doubled per delivery
-	deferCap     = time.Minute            // the longest a deferred job waits before it is redelivered
+	kindRescan   = time.Minute      // how often each repo's main is read for kinds
+	ackWaitExtra = time.Minute      // a kind consumer's AckWait (and lease ttl) beyond the kind's timeout
+	busyNakDelay = 30 * time.Second // a job whose slot is busy is redelivered after this
+	fetchWait    = time.Second      // the longest one fetch blocks, so a stop is seen
+	deferBase    = 2 * time.Second  // a deferred job's first redelivery delay, doubled per delivery
+	deferCap     = time.Minute      // the longest a deferred job waits before it is redelivered
 )
 
 // routineSet runs every routine kind of every repo in [repos]. Each kind has
 // one feed: its inbox consumer, shared with every other box that runs the
 // kind, and a dispatcher that fetches the kind's messages and routes each
-// job to the group of the job's repo, which runs it on a pooled instance of
-// the job's model or on a fresh run of its own. A job for a repo this box
+// job to the group of the job's repo, which runs it on a fresh run of its
+// own. A job for a repo this box
 // can't judge the kind for is deferred to a box that can.
 type routineSet struct {
 	d      Deps
@@ -129,43 +127,25 @@ type feed struct {
 	capacity atomic.Int64 // this box's instance count: the most jobs it fetches at once
 	inflight atomic.Int64 // jobs fetched and not yet settled
 
-	heldMu sync.Mutex
-	held   map[*delivery]uint64 // jobs handed to a pool and not yet started → stream sequence
-
-	mu       sync.Mutex // guards groups, deferred, mains and sends to the pools
+	mu       sync.Mutex // guards groups, deferred, mains
 	groups   map[string]*group
 	deferred map[string]string // repo → why this box can't judge the kind for it
 	mains    map[string]string // repo → the main its kinds were read at ("origin/main at <sha8>")
 }
 
-// group is one repo's definition of a kind (as on its main) and the pools
-// that run it. Stopping a group (ctx) lets each instance finish its job.
+// group is one repo's definition of a kind (as on its main). Stopping a
+// group (ctx) lets each fresh run finish its job.
 type group struct {
 	repo, repoPath string
 	k              kind.Kind
 	sig            string
 	ctx            context.Context
 	cancel         context.CancelFunc
-	pools          map[string]*pool // pooled kinds, by model ("" for a command)
 }
-
-// pool is the instances of one (repo, kind, model): they take jobs from jobs
-// and are told to start a batch on gos.
-type pool struct {
-	model string
-	names []instanceName
-	jobs  chan *delivery
-	gos   []chan struct{}
-}
-
-// instanceName is a pooled instance's node path, which carries this box's
-// host, and the name of its checkout, which doesn't: checkouts are local to
-// the box.
-type instanceName struct{ path, checkout string }
 
 // routines runs the routine loop until ctx ends (or an update drained it):
 // on start and every kindRescan it reads each repo's kinds from its main and
-// starts, restarts or stops the kinds' feeds, pools and instances to match.
+// starts, restarts or stops the kinds' feeds and groups to match.
 // When it ends, every job it held or ran has been handed back (NAK) or
 // answered, and the NAKs have reached the server.
 func routines(ctx context.Context, d Deps) {
@@ -401,8 +381,7 @@ func (r *routineSet) rescan() {
 }
 
 // sweep forgets this host's routine instances that have been done for
-// [status] keep_done: a pooled instance whose pool stopped, or a fresh one
-// whose node outlived its run. A path an instance runs as is skipped, and
+// [status] keep_done: a fresh run whose node outlived it. A path an instance runs as is skipped, and
 // held while it is forgotten, so an instance starting on it waits.
 func (r *routineSet) sweep() {
 	keep := r.d.Cfg.Status.KeepDone
@@ -446,33 +425,13 @@ func (r *routineSet) isDrained() bool {
 	return r.drained
 }
 
-// modelsOf is the models a kind's pools run: its models, or "" for a command.
-func modelsOf(k kind.Kind) []string {
-	if k.IsModel() {
-		return k.ModelsList()
-	}
-	return []string{""}
-}
-
-// shortOf names a model in instance paths: its ModelShort, cmd for a command.
-func shortOf(model string) string {
-	if model == "" {
-		return "cmd"
-	}
-	return mesh.ModelShort(model)
-}
-
-// consumerSettings: capacity is this box's instance count for the kind over
-// its repos (pool × models for pooled, pool for fresh: R5), at least 1 so a
-// feed whose groups can only refuse still fetches; AckWait the longest
-// timeout plus ackWaitExtra.
+// consumerSettings: capacity is this box's fresh runs at once for the kind
+// over its repos (each repo's pool), at least 1 so a feed whose groups can
+// only refuse still fetches; AckWait the longest timeout plus ackWaitExtra.
 func consumerSettings(defs map[string]kind.Kind) (int, time.Duration) {
 	capacity, longest := 0, time.Duration(0)
 	for _, k := range defs {
-		switch k.Mode {
-		case "pooled":
-			capacity += k.Pool * len(modelsOf(k))
-		case "fresh":
+		if k.Mode == "fresh" {
 			capacity += k.Pool
 		}
 		longest = max(longest, k.Timeout)
@@ -523,39 +482,25 @@ func (r *routineSet) applyKind(name string, defs map[string]kind.Kind, repoPaths
 		repos = append(repos, repo)
 	}
 	sort.Strings(repos)
-	host := mesh.RepoToken(r.d.Host)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deferred, f.mains = deferred, mains
-	numbered := map[string]int{} // model short → instances numbered so far
 	for _, repo := range repos {
 		k := defs[repo]
 		repoPath := repoPaths[repo]
 		if old := f.groups[repo]; old != nil && repoPath == "" {
 			repoPath = old.repoPath // a repo kept from an earlier scan
 		}
-		names := map[string][]instanceName{}
-		if k.Mode == "pooled" {
-			for _, m := range modelsOf(k) {
-				for i := 0; i < k.Pool; i++ {
-					short := shortOf(m)
-					numbered[short]++
-					n := strconv.Itoa(numbered[short])
-					names[m] = append(names[m], instanceName{
-						path:     "routine." + name + "." + host + "-" + short + "-" + n,
-						checkout: "routine." + name + "." + short + "-" + n,
-					})
-				}
-			}
-		}
-		sig := fmt.Sprintf("%s|%+v|%v", repoPath, k, names)
+		sig := fmt.Sprintf("%s|%+v", repoPath, k)
 		if old := f.groups[repo]; old != nil {
 			if old.sig == sig {
 				continue
 			}
 			old.cancel()
 		}
-		f.groups[repo] = r.startGroup(repo, repoPath, k, sig, names)
+		ctx, cancel := context.WithCancel(r.ctx)
+		f.groups[repo] = &group{repo: repo, repoPath: repoPath, k: k, sig: sig, ctx: ctx, cancel: cancel}
+		r.d.Log.Info("routines: kind "+name+" ready for "+repo, "mode", k.Mode)
 	}
 	for repo, g := range f.groups {
 		if _, ok := defs[repo]; !ok {
@@ -586,8 +531,7 @@ func (r *routineSet) convergeConsumer(f *feed) {
 
 func (r *routineSet) newFeed(name string, cons jetstream.Consumer) *feed {
 	ctx, cancel := context.WithCancel(r.ctx)
-	return &feed{name: name, cons: cons, ctx: ctx, cancel: cancel, groups: map[string]*group{},
-		held: map[*delivery]uint64{}}
+	return &feed{name: name, cons: cons, ctx: ctx, cancel: cancel, groups: map[string]*group{}}
 }
 
 // runFeed starts f's dispatcher.
@@ -611,98 +555,18 @@ func (f *feed) stop() {
 	}
 }
 
-// startGroup starts a group's pooled instances (none for fresh and inline
-// kinds). Once they have all stopped, jobs left in the pools are returned
-// to the inbox.
-func (r *routineSet) startGroup(repo, repoPath string, k kind.Kind, sig string, names map[string][]instanceName) *group {
-	ctx, cancel := context.WithCancel(r.ctx)
-	g := &group{repo: repo, repoPath: repoPath, k: k, sig: sig, ctx: ctx, cancel: cancel, pools: map[string]*pool{}}
-	if k.Mode != "pooled" {
-		return g
-	}
-	var gwg sync.WaitGroup
-	for _, m := range modelsOf(k) {
-		p := &pool{model: m, names: names[m], jobs: make(chan *delivery, 64)}
-		g.pools[m] = p
-		for _, name := range p.names {
-			goCh := make(chan struct{}, 1)
-			p.gos = append(p.gos, goCh)
-			r.wg.Add(1)
-			gwg.Add(1)
-			go func() {
-				defer r.wg.Done()
-				defer gwg.Done()
-				r.pooledInstance(g, p, name, goCh)
-			}()
-		}
-	}
-	r.wg.Add(1)
-	go func() {
-		defer r.wg.Done()
-		gwg.Wait()
-		for _, p := range g.pools {
-		drain:
-			for {
-				select {
-				case dl := <-p.jobs:
-					dl.nak()
-				default:
-					break drain
-				}
-			}
-		}
-	}()
-	return g
-}
-
-// signalGo tells every instance of the kind to start on what it holds.
-func (f *feed) signalGo() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, g := range f.groups {
-		for _, p := range g.pools {
-			for _, ch := range p.gos {
-				select {
-				case ch <- struct{}{}:
-				default:
-				}
-			}
-		}
-	}
-}
-
 func isTimeout(err error) bool {
 	return errors.Is(err, nats.ErrTimeout) || errors.Is(err, jetstream.ErrNoMessages) || errors.Is(err, context.DeadlineExceeded)
 }
 
-// isGo reports a message that starts a batch: a go, or a job with go.
-func isGo(m mesh.Message) bool {
-	return m.Kind == "message" && strings.TrimSpace(m.Text) == "go" || m.Kind == "job" && m.Job != nil && m.Job.Go
-}
-
 // dispatch fetches the kind's messages one at a time until ctx ends, while
 // fewer jobs than this box's capacity are in flight: the consumer has no
-// limit of its own, since every box that runs the kind shares it. A go is
-// passed to the instances; a job is routed. A go is one message that one box
-// fetches, so while jobs are held this box looks in the stream for a go past
-// the oldest of them (and past the last go it acted on): after each empty
-// fetch, and every fetchWait while its capacity is full. A message fetched
-// once ctx has ended goes back to the inbox.
+// limit of its own, since every box that runs the kind shares it. A job is
+// routed; any other message is dropped. A message fetched once ctx has
+// ended goes back to the inbox.
 func (r *routineSet) dispatch(ctx context.Context, f *feed) {
-	var goSeen, scanned uint64 // stream sequence of the last go acted on; of the last message a peek read
-	peek := func() {
-		if oldest, ok := f.oldestHeld(); ok {
-			seq, last, ok := r.peekGo(ctx, f.name, max(oldest, goSeen, scanned))
-			scanned = max(scanned, last)
-			if ok {
-				goSeen = seq
-				f.signalGo()
-			}
-		}
-	}
 	for ctx.Err() == nil {
 		if f.inflight.Load() >= f.capacity.Load() {
-			peek()
 			sleepCtx(ctx, fetchWait)
 			continue
 		}
@@ -714,9 +578,7 @@ func (r *routineSet) dispatch(ctx context.Context, f *feed) {
 			if !isTimeout(err) {
 				r.d.Log.Warn("routines: fetch", "kind", f.name, "err", err)
 				sleepCtx(ctx, fetchWait)
-				continue
 			}
-			peek()
 			continue
 		}
 		if ctx.Err() != nil { // Next takes no ctx: the feed stopped meanwhile
@@ -725,81 +587,25 @@ func (r *routineSet) dispatch(ctx context.Context, f *feed) {
 			}
 			return
 		}
-		var seq uint64
-		if meta, err := m.Metadata(); err == nil {
-			seq = meta.Sequence.Stream
-		}
 		var msg mesh.Message
 		if err := json.Unmarshal(m.Data(), &msg); err != nil {
 			r.d.Log.Warn("routines: malformed message", "kind", f.name, "err", err)
 			m.Term()
 			continue
 		}
-		switch {
-		case msg.Kind == "job" && msg.Job != nil:
+		if msg.Kind == "job" && msg.Job != nil {
 			r.route(f, m, msg)
-		case isGo(msg):
-			if err := m.Ack(); err != nil {
-				r.d.Log.Warn("routines: ack go", "kind", f.name, "err", err)
-			}
-			if seq == 0 || seq > goSeen {
-				goSeen = max(goSeen, seq)
-				f.signalGo()
-			}
-		default:
-			r.d.Log.Info("routines: dropped message", "kind", f.name, "from", msg.From, "msg_kind", msg.Kind)
-			m.Ack()
+			continue
 		}
+		r.d.Log.Info("routines: dropped message", "kind", f.name, "from", msg.From, "msg_kind", msg.Kind)
+		m.Ack()
 	}
-}
-
-// oldestHeld is the stream sequence of the oldest job held in a pool and
-// not yet started; false when none is.
-func (f *feed) oldestHeld() (uint64, bool) {
-	f.heldMu.Lock()
-	defer f.heldMu.Unlock()
-	if len(f.held) == 0 {
-		return 0, false
-	}
-	oldest := uint64(0)
-	first := true
-	for _, seq := range f.held {
-		if first || seq < oldest {
-			oldest, first = seq, false
-		}
-	}
-	return oldest, true
-}
-
-// peekGo looks at up to 100 messages of the kind's inbox past sequence
-// after for a go; last is the sequence of the last message it read without
-// finding one, so the next look starts past it (a message read is never a
-// go later).
-func (r *routineSet) peekGo(ctx context.Context, kindName string, after uint64) (seq, last uint64, ok bool) {
-	st, err := r.d.Client.JS.Stream(ctx, mesh.StreamMesh)
-	if err != nil {
-		return 0, 0, false
-	}
-	subject := mesh.InboxSubject(mesh.RoutinePath(kindName))
-	for range 100 {
-		raw, err := st.GetMsg(ctx, after+1, jetstream.WithGetMsgSubject(subject))
-		if err != nil {
-			return 0, last, false // ErrMsgNotFound: nothing further
-		}
-		var m mesh.Message
-		if json.Unmarshal(raw.Data, &m) == nil && isGo(m) {
-			return raw.Sequence, last, true
-		}
-		last, after = raw.Sequence, raw.Sequence
-	}
-	return 0, last, false
 }
 
 // route settles what the dispatcher can decide (a kind not on the repo's
 // main, an inline kind, an unknown model: each replied and acked), defers
 // what this box can't judge (a repo its registry doesn't name yet, or one
-// the feed defers) and hands the rest to the repo's pool for the model or to
-// a fresh run.
+// the feed defers) and hands the rest to a fresh run.
 func (r *routineSet) route(f *feed, m jetstream.Msg, msg mesh.Message) {
 	j := *msg.Job
 	from, err := mesh.ParsePath(msg.From)
@@ -873,8 +679,8 @@ func (r *routineSet) forgetDeferred() {
 	}
 }
 
-// handOff passes dl to its repo's pool for its model, or starts a fresh run;
-// otherwise it returns why the job cannot run.
+// handOff starts a fresh run of dl; otherwise it returns why the job cannot
+// run.
 func (r *routineSet) handOff(f *feed, dl *delivery) string {
 	j := dl.job
 	f.mu.Lock()
@@ -902,24 +708,15 @@ func (r *routineSet) handOff(f *feed, dl *delivery) string {
 	if g.k.IsModel() && !slices.Contains(g.k.ModelsList(), model) || !g.k.IsModel() && model != "" {
 		return "unknown model " + model
 	}
-	switch {
-	case g.ctx.Err() != nil:
+	if g.ctx.Err() != nil {
 		dl.nak()
-	case g.k.Mode == "fresh":
-		r.wg.Add(1)
-		go func() {
-			defer r.wg.Done()
-			r.freshRun(g, dl, model)
-		}()
-	default:
-		dl.hold()
-		dl.note(r.d.from(), "held")
-		select {
-		case g.pools[model].jobs <- dl:
-		default:
-			dl.nak()
-		}
+		return ""
 	}
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		r.freshRun(g, dl, model)
+	}()
 	return ""
 }
 

@@ -5,7 +5,7 @@
 # add it to the list first. The method is ponytail's review
 # (skills/ponytail-review, MIT): read past the diff, show a failing case for
 # every finding, and number them.
-mode = "pooled"
+mode = "fresh"
 models = ["claude-opus-5-5"]
 allow = ["Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"]
 timeout = "40m"   # an L change takes longer to read past than the default 20m

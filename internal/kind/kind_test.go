@@ -15,9 +15,8 @@ func TestParseDefaultsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k.Name != "verify" || k.Mode != "pooled" || k.Deterministic || k.Timeout != 20*time.Minute ||
-		k.Pool != 1 || k.BatchIdle != 30*time.Second || k.RecycleUses != 20 ||
-		k.RecycleContext != 120000 || k.RecycleIdle != 55*time.Minute || k.IsModel() {
+	if k.Name != "verify" || k.Mode != "fresh" || k.Deterministic || k.Timeout != 20*time.Minute ||
+		k.Pool != 1 || k.IsModel() {
 		t.Fatalf("defaults wrong: %+v", k)
 	}
 	m, err := Parse("r", []byte(`models = ["a", "b"]`))
@@ -102,7 +101,8 @@ func TestLoadDirReadsEveryKind(t *testing.T) {
 	if len(ks) != 3 || ks[0].Name != "fresh" || ks[1].Name != "inline" || ks[2].Name != "pooled" {
 		t.Fatalf("kinds: %+v", ks)
 	}
-	if ks[2].Pool != 2 || len(ks[2].Models) != 2 || ks[0].Slots[0] != "browser" || ks[0].Timeout != 5*time.Minute {
+	// A kind file from before fresh-only routines says pooled: it reads as fresh.
+	if ks[2].Mode != "fresh" || ks[2].Pool != 2 || len(ks[2].Models) != 2 || ks[0].Slots[0] != "browser" || ks[0].Timeout != 5*time.Minute {
 		t.Fatalf("fields: %+v", ks)
 	}
 

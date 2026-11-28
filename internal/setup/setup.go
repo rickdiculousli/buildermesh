@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/rickdiculousli/buildermesh/internal/kind"
-	"github.com/rickdiculousli/buildermesh/internal/proc"
 	"github.com/rickdiculousli/buildermesh/internal/shell"
 )
 
@@ -106,13 +105,11 @@ func Current(ctx context.Context, dir string, s kind.Setup) (bool, error) {
 // Options says how Ensure runs. Always runs even when the install is
 // current; Clean fails a run that leaves tracked changes or untracked,
 // unignored files (the tree a result is recorded for must be the
-// commit's); Out, when set, gets the output as it is printed; Checkup,
-// when set, gets the run's checkup every proc.Every(timeout) while it runs.
+// commit's); Out, when set, gets the output as it is printed.
 type Options struct {
-	Always  bool
-	Clean   bool
-	Out     io.Writer
-	Checkup func(proc.Checkup)
+	Always bool
+	Clean  bool
+	Out    io.Writer
 }
 
 // Ensure runs s in dir unless its install is current (or o.Always): it
@@ -161,8 +158,7 @@ func Ensure(ctx context.Context, dir string, s kind.Setup, o Options) (ran bool,
 	return true, out, nil
 }
 
-// run runs s.Command in dir, the output captured (and copied to o.Out),
-// its checkups to o.Checkup.
+// run runs s.Command in dir, the output captured (and copied to o.Out).
 func run(ctx context.Context, dir string, s kind.Setup, o Options) (string, error) {
 	timeout := s.Timeout
 	if timeout <= 0 {
@@ -175,24 +171,19 @@ func run(ctx context.Context, dir string, s kind.Setup, o Options) (string, erro
 	if o.Out != nil {
 		ws = append(ws, o.Out)
 	}
-	var watch *proc.Watch
-	if o.Checkup != nil {
-		watch = proc.NewWatch(timeout, o.Checkup)
-		ws = append(ws, watch)
-	}
 	out := io.MultiWriter(ws...)
 	cmd := shell.Command(runCtx, s.Command)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, out, out
 	cmd.Env = append(os.Environ(), "BMESH_SETUP=1")
-	proc.Group(cmd)
+	shell.Group(cmd)
 	timedOut := false
 	cmd.Cancel = func() error {
 		timedOut = ctx.Err() == nil
-		return proc.KillGroup(cmd)
+		return shell.KillGroup(cmd)
 	}
 	cmd.WaitDelay = time.Second // a leftover child may hold the output open
-	err := proc.Run(cmd, watch)
-	proc.KillGroup(cmd) // nothing of the run outlives it
+	err := cmd.Run()
+	shell.KillGroup(cmd) // nothing of the run outlives it
 	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState.Success() {
 		err = nil
 	}

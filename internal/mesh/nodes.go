@@ -39,7 +39,7 @@ type Node struct {
 	Effort    string     `json:"effort,omitempty"`
 	Family    string     `json:"family,omitempty"`   // a lead's build family
 	Idea      bool       `json:"idea,omitempty"`     // a round of the operator's one idea: only its eng thread
-	Children  []string   `json:"children,omitempty"` // a round's threads (eng, or eng and ux); none on a round from before 097
+	Children  []string   `json:"children,omitempty"` // a round's threads (eng, or eng and ux)
 	StartedAt string     `json:"started_at"`
 	Settled   string     `json:"settled,omitempty"` // when the daemon settled the node's T3 thread (102)
 	Session   string     `json:"session,omitempty"` // the Claude Code session its started ran from (101)

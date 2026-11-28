@@ -58,12 +58,12 @@ func TestInitSingleBoxWritesConfigRepoAndFlag(t *testing.T) {
 		}
 	}
 	// A second init edits nothing without --force, and says so.
-	os.WriteFile(cfg, []byte("[runner]\nkind = \"tmux\"\n"), 0o600)
+	os.WriteFile(cfg, []byte("[runner]\nkind = \"claude\" # mine\n"), 0o600)
 	out, _, code = runInit(t, cfg, repo, "", "init")
 	if code != 0 || !strings.Contains(out, "exists; leaving it") || !strings.Contains(out, "app is already in") {
 		t.Fatalf("second init: %d %q", code, out)
 	}
-	if b, _ := os.ReadFile(cfg); !strings.Contains(string(b), "tmux") {
+	if b, _ := os.ReadFile(cfg); !strings.Contains(string(b), "# mine") {
 		t.Fatalf("config rewritten: %s", b)
 	}
 	// --force rewrites both.
@@ -99,12 +99,12 @@ func TestInitMultiBoxFromStdinAndFlags(t *testing.T) {
 	root := t.TempDir()
 	cfg := filepath.Join(root, "config.toml")
 	// Answers typed: multi, client, the hub, the token file.
-	out, _, code := runInit(t, cfg, root, "Multi\nClient\nnats://User:S3cret@hub:4222\n/home/Rick/Hub.token\n", "init", "--runner", "tmux", "--no-repo")
+	out, _, code := runInit(t, cfg, root, "Multi\nClient\nnats://User:S3cret@hub:4222\n/home/Rick/Hub.token\n", "init", "--runner", "claude", "--no-repo")
 	if code != 0 {
 		t.Fatalf("%d %q", code, out)
 	}
 	c, err := config.Load(cfg)
-	if err != nil || c.Mesh.NATS != "nats://User:S3cret@hub:4222" || c.Mesh.TokenFile != "/home/Rick/Hub.token" || c.Runner.Kind != "tmux" || len(c.Repos) != 0 {
+	if err != nil || c.Mesh.NATS != "nats://User:S3cret@hub:4222" || c.Mesh.TokenFile != "/home/Rick/Hub.token" || c.Runner.Kind != "claude" || len(c.Repos) != 0 {
 		t.Fatalf("%v %+v %v", err, c.Mesh, c.Repos)
 	}
 	// The same through flags, nothing asked about the hub.

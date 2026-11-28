@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -14,11 +15,10 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/kind"
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
-	"github.com/rickdiculousli/buildermesh/internal/usage"
 )
 
 const (
-	window     = 24 * time.Hour   // how far back the timeline and instance uses look
+	window     = 24 * time.Hour   // how far back the lead page and instance uses look
 	cacheFor   = 60 * time.Second // spec and kind file reads
 	fetchEvery = 60 * time.Second // background fetches of a repo's origin main
 	inboxShow  = 50
@@ -30,40 +30,17 @@ var fetchMain = spec.FetchMain
 // server holds what the JSON endpoints share: the client, the config and
 // the caches.
 type server struct {
-	c     *mesh.Client
-	cfg   *config.Config
-	host  string
-	now   func() time.Time
-	quota *Quota
-	log   *slog.Logger
+	c    *mesh.Client
+	cfg  *config.Config
+	host string
+	now  func() time.Time
+	log  *slog.Logger
 
 	mu      sync.Mutex
 	specs   map[string]specEntry   // by lead path
 	ledgers map[string]ledgerEntry // by repo path
 	kinds   kindEntry
 	fetched map[string]time.Time // when each repo's last background fetch started
-
-	histMu sync.Mutex // held through a read of hist
-	hist   histEntry  // bm-mesh read whole, for /api/timeline
-
-	usageMu    sync.Mutex            // held through a read of usageCache
-	usageCache map[string]usageEntry // /api/usage by window
-
-	hostsMu    sync.Mutex            // held through a read of hostsCache
-	hostsCache map[string]hostsEntry // /api/hosts' history by window
-
-	baseMu sync.Mutex // held through a read of base
-	base   baseEntry  // the baselines and the 30 days' use (108)
-
-	landingMu    sync.Mutex              // held through a read of landingCache
-	landingCache map[string]landingEntry // /api/landing by ?lead ("" for every landing)
-}
-
-type histEntry struct {
-	at     time.Time
-	nodes  []mesh.Node
-	states map[string]mesh.State
-	msgs   []mesh.Stored
 }
 
 type specEntry struct {
@@ -105,12 +82,8 @@ func newServer(c *mesh.Client, o Options) *server {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	quota := o.Quota
-	if quota == nil {
-		quota = &Quota{Command: cfg.Quota.Command, Client: c, Host: o.Host}
-	}
-	return &server{c: c, cfg: cfg, host: o.Host, now: now, quota: quota, log: log,
-		usageCache: map[string]usageEntry{}, landingCache: map[string]landingEntry{}, hostsCache: map[string]hostsEntry{}, specs: map[string]specEntry{}, ledgers: map[string]ledgerEntry{}, fetched: map[string]time.Time{}}
+	return &server{c: c, cfg: cfg, host: o.Host, now: now, log: log,
+		specs: map[string]specEntry{}, ledgers: map[string]ledgerEntry{}, fetched: map[string]time.Time{}}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -667,38 +640,31 @@ func (s *server) routines(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, v)
 }
 
-// digest is the newest daemon digest.
-type digest struct {
-	At    string `json:"at"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
+// SpecRow is one spec of a repo's ledger on /api/specs.
+type SpecRow struct {
+	Repo   string `json:"repo"`
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
 }
 
-// stripView is /api/strip; DigestEvery is the daemon's digest period in
-// seconds, so the page drops a digest older than twice it.
-type stripView struct {
-	Quota       []usage.QuotaReading `json:"quota"`
-	Digest      *digest              `json:"digest"`
-	DigestEvery int64                `json:"digest_every"`
-}
-
-func (s *server) strip(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	v := stripView{Quota: s.quota.Get(ctx, s.now()), DigestEvery: int64(s.cfg.Notify.DigestPeriod() / time.Second)}
-	hist, err := mesh.History(ctx, s.c, "bm.daemon.*.digest", time.Time{})
-	if err != nil {
-		fail(w, err)
-		return
+// specsAPI is /api/specs[?repo=R]: every configured repo's ledger as
+// ledger reads it, by repo and id.
+func (s *server) specsAPI(w http.ResponseWriter, r *http.Request) {
+	names := s.cfg.RepoNames()
+	sort.Strings(names)
+	if q := r.URL.Query().Get("repo"); q != "" {
+		if !slices.Contains(names, q) {
+			http.Error(w, "repo not configured", http.StatusNotFound)
+			return
+		}
+		names = []string{q}
 	}
-	if len(hist) > 0 {
-		m := hist[len(hist)-1]
-		var ev mesh.Event
-		if json.Unmarshal(m.Data, &ev) == nil {
-			if ev.At == "" {
-				ev.At = m.At.UTC().Format(time.RFC3339)
-			}
-			v.Digest = &digest{At: ev.At, Title: ev.Text, Body: ev.Body}
+	out := []SpecRow{}
+	for _, name := range names {
+		for _, sp := range s.ledger(r.Context(), name) {
+			out = append(out, SpecRow{Repo: name, ID: sp.IDString(), Title: sp.Title(), Status: sp.Status()})
 		}
 	}
-	writeJSON(w, v)
+	writeJSON(w, out)
 }

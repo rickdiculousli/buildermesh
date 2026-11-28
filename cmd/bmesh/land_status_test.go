@@ -211,19 +211,19 @@ func TestLandStatusSlotWait(t *testing.T) {
 	s := newLandStatus(time.Now())
 	s.step(mesh.LandKinds, "running verify on t:4208beec")
 	s.track("verify", "./gradlew test")
-	s.at("emulator", "bluke-002", 2)
+	s.at("emulator", "bluke-002")
 	ev := s.event()
 	if ev.Text != "waiting for the emulator slot for verify" || ev.Land.Cmd.Wait == nil ||
-		*ev.Land.Cmd.Wait != (mesh.LandWait{Slot: "emulator", Holder: "bluke-002", Place: 2}) {
+		*ev.Land.Cmd.Wait != (mesh.LandWait{Slot: "emulator", Holder: "bluke-002"}) {
 		t.Fatalf("waiting: %+v %+v", ev, ev.Land.Cmd)
 	}
-	s.at("emulator", "bluke-003", 1) // a new holder or place changes no text
+	s.at("emulator", "bluke-003") // a new holder changes no text
 	s.held()
 	if ev := s.event(); ev.Text != "running verify on t:4208beec" || ev.Land.Cmd.Wait != nil || ev.Land.Cmd.Command != "" {
 		t.Fatalf("held: %+v %+v", ev, ev.Land.Cmd)
 	}
 	s.step(mesh.LandLease, "taking land.repo")
-	s.at("land.repo", "app-013", 1)
+	s.at("land.repo", "app-013")
 	if ev := s.event(); ev.Text != "waiting for land.repo (held by app-013)" || ev.Land.Cmd != nil {
 		t.Fatalf("lease: %+v", ev)
 	}

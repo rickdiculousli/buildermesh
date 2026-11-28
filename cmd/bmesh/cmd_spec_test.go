@@ -164,41 +164,6 @@ func TestDoneChecksTheLandedCommitsTrailers(t *testing.T) {
 	}
 }
 
-// A lead that landed with the release before names its `NNN: done at`
-// record commit: done reads the spec on main, as it did.
-func TestDoneTakesAnOldRecordCommit(t *testing.T) {
-	c, ctx := setup(t)
-	repo, merged, tree := landedRepo(t)
-	t8 := tree[:8]
-	putNode(t, c, ctx, mesh.Node{Path: "app-012", RepoPath: repo, Spec: "012"})
-	if _, errs, code := runCLI(t, as("app-012"), "started"); code != 0 {
-		t.Fatal(code, errs)
-	}
-	front := "id: 12\nstatus: done\nmerged: " + merged + "\n"
-	record := func(front string) string {
-		t.Helper()
-		landSpec(t, repo, front)
-		meshtest.Git(t, repo, "commit", "--amend", "-qm", "012: done at "+merged[:8])
-		meshtest.Git(t, repo, "push", "-qf", "origin", "main")
-		return gitOut(t, "-C", repo, "rev-parse", "HEAD")
-	}
-	rec := record(front)
-	if _, errs, code := runCLI(t, as("app-012"), "done", "--commit", rec); code != 3 || errs != "bmesh: not done: verified is empty\n" {
-		t.Fatalf("empty: %d %q", code, errs)
-	}
-	rec = record("id: 12\nstatus: building\n")
-	if _, errs, code := runCLI(t, as("app-012"), "done", "--commit", rec); code != 3 || errs != "bmesh: not done: status is building\n" {
-		t.Fatalf("building: %d %q", code, errs)
-	}
-	rec = record(front + "verified: verify ok t:" + t8 + "\n")
-	if err := mesh.PutResult(ctx, c, mesh.Result{Kind: "verify", Tree: tree, OK: true, By: "h"}); err != nil {
-		t.Fatal(err)
-	}
-	if out, errs, code := runCLI(t, as("app-012"), "done", "--commit", rec); code != 0 || out != "done app-012 "+rec[:8]+"\n" {
-		t.Fatalf("done: %d %q %q", code, out, errs)
-	}
-}
-
 // A landed commit that is not on main (here: no origin, so local main) is
 // refused, whatever its trailers say.
 func TestDoneRefusesACommitNotOnMain(t *testing.T) {

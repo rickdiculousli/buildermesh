@@ -24,13 +24,12 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/instance"
 	"github.com/rickdiculousli/buildermesh/internal/kind"
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
-	"github.com/rickdiculousli/buildermesh/internal/proc"
 	wsetup "github.com/rickdiculousli/buildermesh/internal/setup"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
 )
 
 const routineUsage = "usage: bmesh routine list [--json] | status [<kind>] [--json] | " +
-	"queue <kind> [--commit C] [--model M] [--effort E] [--go] [--rerun] [--again] [--text T] [-- args...] | go <kind> | wait <job id> [--timeout D] | " +
+	"queue <kind> [--commit C] [--model M] [--effort E] [--rerun] [--again] [--text T] [-- args...] | wait <job id> [--timeout D] | " +
 	"run <kind> [--commit HEAD] [--model M] [--effort E] [--here] [--rerun] [--text T] [-- args...]"
 
 // hostOS is the OS a kind's os is matched against: this box's; tests set it.
@@ -45,8 +44,6 @@ func (a *app) cmdRoutine(args []string) error {
 			return a.cmdRoutineStatus(args[1:])
 		case "queue":
 			return a.cmdRoutineQueue(args[1:])
-		case "go":
-			return a.cmdRoutineGo(args[1:])
 		case "wait":
 			return a.cmdRoutineWait(args[1:])
 		case "run":
@@ -304,7 +301,6 @@ func (a *app) cmdRoutineQueue(args []string) error {
 	commit := fs.String("commit", "HEAD", "commit the job runs against")
 	model := fs.String("model", "", "one of the kind's models (default the first)")
 	effort := fs.String("effort", "", "a model kind's effort for this job (default the model's)")
-	goNow := fs.Bool("go", false, "start the batch now")
 	rerun := fs.Bool("rerun", false, "run even when a result is recorded")
 	again := fs.Bool("again", false, "review: queue although this branch already has a review result")
 	text := fs.String("text", "", "text for a model kind")
@@ -415,7 +411,7 @@ func (a *app) cmdRoutineQueue(args []string) error {
 		}
 	}
 	j := mesh.Job{ID: newID(), Kind: name, Repo: repo, Commit: *commit, Args: jobArgs,
-		Model: *model, Effort: *effort, Text: *text, Go: *goNow, Rerun: *rerun}
+		Model: *model, Effort: *effort, Text: *text, Rerun: *rerun}
 	dup, err := mesh.Queue(ctx, a.client, self, j, top)
 	if err != nil {
 		return err
@@ -564,29 +560,6 @@ func (a *app) repoNameAt(top string) string {
 	return filepath.Base(filepath.Dir(common))
 }
 
-// cmdRoutineGo tells a kind's instances to start on the jobs waiting.
-func (a *app) cmdRoutineGo(args []string) error {
-	pos, err := parse(a.flags("routine go"), args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 1 || !kind.NameRE.MatchString(pos[0]) {
-		return fail(exitUsage, routineUsage)
-	}
-	ctx, cancel := cmdCtx()
-	defer cancel()
-	self, err := a.identity(ctx, "routine")
-	if err != nil {
-		return err
-	}
-	m := mesh.Message{ID: newID(), Kind: "message", Text: "go", From: self.String(), To: mesh.RoutinePath(pos[0]).String()}
-	if _, err := mesh.Send(ctx, a.client, m); err != nil {
-		return err
-	}
-	fmt.Fprintf(a.stdout, "sent %s\n", m.ID)
-	return nil
-}
-
 // cmdRoutineWait finds the reply to a job in this node's inbox history, or
 // follows the inbox until it arrives, and exits by the reply's verdict. A
 // reply still unread is acked, leaving every other message unread.
@@ -677,7 +650,7 @@ func (a *app) cmdRoutineRun(args []string) error {
 	commit := fs.String("commit", "HEAD", "commit to run (must be HEAD)")
 	model := fs.String("model", "", "one of the kind's models (default the first)")
 	effort := fs.String("effort", "", "a model kind's effort for this job (default the model's)")
-	here := fs.Bool("here", false, "run a fresh or pooled kind in this worktree")
+	here := fs.Bool("here", false, "run a fresh kind in this worktree")
 	rerun := fs.Bool("rerun", false, "run even when a result is recorded or would carry")
 	text := fs.String("text", "", "text for a model kind")
 	pos, err := parse(fs, args)
@@ -763,7 +736,7 @@ func (a *app) cmdRoutineRun(args []string) error {
 			return a.printRunVerdict(name, tree, *model, true, "", carriedHow(from))
 		}
 	}
-	w := a.roleWait(a.stdout)
+	w := leaseWait{out: a.stdout}
 	w.say = a.stateSay(self)
 	ok, out, how, err := a.runInline(ctx, k, top, head, tree, self, *model, *effort, *text, jobArgs, *rerun, w)
 	if err != nil {
@@ -828,7 +801,7 @@ func (a *app) runKind(ctx context.Context, k kind.Kind, top, head, tree, self, m
 		if w.track != nil && rc.Setup.Command != "" {
 			out = w.track("setup", rc.Setup.Command)
 		}
-		if err := a.runSetup(ctx, top, rc.Setup, out, a.checkups("setup", w)); err != nil {
+		if err := a.runSetup(ctx, top, rc.Setup, out); err != nil {
 			return instance.Reply{}, err
 		}
 	}
@@ -850,7 +823,6 @@ func (a *app) runKind(ctx context.Context, k kind.Kind, top, head, tree, self, m
 		}
 		j.Out = w.track(k.Name, command)
 	}
-	j.Checkup = a.checkups(k.Name, w)
 	var reply instance.Reply
 	err = a.withLeases(slots, self, k.Timeout+time.Minute, capacity, w, func(ctx context.Context) error {
 		reply = inst.Run(ctx, j)
@@ -867,25 +839,15 @@ func (a *app) runKind(ctx context.Context, k kind.Kind, top, head, tree, self, m
 	return reply, nil
 }
 
-// checkups is where an inline run's checkups of what (setup, or the kind)
-// go: a stderr line, "bmesh: verify 4m: 37 lines, cpu 61s: <newest line>",
-// or none when w says the run's own status carries them (land's cmd).
-func (a *app) checkups(what string, w leaseWait) func(proc.Checkup) {
-	if w.noCheckups {
-		return nil
-	}
-	return func(c proc.Checkup) { fmt.Fprintf(a.stderr, "bmesh: %s %s\n", what, c) }
-}
-
 // runSetup brings the worktree top's installs current (setup.Ensure, the
 // tree required clean after) before a command kind runs there, its output
-// copied to live as it is printed when live is set, its checkups to checkup.
+// copied to live as it is printed when live is set.
 // A failed setup is refused (exit 3) with the tail of its output: an
 // infrastructure error, never a recorded result.
-func (a *app) runSetup(ctx context.Context, top string, s kind.Setup, live io.Writer, checkup func(proc.Checkup)) error {
+func (a *app) runSetup(ctx context.Context, top string, s kind.Setup, live io.Writer) error {
 	start := time.Now()
 	// The setup's own timeout bounds it, not the caller's deadline.
-	ran, out, err := wsetup.Ensure(context.WithoutCancel(ctx), top, s, wsetup.Options{Clean: true, Out: live, Checkup: checkup})
+	ran, out, err := wsetup.Ensure(context.WithoutCancel(ctx), top, s, wsetup.Options{Clean: true, Out: live})
 	var se *wsetup.Error
 	if errors.As(err, &se) {
 		msg := se.Msg + "; nothing recorded: fix the setup (bmesh setup runs it alone), then run it again"

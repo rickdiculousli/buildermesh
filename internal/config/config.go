@@ -88,14 +88,13 @@ type ServeConfig struct {
 }
 
 type RunnerConfig struct {
-	Kind        string
-	T3Server    string `toml:"t3_server"`       // this box's T3 0.1.0
-	T3Runtime   string `toml:"t3_runtime_mode"` // auto | full-access
-	TmuxSession string `toml:"tmux_session"`
-	Worktrees   string
-	Checkouts   string // routine instances' checkouts
-	Claude      string // the claude command, split on spaces when run
-	MaxLeads    int    `toml:"max_leads"` // leads at once on this host; 0 = no cap
+	Kind      string
+	T3Server  string `toml:"t3_server"`       // this box's T3 0.1.0
+	T3Runtime string `toml:"t3_runtime_mode"` // auto | full-access
+	Worktrees string
+	Checkouts string // routine instances' checkouts
+	Claude    string // the claude command, split on spaces when run
+	MaxLeads  int    `toml:"max_leads"` // leads at once on this host; 0 = no cap
 }
 
 // NotifyConfig is where the digest and the pushes go. Push lists the lead
@@ -387,7 +386,7 @@ func defaults() *Config {
 		Mesh:  MeshConfig{Domain: "hub", Store: DefaultStore(), Listen: "127.0.0.1:4222"},
 		Hub:   HubConfig{MaxFileStore: "8GB", MaxMemoryStore: "256MB"},
 		Serve: ServeConfig{Listen: "127.0.0.1:3774", StaleAfter: 6 * time.Hour},
-		Runner: RunnerConfig{Kind: "t3", T3Server: "http://127.0.0.1:3773", T3Runtime: "auto", TmuxSession: "bmesh",
+		Runner: RunnerConfig{Kind: "t3", T3Server: "http://127.0.0.1:3773", T3Runtime: "auto",
 			Worktrees: "~/.bmesh/worktrees", Checkouts: "~/.bmesh/checkouts", Claude: "claude"},
 		Notify:   NotifyConfig{DigestEvery: time.Hour, Push: []string{"ask", "blocked", "done"}, CatchUp: time.Hour},
 		Liveness: LivenessConfig{Grace: 20 * time.Minute, PollEvery: 60 * time.Second, WakeEvery: 10 * time.Minute},

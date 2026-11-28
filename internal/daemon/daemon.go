@@ -53,8 +53,6 @@ type Deps struct {
 	ConfigDir  string        // the config file's directory: host.key and the file store's keys
 	HostsEvery time.Duration // the hosts layer's tick; 0 = a minute
 
-	Quota *web.Quota // the quota gate the map shares; nil = one of the reminder's own from [quota] command
-
 	Revision string // this binary's commit (vcs.revision); "" = unknown
 	Release  string // the release this binary is or follows (v0.2.0, v0.2.0+3), as stamped; "" = none
 	Tag      string // with no Revision, the release tag a tagged module install was built at, resolved on main by an update; "" = none
@@ -159,7 +157,7 @@ func decodeEvent(data []byte) (mesh.Event, error) {
 // reset reminders when [quota] remind_topic is set, and, when
 // [repos] names any repo, the routine loop and (with this binary's module
 // known) the fixer loop, with a binary to run (or RunStep) the lander that
-// lands for this box's leads, the sampler of the box's load (117), with
+// lands for this box's leads, with
 // [hosts] enabled the hosts loop, and each
 // add-on [addons] enable names; it
 // returns once ctx ends and every loop has stopped.
@@ -170,7 +168,6 @@ func Run(ctx context.Context, d Deps) error {
 	d.defaults()
 	writePlugin(d)
 	announce(ctx, d)
-	pending(ctx, d)
 	act := NewActivity()
 	pollEvery := d.Cfg.Liveness.PollEvery
 	if pollEvery <= 0 {
@@ -205,15 +202,11 @@ func Run(ctx context.Context, d Deps) error {
 		start(func() { every(ctx, time.Hour, func() { t3LoginOnce(ctx, d) }) })
 	}
 	if d.Cfg.Quota.RemindTopic != "" {
-		q := d.Quota
-		if q == nil {
-			q = &web.Quota{Command: d.Cfg.Quota.Command, Client: d.Client, Host: d.Host}
-		}
+		q := &web.Quota{Command: d.Cfg.Quota.Command, Client: d.Client, Host: d.Host}
 		start(func() { every(ctx, remindEvery, func() { remindOnce(ctx, d, q) }) })
 	}
 	if d.ClaudeDir != "" && d.StateDir != "" {
-		f := &flagger{}
-		start(func() { every(ctx, usageEvery, func() { usageOnce(ctx, d, f) }) })
+		start(func() { every(ctx, usageEvery, func() { usageOnce(ctx, d) }) })
 	}
 	if pushEnabled(d.Cfg) {
 		start(func() { pushLoop(ctx, d) })
@@ -227,7 +220,6 @@ func Run(ctx context.Context, d Deps) error {
 	if d.lands() {
 		start(func() { landLoop(ctx, d, act, pollEvery) })
 	}
-	start(func() { hostStatRun(ctx, d) })
 	if d.Cfg.Hosts.Enabled {
 		start(func() { hostsRun(ctx, d) })
 	}

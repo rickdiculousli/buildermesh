@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/rickdiculousli/buildermesh/internal/kind"
-	"github.com/rickdiculousli/buildermesh/internal/proc"
 	"github.com/rickdiculousli/buildermesh/internal/shell"
 )
 
@@ -28,13 +27,8 @@ func (c command) Run(ctx context.Context, j Job) Reply {
 	if j.Out != nil {
 		ws = append(ws, j.Out)
 	}
-	var watch *proc.Watch
-	if j.Checkup != nil {
-		watch = proc.NewWatch(c.k.Timeout, j.Checkup)
-		ws = append(ws, watch)
-	}
 	w := io.MultiWriter(ws...) // one writer for all, so exec copies the output in one goroutine
-	note, err := run(ctx, c.k.Timeout, j, func(ctx context.Context) *exec.Cmd { return shell.Command(ctx, c.k.Command, j.Args...) }, nil, w, w, watch)
+	note, err := run(ctx, c.k.Timeout, j, func(ctx context.Context) *exec.Cmd { return shell.Command(ctx, c.k.Command, j.Args...) }, nil, w, w)
 	if note != "" {
 		return Reply{Judged: true, Output: out.String() + newline(out.String()) + note}
 	}

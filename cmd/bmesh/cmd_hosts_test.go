@@ -144,7 +144,7 @@ func newBox(t *testing.T, name, url string) box {
 	t.Helper()
 	dir := t.TempDir()
 	b := box{name: name, cfg: filepath.Join(dir, "config.toml"), state: filepath.Join(dir, "state")}
-	body := "[mesh]\nnats = \"" + url + "\"\n[host]\nname = \"" + name + "\"\n[runner]\nkind = \"tmux\"\n"
+	body := "[mesh]\nnats = \"" + url + "\"\n[host]\nname = \"" + name + "\"\n[runner]\nkind = \"claude\"\n"
 	if err := os.WriteFile(b.cfg, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}

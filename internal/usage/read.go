@@ -48,8 +48,6 @@ type Agent struct {
 	Calls       int      `json:"calls"`
 	Main        Kinds    `json:"main"`
 	Sub         Kinds    `json:"sub"`
-	Design      *Kinds   `json:"design,omitempty"` // a coordinator's, main and subagents
-	Exec        *Kinds   `json:"exec,omitempty"`
 	Peak        int64    `json:"peak"`     // the main thread's largest ctx
 	LastCtx     int64    `json:"last_ctx"` // and its newest
 	Compactions int      `json:"compactions"`
@@ -180,17 +178,6 @@ func Read(ctx context.Context, c *mesh.Client, since time.Time, f Filter) (Repor
 			} else {
 				a.Sub.add(cl)
 			}
-			switch cl.Phase {
-			case Design:
-				a.Design = cmpKinds(a.Design)
-				a.Design.add(cl)
-			case Exec:
-				a.Exec = cmpKinds(a.Exec)
-				a.Exec.add(cl)
-			}
-		}
-		if a.Role == Coordinator {
-			a.Design, a.Exec = cmpKinds(a.Design), cmpKinds(a.Exec)
 		}
 		sort.Strings(a.Models)
 		for _, s := range x.subs {
@@ -215,13 +202,6 @@ func Read(ctx context.Context, c *mesh.Client, since time.Time, f Filter) (Repor
 	sortCalls(rep.Calls)
 	sort.SliceStable(rep.Marks, func(i, j int) bool { return rep.Marks[i].At < rep.Marks[j].At })
 	return rep, nil
-}
-
-func cmpKinds(k *Kinds) *Kinds {
-	if k == nil {
-		return &Kinds{}
-	}
-	return k
 }
 
 func sortCalls(cs []Call) {

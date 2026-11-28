@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/rickdiculousli/buildermesh/internal/kind"
 )
@@ -63,7 +62,6 @@ type Model struct {
 	mu          sync.Mutex
 	session     string
 	uses        int
-	lastUse     time.Time
 	lastContext int
 }
 
@@ -94,23 +92,6 @@ func (m *Model) LastContext() int {
 	return m.lastContext
 }
 
-// Recycle starts a new session for the next job.
-func (m *Model) Recycle() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.session, m.uses, m.lastUse, m.lastContext = uuid4(), 0, time.Time{}, 0
-}
-
-// ShouldRecycle reports whether the session has reached the kind's
-// recycle_uses, recycle_context or recycle_idle (each ignored when 0).
-func (m *Model) ShouldRecycle(now time.Time) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.k.RecycleUses > 0 && m.uses >= m.k.RecycleUses ||
-		m.k.RecycleContext > 0 && m.lastContext > m.k.RecycleContext ||
-		m.k.RecycleIdle > 0 && !m.lastUse.IsZero() && now.Sub(m.lastUse) > m.k.RecycleIdle
-}
-
 // Run sends j to the session. Runs on one Model must not overlap.
 func (m *Model) Run(ctx context.Context, j Job) Reply {
 	m.mu.Lock()
@@ -134,20 +115,19 @@ func (m *Model) Run(ctx context.Context, j Job) Reply {
 
 	var stdout, stderr bytes.Buffer
 	note, err := run(ctx, m.k.Timeout, j, func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, argv[0], argv[1:]...) },
-		strings.NewReader(text), &stdout, &stderr, nil)
+		strings.NewReader(text), &stdout, &stderr)
 	raw := stdout.String() + stderr.String()
 	res, parsed := parseResult(stdout.Bytes())
 
 	m.mu.Lock()
 	if parsed {
 		m.uses++
-		m.lastUse = time.Now()
 		m.lastContext = res.Usage.InputTokens + res.Usage.CacheReadInputTokens
 	} else {
 		// The session may not exist, only half, or be broken: the next job
 		// starts a new one and sends the prompt again, whatever the kind's
 		// recycle settings.
-		m.session, m.uses, m.lastUse, m.lastContext = uuid4(), 0, time.Time{}, 0
+		m.session, m.uses, m.lastContext = uuid4(), 0, 0
 	}
 	m.mu.Unlock()
 

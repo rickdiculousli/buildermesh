@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -179,8 +181,7 @@ func (r *routineSet) checkUpdate(dir string) bool {
 		}
 		return false
 	}
-	var steps bool
-	err = selfupdate.Install(r.ctx, dir, r.d.Exe, t.Commit, r.gate(dir, own, t, &steps))
+	err = selfupdate.Install(r.ctx, dir, r.d.Exe, t.Commit, r.gate(dir, t))
 	unlock()
 	var refused *selfupdate.Refused
 	var h *held
@@ -195,7 +196,6 @@ func (r *routineSet) checkUpdate(dir string) bool {
 		r.d.Log.Warn("update: build failed; keeping this binary", "main", next, "err", err)
 		return false
 	}
-	r.swapped(dir, own, t, steps)
 	r.restartInto(t.Commit, old+" -> "+next)
 	return true
 }
@@ -309,12 +309,10 @@ func (r *routineSet) checkMain(rowDir string) bool {
 	}
 	if line != "" && r.upstream != "" && rowDir == "" {
 		text := selfupdate.Label(dir, own) + " -> " + selfupdate.Label(dir, t.Commit)
-		var steps bool
-		err := selfupdate.InstallModule(r.ctx, dir, r.upstream, d.Exe, t, r.gate(dir, own, t, &steps))
+		err := selfupdate.InstallModule(r.ctx, dir, r.upstream, d.Exe, t, r.gate(dir, t))
 		unlock()
 		if err == nil {
 			d.writeNotice("")
-			r.swapped(dir, own, t, steps)
 			r.restartInto(t.Commit, text)
 			return true
 		}
@@ -348,4 +346,73 @@ func (r *routineSet) drain() {
 	r.mu.Unlock()
 	r.cancel()
 	r.wg.Wait()
+}
+
+// gateTimeout bounds the new binary's config check before a swap.
+const gateTimeout = 2 * time.Minute
+
+// held is a self-update the new binary's config check stopped before its
+// swap; line says what waits.
+type held struct {
+	line string
+	step string // what the operator runs about it, for the push's body
+}
+
+func (h *held) Error() string { return h.line }
+
+// gate is the self-update's check of the binary built for t, before the
+// swap: the new binary loads this box's config (`config check`); a
+// rejected config holds the update (held).
+func (r *routineSet) gate(dir string, t selfupdate.Target) selfupdate.Gate {
+	return func(built string) error {
+		pre := []string{}
+		if p := r.d.Cfg.Path(); p != "" {
+			pre = append(pre, "--config", p)
+		}
+		if out, err := r.runBuilt(built, append(pre, "config", "check")...); err != nil {
+			return &held{line: fmt.Sprintf("update to %s: config check failed: %s; keeping this binary", selfupdate.Label(dir, t.Commit), lastLine(out, err)),
+				step: "In a terminal on " + r.d.Host + ": bmesh update shows the same refusal; fix what it names, then run it again."}
+		}
+		return nil
+	}
+}
+
+// runBuilt runs the built binary with args, its stdout returned.
+func (r *routineSet) runBuilt(bin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(r.ctx, gateTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.WaitDelay = 5 * time.Second
+	var errb strings.Builder
+	cmd.Stderr = &errb
+	out, err := cmd.Output()
+	if err != nil {
+		return errb.String(), err
+	}
+	return string(out), nil
+}
+
+// lastLine is the last line of a failed run's stderr, without bmesh's
+// prefix, else the error.
+func lastLine(out string, err error) string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if l := strings.TrimSpace(lines[len(lines)-1]); l != "" {
+		return strings.TrimPrefix(strings.TrimPrefix(l, "bmesh: "), "config check failed: ")
+	}
+	return err.Error()
+}
+
+// hold logs and pushes a held update once per target (the body its line,
+// then what to run), and leaves it as the notice for this box's sessions.
+func (r *routineSet) hold(h *held) {
+	d := r.d
+	d.Log.Warn("update: " + h.line)
+	d.writeNotice("bmesh: " + h.line)
+	if d.Cfg.Notify.Ntfy != "" || d.Cfg.Notify.Command != "" {
+		ctx, cancel := r.settleCtx()
+		defer cancel()
+		if err := deliver(ctx, d, notify.Headers{Title: notify.Title("⏳", "Update waits", d.Host)}, strings.TrimSpace(h.line+". "+h.step)); err != nil {
+			d.Log.Warn("update: push held update", "err", err)
+		}
+	}
 }

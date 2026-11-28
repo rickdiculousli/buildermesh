@@ -3,7 +3,6 @@ package spec
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -229,34 +228,6 @@ func TestVerifiedLine(t *testing.T) {
 	}
 	if _, err := VerifiedLine(nil); !errors.Is(err, ErrNoResults) {
 		t.Fatalf("empty: %v", err)
-	}
-}
-
-func TestCheckDoneParsesVerified(t *testing.T) {
-	repo := newRepo(t)
-	dir := filepath.Join(repo, "docs", "proposals")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	meshtest.Git(t, repo, "commit", "--allow-empty", "-m", "work")
-	merged := revParse(t, repo, "HEAD")
-	write := func(verified string) {
-		text := "---\nid: 12\nstatus: done\nmerged: " + merged + "\nverified: " + verified + "\n---\n"
-		if err := os.WriteFile(filepath.Join(dir, "012-thing.md"), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		meshtest.Git(t, repo, "add", "-A")
-		meshtest.Git(t, repo, "commit", "-m", "spec")
-		meshtest.Git(t, repo, "push", "origin", "main")
-	}
-	write("verify ok t:3f2a9c1e")
-	d, err := CheckDone(repo, glob, "012")
-	if err != nil || !d.OK || len(d.Verified) != 1 || d.Verified[0].Tree8 != "3f2a9c1e" {
-		t.Fatalf("%+v %v", d, err)
-	}
-	write("verify sure t:3f2a9c1e")
-	if _, err := CheckDone(repo, glob, "012"); err == nil || !strings.Contains(err.Error(), "verified") {
-		t.Fatalf("bad verified: %v", err)
 	}
 }
 

@@ -22,7 +22,6 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/gitwork"
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
-	"github.com/rickdiculousli/buildermesh/internal/upgrade"
 )
 
 // Exit codes.
@@ -97,14 +96,10 @@ commands:
                                            session ec03a02c): <advice>; every other command on a session's main
                                            thread ends with one stderr line when its context crosses a [context]
                                            nudge it hasn't heard, or drops (a compaction)
-  audit [<path> | --session <id>] [--json]
-                                           what a Claude Code session (this one, a node's, or --session's) read
-                                           and did per request: its replies' first lines as written, the rung its
-                                           actions imply, what it read before it acted
   usage [<path> | --session <id>] [--since D] [--repo R] [--calls] [--json]
                                            token use every box put on the mesh, per agent (most read first), or
-                                           one agent's: read by kind, main and subagents, a coordinator's design
-                                           and exec, its context; --calls one line per model call
+                                           one agent's: read by kind, main and subagents, its context; --calls
+                                           one line per model call
   started|progress|blocked|ask [--text T]  report an event; print <event> <path> (started keeps the Claude Code
                                            session it ran from on the node's record)
   done --commit SHA [--text T]             report done (a lead's commit must be its landing on main, its trailers
@@ -194,24 +189,16 @@ commands:
   version                                  print this binary's commit: <rev8> <time> [modified], or unknown;
                                            <release> (<rev8> <time>) when built at or past a release tag; a
                                            tagged module install prints its release alone
-  update [--repo R] [--latest] [--answer KEY=VALUE]... [--defaults] [--apply [--yes]]
-                                           build what [update] track follows on R's main (the newest vX.Y.Z tag,
+  update [--repo R] [--latest]             build what [update] track follows on R's main (the newest vX.Y.Z tag,
                                            or the code head; --latest: the code head this once) over this binary
                                            (default [update] repo, else the row this binary's module is from;
                                            with none, go install it from the module), keeping it as bmesh.prev;
-                                           the new binary first checks the config and answers the upgrade notes'
-                                           asks (refused: the old binary kept), and after the swap runs their
-                                           steps (--apply; --yes for the ones that ask first); print <old> -> <new>
-                                           (v0.1.0 -> v0.2.0), up to date (resuming a walk left unfinished, or
-                                           one pending), or ahead of <release>, up to date (never back); then the
-                                           restart this box's daemon needs, and the hub's when it runs older
-  update --plan [--json]                   the upgrade walk to the target (asks with their defaults, steps) and
-                                           the config check; changes nothing
-  update --walk --from REV [--to REV] [--dir D] [--before-swap] [...]
-                                           walk the notes from REV to this binary with it (what update runs on
-                                           the new binary; --before-swap: config check and asks only)
-  update --notice                          print the daemon's behind-main notice (<state dir>/update.txt), and
-                                           upgrade notes pending, if any
+                                           the new binary checks the config first (refused: the old binary kept)
+                                           and writes the plugin it carries after the swap; print <old> -> <new>
+                                           (v0.1.0 -> v0.2.0), up to date, or ahead of <release>, up to date
+                                           (never back); then the restart this box's daemon needs, and the hub's
+                                           when it runs older
+  update --notice                          print the daemon's behind-main notice (<state dir>/update.txt)
   plugin                                   print the plugin dir (<state dir>/plugin), the bmesh that wrote it and
                                            whether Claude Code reads it
   plugin --install                         write the plugin this binary carries to its dir, then point Claude
@@ -243,14 +230,11 @@ commands:
   lock-lease release <key>                 give back a held lease
   lock-lease run <slot> [--ttl D] -- <cmd...>
                                            hold a lease while a command runs; exit with its code
-  run [--timeout D] [--no-stall] -- <cmd...>
-                                           run a long command with a checkup every 2m; end it once it stalls (exit 5)
   routine list [--json]                    the repo's kinds with their instances and queue depth
   routine status [<kind>] [--json]         a kind's (or every kind's) instances with state and model
-  routine queue <kind> [--commit C] [--model M] [--effort E] [--go] [--rerun] [--again] [--text T] [-- args...]
+  routine queue <kind> [--commit C] [--model M] [--effort E] [--rerun] [--again] [--text T] [-- args...]
                                            queue a job (a deterministic kind answers from a recorded result; a
                                            review for a branch that has one is refused without --again)
-  routine go <kind>                        tell the kind's instances to start on waiting jobs
   routine wait <job id> [--timeout D]      wait for a job's reply; print its output, exit 0 ok / 1 fail / 5 timeout
   routine run <kind> [--commit HEAD] [--model M] [--effort E] [--here] [--rerun] [--text T] [-- args...]
                                            run a kind on this worktree's HEAD (its tree clean) and record its
@@ -296,7 +280,6 @@ type app struct {
 	cfg            *config.Config
 	client         *mesh.Client
 	hint           string // the revision hint, printed once after the command's output
-	pending        bool   // a command run at a terminal names upgrade notes still to walk, last
 	measure        bool   // the command ends with this session's context line when it is owed one (094)
 	self           string // the node identity resolved from this checkout, "" before or without one
 }
@@ -313,11 +296,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	code := a.report(a.dispatch(args))
 	if a.hint != "" {
 		fmt.Fprintln(stderr, a.hint)
-	}
-	if a.pending && interactive(stdin) {
-		if line := upgrade.Pending(config.StateDir(), buildVersion().Release); line != "" {
-			fmt.Fprintln(stderr, "bmesh: "+line)
-		}
 	}
 	if a.measure {
 		if line := a.contextLine(); line != "" {
@@ -362,8 +340,6 @@ func (a *app) dispatch(args []string) error {
 		return fail(exitUsage, "")
 	}
 	cmd, rest := rest[0], rest[1:]
-	// update walks them, and init, help and version stay quiet.
-	a.pending = !slices.Contains([]string{"init", "help", "version", "update", "serve"}, cmd)
 	// hosts --here runs from a session hook: it reads one file and never
 	// sets the box up or refuses, so a session on a box without bmesh set
 	// up opens as silently as one with [hosts] off.
@@ -387,8 +363,6 @@ func (a *app) dispatch(args []string) error {
 		return a.cmdWhoami(rest)
 	case "context":
 		return a.cmdContext(rest)
-	case "audit":
-		return a.cmdAudit(rest)
 	case "usage":
 		return a.cmdUsage(rest)
 	case "started", "progress", "blocked", "ask", "done":
@@ -435,8 +409,6 @@ func (a *app) dispatch(args []string) error {
 		return a.cmdResult(rest)
 	case "lock-lease":
 		return a.cmdLease(rest)
-	case "run":
-		return a.cmdRun(rest)
 	case "routine":
 		return a.cmdRoutine(rest)
 	case "spec":

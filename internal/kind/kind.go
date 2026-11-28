@@ -38,22 +38,18 @@ var trailingComment = regexp.MustCompile(`(^|\s)#`)
 
 // Kind is a parsed kind file; Name is the file name without .toml.
 type Kind struct {
-	Name           string
-	Mode           string // inline | fresh | pooled
-	OS             string // the GOOS a box needs to run it; "" = any box
-	Deterministic  bool
-	Slots          []string
-	Timeout        time.Duration
-	Command        string
-	Model          string
-	Models         []string
-	Prompt         string
-	Allow          []string
-	Pool           int
-	BatchIdle      time.Duration
-	RecycleIdle    time.Duration
-	RecycleUses    int
-	RecycleContext int
+	Name          string
+	Mode          string // inline | fresh
+	OS            string // the GOOS a box needs to run it; "" = any box
+	Deterministic bool
+	Slots         []string
+	Timeout       time.Duration
+	Command       string
+	Model         string
+	Models        []string
+	Prompt        string
+	Allow         []string
+	Pool          int // fresh runs of the kind at once on a box
 }
 
 // ModelsList is [Model] when Model is set, else Models.
@@ -82,21 +78,17 @@ func (d *duration) UnmarshalText(b []byte) error {
 }
 
 type kindFile struct {
-	Mode           string
-	OS             string
-	Deterministic  bool
-	Slots          []string
-	Timeout        duration
-	Command        string
-	Model          string
-	Models         []string
-	Prompt         string
-	Allow          []string
-	Pool           int
-	BatchIdle      duration `toml:"batch_idle"`
-	RecycleUses    int      `toml:"recycle_uses"`
-	RecycleContext int      `toml:"recycle_context"`
-	RecycleIdle    duration `toml:"recycle_idle"`
+	Mode          string
+	OS            string
+	Deterministic bool
+	Slots         []string
+	Timeout       duration
+	Command       string
+	Model         string
+	Models        []string
+	Prompt        string
+	Allow         []string
+	Pool          int
 }
 
 // Parse decodes a kind file's text over the defaults and validates it.
@@ -104,15 +96,7 @@ func Parse(name string, data []byte) (Kind, error) {
 	if !NameRE.MatchString(name) {
 		return Kind{}, fmt.Errorf("kind name %q: want lowercase letters, digits and hyphens", name)
 	}
-	f := kindFile{
-		Mode:           "pooled",
-		Timeout:        duration(20 * time.Minute),
-		Pool:           1,
-		BatchIdle:      duration(30 * time.Second),
-		RecycleUses:    20,
-		RecycleContext: 120000,
-		RecycleIdle:    duration(55 * time.Minute),
-	}
+	f := kindFile{Mode: "fresh", Timeout: duration(20 * time.Minute), Pool: 1}
 	md, err := toml.Decode(string(data), &f)
 	if err != nil {
 		return Kind{}, fmt.Errorf("kind %s: %w", name, err)
@@ -121,15 +105,18 @@ func Parse(name string, data []byte) (Kind, error) {
 		return Kind{}, fmt.Errorf("kind %s: unknown key %s", name, un[0])
 	}
 	switch f.Mode {
-	case "inline", "fresh", "pooled":
+	case "pooled":
+		// shortcut: a kind file from before fresh-only routines reads as fresh; drop once no repo's kind files say pooled.
+		f.Mode = "fresh"
+	case "inline", "fresh":
 	default:
-		return Kind{}, fmt.Errorf("kind %s: mode %q: want inline, fresh or pooled", name, f.Mode)
+		return Kind{}, fmt.Errorf("kind %s: mode %q: want inline or fresh", name, f.Mode)
 	}
 	switch {
 	case f.OS != "" && f.OS != "darwin" && f.OS != "linux" && f.OS != "windows":
 		return Kind{}, fmt.Errorf("kind %s: os %q: want darwin, linux or windows (macOS is darwin)", name, f.OS)
 	case f.OS != "" && f.Mode == "inline":
-		return Kind{}, fmt.Errorf("kind %s: os is for fresh and pooled kinds; an inline kind runs in the requester's worktree", name)
+		return Kind{}, fmt.Errorf("kind %s: os is for fresh kinds; an inline kind runs in the requester's worktree", name)
 	}
 	f.Command = strings.TrimRight(f.Command, " \t\r\n;")
 	if lines := strings.Split(f.Command, "\n"); trailingComment.MatchString(lines[len(lines)-1]) {
@@ -158,8 +145,7 @@ func Parse(name string, data []byte) (Kind, error) {
 	return Kind{
 		Name: name, Mode: f.Mode, OS: f.OS, Deterministic: f.Deterministic, Slots: f.Slots,
 		Timeout: time.Duration(f.Timeout), Command: f.Command, Model: f.Model, Models: f.Models,
-		Prompt: f.Prompt, Allow: f.Allow, Pool: f.Pool, BatchIdle: time.Duration(f.BatchIdle),
-		RecycleIdle: time.Duration(f.RecycleIdle), RecycleUses: f.RecycleUses, RecycleContext: f.RecycleContext,
+		Prompt: f.Prompt, Allow: f.Allow, Pool: f.Pool,
 	}, nil
 }
 

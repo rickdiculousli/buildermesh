@@ -171,7 +171,7 @@ func Notice(dir, own, ref string, t Target, code []string) (string, error) {
 
 // Landed is the specs landed in revs (a git revision range, or a commit
 // and its history), oldest first, each once: a commit's `Spec: NNN`
-// trailer, or an old `NNN: done at <sha8>` subject (Legacy).
+// trailer.
 func Landed(dir, revs string) ([]spec.Landing, error) {
 	return spec.Landings(context.Background(), dir, revs)
 }

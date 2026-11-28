@@ -9,7 +9,6 @@ import (
 
 	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
-	"github.com/rickdiculousli/buildermesh/internal/upgrade"
 )
 
 // CanRestart is the word a daemon's started event carries in can when it
@@ -26,8 +25,7 @@ func historyRepo(d Deps) string {
 }
 
 // restartsItself reports whether the routine loop's swap check
-// (checkSwapped) can run: routines run, with a state dir for the lock and
-// the walk record, a binary of known revision to restart, a restart that
+// (checkSwapped) can run: routines run, with a state dir for the lock, a binary of known revision to restart, a restart that
 // starts the new binary (an exec, or `serve --restart` on Windows) and
 // history to judge newer by.
 func restartsItself(d Deps) bool {
@@ -69,7 +67,7 @@ type swapCheck struct {
 	exe      fileStamp // the binary at Exe when its version was last read
 	rev      string    // what that version named (selfupdate.Installed)
 	fetched  string    // the revision the upstream was last fetched for
-	heldAt   string    // the binary, walk record and config a refusal was said for
+	heldAt   string    // the binary and config a refusal was said for
 	heldLine string    // that refusal, kept as the notice while it stands
 }
 
@@ -88,9 +86,8 @@ func (d *Deps) configStamp() [2]fileStamp {
 // checkout, else the upstream, fetched once per binary that it lacks),
 // contains this daemon's and is another commit. Its version is read only
 // when the file changed. It waits while `bmesh update` holds update.lock,
-// and refuses a binary whose walk is pending or whose config check fails,
-// saying so once (hold) and again only when the binary, the walk record
-// or the config changes. A restart drains first, as the self-update does; it reports
+// and refuses a binary whose config check fails, saying so once (hold) and
+// again only when the binary or the config changes. A restart drains first, as the self-update does; it reports
 // whether it restarted.
 func (r *routineSet) checkSwapped(dir string) bool {
 	d, s := r.d, &r.swap
@@ -129,32 +126,22 @@ func (r *routineSet) checkSwapped(dir string) bool {
 		return false
 	}
 	if !ok {
-		return false // bmesh update is still swapping or walking
+		return false // bmesh update is still swapping
 	}
 	defer unlock()
 	label := selfupdate.Label(dir, next)
-	key := fmt.Sprint(s.exe, stampOf(upgrade.InstalledPath(d.StateDir)), d.configStamp())
+	key := fmt.Sprint(s.exe, d.configStamp())
 	if key == s.heldAt {
 		d.writeNotice("bmesh: " + s.heldLine)
 		return false
 	}
-	why, step := "", ""
-	if line := upgrade.Pending(d.StateDir, selfupdate.Describe(dir, next)); line != "" {
-		why = "its walk is unfinished (" + line + ")"
-		step = "In a terminal on " + d.Host + ": bmesh update, which finishes the walk."
-	} else {
-		pre := []string{}
-		if p := d.Cfg.Path(); p != "" {
-			pre = append(pre, "--config", p)
-		}
-		if out, err := r.runBuilt(d.Exe, append(pre, "config", "check")...); err != nil {
-			why = "its config check failed: " + lastLine(out, err)
-			step = "Fix what it names in " + d.Host + "'s config: the daemon checks again when the config changes."
-		}
+	pre := []string{}
+	if p := d.Cfg.Path(); p != "" {
+		pre = append(pre, "--config", p)
 	}
-	if why != "" {
-		s.heldAt, s.heldLine = key, fmt.Sprintf("%s is at %s but %s; not restarting onto it", label, d.Exe, why)
-		r.hold(&held{line: s.heldLine, step: step})
+	if out, err := r.runBuilt(d.Exe, append(pre, "config", "check")...); err != nil {
+		s.heldAt, s.heldLine = key, fmt.Sprintf("%s is at %s but its config check failed: %s; not restarting onto it", label, d.Exe, lastLine(out, err))
+		r.hold(&held{line: s.heldLine, step: "Fix what it names in " + d.Host + "'s config: the daemon checks again when the config changes."})
 		return false
 	}
 	if s.heldLine != "" {
