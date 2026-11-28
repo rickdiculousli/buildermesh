@@ -45,8 +45,20 @@ The counters are counted from rows still inside the hub's retention, so a retent
 
 No scraper: Grafana's SQLite data source ([`frser-sqlite-datasource`](https://grafana.com/grafana/plugins/frser-sqlite-datasource/)) opens the hub's database read-only.
 
+> **Run Grafana on the hub's own host, or read a snapshot.** `hub.db` runs in WAL mode, and every reader of a live WAL database shares the writer's `hub.db-shm` as memory mapped on one host. A reader on another kernel can't share it: that includes Grafana in Docker Desktop on macOS or Windows (its containers run in a VM that reaches your files through file sharing), a network mount, or another box. Such a reader can read torn pages or corrupt the live database even with `mode=ro`. So pick one:
+>
+> - **Live:** Grafana running natively on the hub's box, or in Docker on a Linux hub with the state directory bind-mounted (same kernel). Follow steps 1–3 below.
+> - **Snapshot:** anywhere else, snapshot the database on the hub's box with SQLite's online backup, which is safe while the hub writes, and point Grafana at the copy opened `immutable=1`. For example, every five minutes from cron:
+>
+>   ```sh
+>   sqlite3 "<state dir>/hub.db" ".backup '<snapshots>/hub-snapshot.tmp'" &&
+>     mv "<snapshots>/hub-snapshot.tmp" "<snapshots>/hub-snapshot.db"
+>   ```
+>
+>   The data source path is then `file:<snapshots>/hub-snapshot.db?immutable=1`, and `<snapshots>` can be mounted `:ro`. The copy has no WAL, so it needs no `-shm`; the `mv` swaps it in whole, so Grafana never reads half a copy.
+
 1. Install the plugin: `grafana cli plugins install frser-sqlite-datasource` (or `GF_INSTALL_PLUGINS=frser-sqlite-datasource` in Docker).
-2. Give Grafana the hub's state directory (the one holding `hub.db`). The database runs in WAL mode, so SQLite needs to reach `hub.db-wal` and `hub.db-shm` beside it: mount the directory, not the file, and don't mount it `:ro`.
+2. Give Grafana the hub's state directory (the one holding `hub.db`), on the same host as the hub. The database runs in WAL mode, so SQLite needs to reach `hub.db-wal` and `hub.db-shm` beside it: mount the directory, not the file, and don't mount it `:ro`.
 3. Add the data source with path `file:<state dir>/hub.db?mode=ro`. `mode=ro` keeps Grafana from writing; the hub stays the database's only writer.
 
 Times in `hub.db` are unix seconds. Set each query's **Time formatted columns** to `time`. Example queries:

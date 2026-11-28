@@ -16,6 +16,7 @@ var migrations = []struct {
 	{1, schemaV1},
 	{2, schemaV2},
 	{3, schemaV3},
+	{4, schemaV4},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
@@ -270,4 +271,10 @@ CREATE INDEX events_kind ON events(kind, seq);
 // cannot run, so the queue never offers it to them again.
 const schemaV3 = `
 ALTER TABLE jobs ADD COLUMN declined_json TEXT NOT NULL DEFAULT '[]';
+`
+
+// schemaV4 keeps, per approval, the approval key's signature of what an
+// approved level approval moves to, which a secure box checks itself.
+const schemaV4 = `
+ALTER TABLE approvals ADD COLUMN sig TEXT NOT NULL DEFAULT '';
 `

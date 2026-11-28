@@ -245,7 +245,7 @@ func (r *T3) send(ctx context.Context, thread, text, key string) error {
 	}
 	id := sendRequestID(thread, text, r.now())
 	if key != "" {
-		id = keyedRequestID(thread, key)
+		id = keyedRequestID(thread, key, text)
 	}
 	return r.call(ctx, "t3_thread_send", map[string]any{"threadId": thread, "message": text, "mode": "queue",
 		"clientRequestId": id}, nil)
@@ -257,10 +257,11 @@ func sendRequestID(thread, text string, now time.Time) string {
 	return "bmesh-" + hex.EncodeToString(sum[:])
 }
 
-// keyedRequestID is bmesh-<sha256(thread, key)>: the same on every retry of
-// one send, whatever the clock says.
-func keyedRequestID(thread, key string) string {
-	sum := sha256.Sum256([]byte(thread + "\x00" + key))
+// keyedRequestID is bmesh-<sha256(thread, key, text)>: the same on every
+// retry of one send, whatever the clock says; the text keeps a key reused
+// for another message (a recreated hub's inbox ids restarting at 1) apart.
+func keyedRequestID(thread, key, text string) string {
+	sum := sha256.Sum256([]byte(thread + "\x00" + key + "\x00" + text))
 	return "bmesh-" + hex.EncodeToString(sum[:])
 }
 

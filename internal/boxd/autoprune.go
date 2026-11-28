@@ -26,7 +26,9 @@ func (d *Daemon) prunePass(ctx context.Context, _ bool, _ []string) {
 // done (past PruneAfter unless now) or gone from the hub, then forgets it
 // here and on the hub. Only clean, merged worktrees inside WorktreesRoot of
 // registry checkouts go; anything else is kept and named. only, when set,
-// is the one session to look at.
+// is the one session to look at. A session gone from the hub (its database
+// recreated, or the node forgotten) goes only once its runner says no turn
+// is running, and never on now unless only names it.
 func (d *Daemon) prune(ctx context.Context, now bool, only string) ([]string, error) {
 	locals, err := d.local.List()
 	allowed := d.repoPaths()
@@ -41,6 +43,8 @@ func (d *Daemon) prune(ctx context.Context, now bool, only string) ([]string, er
 		case gerr != nil && !gone:
 			continue
 		case !gone && (n.Host != d.cfg.BoxName || n.State != store.Done):
+			continue
+		case gone && (now && only != ln.Path || d.sessionLive(ctx, ln)):
 			continue
 		}
 		since := n.StateAt
@@ -70,6 +74,16 @@ func (d *Daemon) prune(ctx context.Context, now bool, only string) ([]string, er
 		lines = append(lines, "forgot "+ln.Path)
 	}
 	return lines, err
+}
+
+// sessionLive: the runner may still be running ln's session (it says so,
+// or it can't say).
+func (d *Daemon) sessionLive(ctx context.Context, ln LocalNode) bool {
+	if d.cfg.Runner == nil || ln.RunnerThread == "" {
+		return false
+	}
+	st, err := d.cfg.Runner.Status(ctx, ln.RunnerThread)
+	return err != nil || st.Known && st.Running
 }
 
 // forgetSession drops what this daemon and its runner keep about a session

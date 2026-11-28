@@ -131,12 +131,12 @@ func TestEventsCommitWithTheirWrite(t *testing.T) {
 	// An approval applies its repo edit with its events, or none of it.
 	a, err := s.CreateApproval(ctx, Approval{Box: "mac", Kind: "repo_edit", Target: "t"}, ev)
 	must(t, err)
-	wantErr(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, &RepoWrite{Put: &Repo{Name: "t"}}, ev), ErrInvalid)
+	wantErr(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, "", &RepoWrite{Put: &Repo{Name: "t"}}, ev), ErrInvalid)
 	if got, _ := s.GetApproval(ctx, a.ID); got.Status != ApprovalPending || count() != 4 {
 		t.Fatalf("failed apply settled the approval: %+v, %d events", got, count())
 	}
-	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, &RepoWrite{Put: &Repo{Name: "t", Path: "~/t", Mode: "ship"}}, ev, ev))
-	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, &RepoWrite{Delete: "t"}, ev))
+	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, "", &RepoWrite{Put: &Repo{Name: "t", Path: "~/t", Mode: "ship"}}, ev, ev))
+	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, "", &RepoWrite{Delete: "t"}, ev))
 	if _, err := s.GetRepo(ctx, "t"); err != nil || count() != 6 {
 		t.Fatalf("approved edit: %v, %d events (a repeat must apply and append nothing)", err, count())
 	}

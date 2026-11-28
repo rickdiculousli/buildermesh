@@ -70,10 +70,12 @@ func (d *Daemon) routinePass(ctx context.Context, all bool, names []string) {
 }
 
 // execRoutine runs one routine job: the repo fetched now (never on idle),
-// the kind as committed at the job's commit, a recorded result reused for
-// a deterministic kind, else a fresh detached worktree at the commit, the
-// kind's command (or model) under its timeout, and the result recorded
-// under this box's name. A job this box can't run but another may (no
+// the kind as committed on origin/main (never the job's commit, which is
+// what is under test and may rewrite its own command), a recorded result
+// reused for a deterministic kind, else a fresh detached worktree at the
+// commit, the kind's command (or model) under its timeout with none of
+// this daemon's BMESH_* variables, and the result recorded under this
+// box's name. A job this box can't run but another may (no
 // checkout here, the kind's OS another) goes back to its queue.
 func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.JobStatus, string, string) {
 	fail := func(format string, a ...any) (store.JobStatus, string, string) {
@@ -118,7 +120,7 @@ func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.
 	if j.TreeHash != "" && j.TreeHash != tree {
 		return fail("commit %s has tree %s, not the job's %s", j.CommitSHA, tree, j.TreeHash)
 	}
-	kc, err := kind.LoadAt(dir, j.CommitSHA, k)
+	kc, err := kind.LoadAt(dir, "refs/remotes/origin/main", k)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -161,7 +163,7 @@ func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.
 	} else {
 		inst = instance.NewCommand(kc)
 	}
-	rep := inst.Run(ctx, instance.Job{ID: j.ID, Kind: k, Commit: j.CommitSHA, Tree: tree, From: d.actor(), Reply: j.Requester, Args: p.Args, Dir: wt})
+	rep := inst.Run(ctx, instance.Job{ID: j.ID, Kind: k, Commit: j.CommitSHA, Tree: tree, From: d.actor(), Reply: j.Requester, Args: p.Args, Dir: wt, Clean: true})
 	if !rep.Judged {
 		return store.JobFail, rep.Unjudged(), ""
 	}

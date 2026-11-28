@@ -1,6 +1,7 @@
 package store
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -57,4 +58,26 @@ func TestLastEventSeq(t *testing.T) {
 			t.Fatalf("after pruning: %d %v", n, err)
 		}
 	})
+}
+
+// Dir resolves a row's path on a box the one way every reader of it does:
+// ~, ~/ and ~\ and a relative path under home, an absolute one as is.
+func TestRepoDir(t *testing.T) {
+	t.Parallel()
+	home := filepath.Join(string(filepath.Separator)+"home", "rick")
+	for path, want := range map[string]string{
+		"":              "",
+		"~":             home,
+		"~/repos/app":   filepath.Join(home, "repos", "app"),
+		`~\repos\app`:   filepath.Join(home, `repos\app`),
+		"repos/app":     filepath.Join(home, "repos", "app"),
+		"repos/../app/": filepath.Join(home, "app"),
+	} {
+		if got := (Repo{Path: path}).Dir(home); got != want {
+			t.Errorf("Dir(%q) = %q, want %q", path, got, want)
+		}
+	}
+	if abs, _ := filepath.Abs(filepath.Join("srv", "app")); (Repo{Path: abs}).Dir(home) != abs {
+		t.Errorf("an absolute path moved")
+	}
 }

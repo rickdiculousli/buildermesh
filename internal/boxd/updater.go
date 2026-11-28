@@ -71,7 +71,7 @@ func installedRevision(ctx context.Context, exe string) string { return selfupda
 // any other writes update.txt for its sessions' SessionStart hook.
 func (d *Daemon) updateLoop(ctx context.Context) {
 	stamp := d.exeStamp
-	tried := ""
+	var tried updateTry
 	tk := time.NewTicker(d.cfg.UpdateEvery)
 	defer tk.Stop()
 	for {
@@ -88,6 +88,17 @@ func (d *Daemon) updateLoop(ctx context.Context) {
 		}
 	}
 }
+
+// updateTry is the target an install last failed for: how many times in a
+// row, and when it may be tried again.
+type updateTry struct {
+	target string
+	fails  int
+	next   time.Time
+}
+
+// maxUpdateWait caps the wait between tries of one failing target.
+const maxUpdateWait = 6 * time.Hour
 
 // fileStamp is what a swap is noticed by: the binary's mtime and size.
 type fileStamp struct {
@@ -125,8 +136,10 @@ func (d *Daemon) swappedIn(ctx context.Context, stamp *fileStamp) bool {
 }
 
 // checkUpdate asks the Updater once; ok is true when it swapped a new
-// binary in. Each target is tried once.
-func (d *Daemon) checkUpdate(ctx context.Context, tried *string) (string, bool) {
+// binary in. A target whose install failed is tried again after
+// UpdateEvery, doubling with each failure in a row up to maxUpdateWait, so
+// one blip (a network drop mid-build) never strands this box on its binary.
+func (d *Daemon) checkUpdate(ctx context.Context, tried *updateTry) (string, bool) {
 	u := d.cfg.Updater
 	if u == nil {
 		return "", false
@@ -144,10 +157,9 @@ func (d *Daemon) checkUpdate(ctx context.Context, tried *string) (string, bool) 
 		}
 		return "", false
 	}
-	if target == *tried {
+	if target == tried.target && d.cfg.Now().Before(tried.next) {
 		return "", false
 	}
-	*tried = target
 	unlock, err := selfupdate.LockUpdate(d.cfg.StateDir)
 	if err != nil {
 		d.log.Warn("update: lock", "err", err)
@@ -156,7 +168,13 @@ func (d *Daemon) checkUpdate(ctx context.Context, tried *string) (string, bool) 
 	err = u.Install(ctx, target, d.gate(ctx))
 	unlock()
 	if err != nil {
-		d.log.Warn("update: keeping this binary", "target", selfupdate.Short(target), "err", err)
+		if target != tried.target {
+			*tried = updateTry{target: target}
+		}
+		tried.fails++
+		wait := min(d.cfg.UpdateEvery<<min(tried.fails-1, 16), maxUpdateWait)
+		tried.next = d.cfg.Now().Add(wait)
+		d.log.Warn("update: keeping this binary", "target", selfupdate.Short(target), "err", err, "retry_in", wait)
 		_ = selfupdate.WriteNotice(d.cfg.StateDir, notice)
 		return "", false
 	}

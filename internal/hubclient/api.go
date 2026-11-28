@@ -408,6 +408,20 @@ func (c *Client) ResolveApproval(ctx context.Context, id string, status store.Ap
 	return err
 }
 
+// ApproveLevel approves level approval a, signing what it moves to with
+// approvalPriv, the box's approval key (auth.SignLevelApproval), so the
+// secure box can check the human approved it whatever the hub's database
+// says.
+func (c *Client) ApproveLevel(ctx context.Context, a store.Approval, approvalPriv ed25519.PrivateKey) error {
+	var lp hub.LevelApproval
+	if err := json.Unmarshal([]byte(a.PayloadJSON), &lp); err != nil || a.Kind != "level" || lp.SHA == "" {
+		return fmt.Errorf("approval %s is no level approval: %w", a.ID, ErrInvalid)
+	}
+	sig := auth.SignLevelApproval(approvalPriv, a.Box, a.ID, lp.Repo, lp.SHA)
+	_, err := c.do(ctx, "POST", "/v1/approvals/"+seg(a.ID)+"/resolve", nil, hub.ResolveRequest{Status: store.ApprovalApproved, Sig: sig}, nil)
+	return err
+}
+
 // AddFeedback records f from the caller and returns it with its seq.
 func (c *Client) AddFeedback(ctx context.Context, f store.Feedback) (store.Feedback, error) {
 	var out store.Feedback

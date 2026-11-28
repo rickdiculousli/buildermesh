@@ -37,8 +37,8 @@ func TestT3V2ConcurrentStatus(t *testing.T) {
 }
 
 // A keyed send is delivered once however many times it is retried, across
-// any minute boundary; another key is another message; no key is the
-// minute's id.
+// any minute boundary; another key, or another text under the same key, is
+// another message; no key is the minute's id.
 func TestT3V2SendWithKeyAcrossMinutes(t *testing.T) {
 	t.Parallel()
 	r, fake, _ := v2Setup(t, "auto", "auto")
@@ -68,8 +68,13 @@ func TestT3V2SendWithKeyAcrossMinutes(t *testing.T) {
 	if err := SendKeyed(context.Background(), r, "mcp:t", "hello", "inbox-1"); err != nil {
 		t.Fatal(err)
 	}
-	if s := sends(); len(s) != 1 || s[0].ClientRequestID != keyedRequestID("mcp:t", "inbox-1") {
+	if s := sends(); len(s) != 1 || s[0].ClientRequestID != keyedRequestID("mcp:t", "inbox-1", "hello") {
 		t.Fatalf("sends %+v", s)
+	}
+	idle()
+	// A recreated hub reuses inbox ids: the same key for another message is another send.
+	if err := r.SendWithKey(context.Background(), "mcp:t", "goodbye", "inbox-1"); err != nil {
+		t.Fatal(err)
 	}
 	idle()
 	if err := r.SendWithKey(context.Background(), "mcp:t", "hello", "inbox-2"); err != nil {
@@ -80,7 +85,8 @@ func TestT3V2SendWithKeyAcrossMinutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := sends()
-	if len(s) != 3 || s[1].ClientRequestID != keyedRequestID("mcp:t", "inbox-2") || s[2].ClientRequestID != sendRequestID("mcp:t", "hello", r.now()) {
+	if len(s) != 4 || s[1].ClientRequestID != keyedRequestID("mcp:t", "inbox-1", "goodbye") ||
+		s[2].ClientRequestID != keyedRequestID("mcp:t", "inbox-2", "hello") || s[3].ClientRequestID != sendRequestID("mcp:t", "hello", r.now()) {
 		t.Fatalf("sends %+v", s)
 	}
 }

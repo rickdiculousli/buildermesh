@@ -158,7 +158,7 @@ func (d *Daemon) scaffoldRepo(ctx context.Context, r store.Repo) (rec ScaffoldRe
 			return rec, errors.New(rec.Failed)
 		}
 	}
-	release, err := d.holdLease(ctx, "land."+r.Name)
+	ctx, release, err := d.holdLease(ctx, "land."+r.Name)
 	if err != nil {
 		return rec, err
 	}
@@ -166,8 +166,10 @@ func (d *Daemon) scaffoldRepo(ctx context.Context, r store.Repo) (rec ScaffoldRe
 	if _, err := git(ctx, wt, "push", "--quiet", "origin", "HEAD:refs/heads/main"); err != nil {
 		return rec, err
 	}
+	ctx = context.WithoutCancel(ctx) // pushed: recorded whatever the lease does now
 	rec.Commit, _ = git(ctx, wt, "rev-parse", "HEAD")
-	d.recordLocalCommit(r.Name, rec.Commit)
+	base, _ := git(ctx, wt, "rev-parse", "HEAD^") // the worktree's one commit sits on origin/main as fetched
+	d.recordLocalPush(r.Name, base, rec.Commit)
 	d.log.Info("scaffold: pushed "+msg, "commit", rec.Commit, "files", strings.Join(written, " "))
 	d.announceLanded(ctx, r.Name, rec.Commit)
 	return rec, nil
@@ -190,10 +192,11 @@ func (d *Daemon) runVerify(ctx context.Context, dir string, cmds []string) error
 
 // announceLanded tells the mesh repo's main moved to sha, from this box
 // itself, so every box levels it within seconds.
+// It is keyed by repo and sha, so a retry through a blip appends it once.
 func (d *Daemon) announceLanded(ctx context.Context, repo, sha string) {
-	_, err := d.hub.AppendEvent(ctx, hub.AppendEventRequest{Kind: "repo.landed", Text: repo + " " + sha,
-		PayloadJSON: mustJSON(map[string]string{"repo": repo, "sha": sha}), IdempotencyKey: "repo.landed:" + repo + ":" + sha})
-	if err != nil {
-		d.log.Warn("announce landed", "repo", repo, "sha", sha, "err", err)
-	}
+	d.retry(ctx, "announce landed "+repo+" "+sha, func(ctx context.Context) error {
+		_, err := d.hub.AppendEvent(ctx, hub.AppendEventRequest{Kind: "repo.landed", Text: repo + " " + sha,
+			PayloadJSON: mustJSON(map[string]string{"repo": repo, "sha": sha}), IdempotencyKey: "repo.landed:" + repo + ":" + sha})
+		return err
+	})
 }

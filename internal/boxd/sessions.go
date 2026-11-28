@@ -196,6 +196,9 @@ func (d *Daemon) startFixers(ctx context.Context) {
 		out, err := d.cfg.RPC.Execute(ctx, RPCRequest{Op: "fix", Repo: repo, Family: fam})
 		if err != nil {
 			d.log.Warn("sessions: start fixer", "family", fam, "err", err)
+			d.mu.Lock()
+			delete(d.fixing, fam) // the next pass tries again
+			d.mu.Unlock()
 			continue
 		}
 		d.log.Info("sessions: started fixer", "family", fam, "repo", repo, "out", cut(out, 200))

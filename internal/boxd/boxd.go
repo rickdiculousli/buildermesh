@@ -11,6 +11,7 @@ package boxd
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -47,6 +48,10 @@ type Config struct {
 	Hub     *hubclient.Client // signed as this box
 	BoxName string
 	BoxRole string // admin | worker | secure
+	// ApprovalPubKey is this box's own approval key, pinned here: a secure
+	// box moves a plugin-bearing checkout only on a level approval this key
+	// signed, whatever the hub says (nil: never).
+	ApprovalPubKey ed25519.PublicKey
 
 	StateDir      string
 	WorktreesRoot string // session worktrees; auto-prune removes only inside it
@@ -393,18 +398,7 @@ func (d *Daemon) restart(why string) bool {
 // repoPath is r's checkout on this box: ~ and a relative path resolve
 // against Home.
 func (d *Daemon) repoPath(r store.Repo) string {
-	p := r.Path
-	switch {
-	case p == "":
-		return ""
-	case p == "~":
-		p = d.cfg.Home
-	case strings.HasPrefix(p, "~/"), strings.HasPrefix(p, `~\`):
-		p = filepath.Join(d.cfg.Home, p[2:])
-	case !filepath.IsAbs(p):
-		p = filepath.Join(d.cfg.Home, p)
-	}
-	return filepath.Clean(p)
+	return r.Dir(d.cfg.Home)
 }
 
 // repoPaths is every registry repo's checkout path here, for containment.

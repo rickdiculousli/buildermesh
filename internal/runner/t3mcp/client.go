@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -83,9 +84,16 @@ type rpcMsg struct {
 // errSessionGone is a request under a session the server no longer has.
 var errSessionGone = errors.New("t3mcp: session expired")
 
+// sessionGoneRE is how MCP servers say a session id is not theirs ("Session
+// not found", "No valid session ID provided", "Invalid or missing session
+// ID"), and never a tool's own error that merely mentions a session, whose
+// retry could run the tool twice (a second t3_thread_launch).
+var sessionGoneRE = regexp.MustCompile(`(?i)\bsession (id )?(not found|expired|unknown)|` +
+	`\b(no valid|unknown|invalid|missing|expired)( or (invalid|missing))? (mcp[- ])?session([- ]id)?\b`)
+
 // sessionRefused reports whether a refusal of a request that carried a
-// session says the session is gone: a 404, or a 400 or JSON-RPC error whose
-// message names the session.
+// session says the session is gone: a 404, or a 400 or JSON-RPC error
+// whose message says so (sessionGoneRE).
 func sessionRefused(status int, msg string) bool {
 	if status == http.StatusNotFound {
 		return true
@@ -93,7 +101,7 @@ func sessionRefused(status int, msg string) bool {
 	if status != http.StatusBadRequest && status != http.StatusOK {
 		return false
 	}
-	return strings.Contains(strings.ToLower(msg), "session")
+	return sessionGoneRE.MatchString(msg)
 }
 
 // post sends one JSON-RPC message under session (none when "") and returns

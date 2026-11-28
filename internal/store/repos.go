@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
@@ -63,6 +65,23 @@ func (p Repo) Defaults() Repo {
 	p.CodeJSON, p.PluginsJSON, p.SetupInputsJSON = or(p.CodeJSON, "[]"), or(p.PluginsJSON, "[]"), or(p.SetupInputsJSON, "[]")
 	p.SetupTimeout = or(p.SetupTimeout, "10m")
 	return p
+}
+
+// Dir is p's checkout on a box whose home is home: ~ and a relative path
+// resolve against home, with / or \ after the ~; "" for no path.
+func (p Repo) Dir(home string) string {
+	d := p.Path
+	switch {
+	case d == "":
+		return ""
+	case d == "~":
+		d = home
+	case strings.HasPrefix(d, "~/"), strings.HasPrefix(d, `~\`):
+		d = filepath.Join(home, d[2:])
+	case !filepath.IsAbs(d):
+		d = filepath.Join(home, d)
+	}
+	return filepath.Clean(d)
 }
 
 func (s *Store) upsertRepo(ctx context.Context, q querier, p Repo) error {

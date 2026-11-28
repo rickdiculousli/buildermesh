@@ -23,15 +23,13 @@ type specJSON struct {
 
 const proposalsDir = "docs/proposals"
 
+// defaultRepoDir is p's checkout here, as the box daemon resolves it.
 func defaultRepoDir(p store.Repo) string {
-	if rest, ok := strings.CutPrefix(p.Path, "~/"); ok {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		return filepath.Join(home, rest)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
 	}
-	return p.Path
+	return p.Dir(home)
 }
 
 // frontmatter is the flat "key: value" lines between a file's opening

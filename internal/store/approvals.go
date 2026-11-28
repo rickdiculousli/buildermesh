@@ -27,17 +27,20 @@ type Approval struct {
 	Summary     string
 	PayloadJSON string
 	Status      ApprovalStatus
-	CreatedAt   time.Time
-	ResolvedAt  time.Time
+	// Sig is the approval key's signature the resolver attached (hex):
+	// for an approved level approval, auth.SignLevelApproval of it.
+	Sig        string
+	CreatedAt  time.Time
+	ResolvedAt time.Time
 }
 
-const approvalCols = `id, box, kind, target, summary, payload_json, status, created_at, resolved_at`
+const approvalCols = `id, box, kind, target, summary, payload_json, status, sig, created_at, resolved_at`
 
 func scanApproval(r scanner) (Approval, error) {
 	var a Approval
 	var created int64
 	var resolved sql.NullInt64
-	err := r.Scan(&a.ID, &a.Box, &a.Kind, &a.Target, &a.Summary, &a.PayloadJSON, &a.Status, &created, &resolved)
+	err := r.Scan(&a.ID, &a.Box, &a.Kind, &a.Target, &a.Summary, &a.PayloadJSON, &a.Status, &a.Sig, &created, &resolved)
 	a.CreatedAt, a.ResolvedAt = fromUnix(created), fromNull(resolved)
 	return a, err
 }
@@ -51,7 +54,7 @@ func (s *Store) CreateApproval(ctx context.Context, a Approval, evs ...Event) (A
 	if a.ID == "" {
 		a.ID = NewID()
 	}
-	a.Status, a.CreatedAt, a.ResolvedAt, a.PayloadJSON = ApprovalPending, s.now(), time.Time{}, or(a.PayloadJSON, "{}")
+	a.Status, a.Sig, a.CreatedAt, a.ResolvedAt, a.PayloadJSON = ApprovalPending, "", s.now(), time.Time{}, or(a.PayloadJSON, "{}")
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		n, err := affected(tx.ExecContext(ctx, `INSERT INTO approvals(id, box, kind, target, summary, payload_json, status, created_at)
 			VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`,
@@ -96,11 +99,12 @@ type RepoWrite struct {
 	Delete string
 }
 
-// ResolveApproval settles a pending approval and, in the same transaction,
-// applies apply when it is approved and appends evs. Resolving it again to
+// ResolveApproval settles a pending approval, keeping sig (the resolver's
+// signature, "" for none), and, in the same transaction, applies apply
+// when it is approved and appends evs. Resolving it again to
 // the same status is a no-op that applies and appends nothing; to a
 // different one is ErrConflict.
-func (s *Store) ResolveApproval(ctx context.Context, id string, status ApprovalStatus, apply *RepoWrite, evs ...Event) error {
+func (s *Store) ResolveApproval(ctx context.Context, id string, status ApprovalStatus, sig string, apply *RepoWrite, evs ...Event) error {
 	if status != ApprovalApproved && status != ApprovalDenied && status != ApprovalExpired {
 		return fmt.Errorf("resolve approval %s: status %q: %w", id, status, ErrInvalid)
 	}
@@ -124,7 +128,7 @@ func (s *Store) ResolveApproval(ctx context.Context, id string, status ApprovalS
 			}
 		}
 		now := s.now()
-		if _, err = tx.ExecContext(ctx, `UPDATE approvals SET status = ?, resolved_at = ? WHERE id = ?`, status, now.Unix(), id); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE approvals SET status = ?, sig = ?, resolved_at = ? WHERE id = ?`, status, sig, now.Unix(), id); err != nil {
 			return err
 		}
 		return insertEvents(ctx, tx, now, evs)

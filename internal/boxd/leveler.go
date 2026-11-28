@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
+	"github.com/rickdiculousli/buildermesh/internal/hub"
 	"github.com/rickdiculousli/buildermesh/internal/level"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
 	"github.com/rickdiculousli/buildermesh/internal/store"
@@ -133,17 +134,12 @@ func (d *Daemon) markLevel(consumed, repo, head string) {
 	}
 }
 
-// levelPayload is a level approval's payload.
-type levelPayload struct {
-	Repo    string `json:"repo"`
-	SHA     string `json:"sha"`
-	FromSHA string `json:"from_sha"`
-}
-
-// levelSecure: an approved, unacted approval moves the checkout to the
-// commit the human saw (then syncs plugins); else a move that is due, or a
-// HEAD whose plugins were never approved, raises an approval and waits.
-// A commit this box authored needs none.
+// levelSecure: an approved, unacted approval whose approval-key signature
+// this box checks itself (ApprovalPubKey) moves the checkout to the commit
+// the human saw (then syncs plugins); else a move that is due, or a HEAD
+// whose plugins were never approved, raises an approval and waits. A move
+// made only of commits this box pushed onto its own approved HEAD needs
+// none.
 func (d *Daemon) levelSecure(ctx context.Context, r store.Repo, dir string) {
 	st := d.readLevelState()
 	// From the hub, pending before approved: an approval resolved between
@@ -162,8 +158,14 @@ func (d *Daemon) levelSecure(ctx context.Context, r store.Repo, dir string) {
 		if a.Kind != "level" || a.Target != r.Name || slices.Contains(st.Consumed, a.ID) {
 			continue
 		}
-		var p levelPayload
-		if json.Unmarshal([]byte(a.PayloadJSON), &p) != nil || p.SHA == "" {
+		var p hub.LevelApproval
+		if json.Unmarshal([]byte(a.PayloadJSON), &p) != nil || p.SHA == "" || p.Repo != r.Name {
+			d.markLevel(a.ID, "", "")
+			continue
+		}
+		if !auth.VerifyLevelApproval(d.cfg.ApprovalPubKey, d.cfg.BoxName, a.ID, p.Repo, p.SHA, a.Sig) {
+			// fail closed: no key pinned here, or the hub's row was never signed by it
+			d.log.Warn("level: refused an approval this box's approval key never signed", "repo", r.Name, "approval", a.ID, "sha", selfupdate.Short(p.SHA))
 			d.markLevel(a.ID, "", "")
 			continue
 		}
@@ -188,7 +190,7 @@ func (d *Daemon) levelSecure(ctx context.Context, r store.Repo, dir string) {
 	d.logLevel(r, o)
 	switch o.Result {
 	case level.Held:
-		if d.localCommit(r.Name, o.Target) {
+		if d.localCommit(r.Name, o.Head, st.Heads[r.Name], o.Target) {
 			o = d.cfg.Level(ctx, d.levelReq(r, dir))
 			d.logLevel(r, o)
 			if o.Moved() {
@@ -205,7 +207,7 @@ func (d *Daemon) levelSecure(ctx context.Context, r store.Repo, dir string) {
 		switch head := o.Head; {
 		case selfupdate.Same(st.Heads[r.Name], head):
 			d.syncIfMoved(ctx, r, dir) // approved before
-		case d.localCommit(r.Name, head):
+		case d.localCommit(r.Name, head, st.Heads[r.Name], head):
 			d.markLevel("", r.Name, head)
 			d.syncPlugins(ctx, r, dir)
 		default:
@@ -218,14 +220,14 @@ func (d *Daemon) levelSecure(ctx context.Context, r store.Repo, dir string) {
 // already pending for it.
 func (d *Daemon) raiseLevel(ctx context.Context, r store.Repo, pending []store.Approval, sha, from, summary string) {
 	for _, a := range pending {
-		var p levelPayload
+		var p hub.LevelApproval
 		_ = json.Unmarshal([]byte(a.PayloadJSON), &p)
 		if a.Kind == "level" && a.Target == r.Name && p.SHA == sha {
 			return
 		}
 	}
 	a, err := d.hub.CreateApproval(ctx, store.Approval{Box: d.cfg.BoxName, Kind: "level", Target: r.Name, Summary: summary,
-		PayloadJSON: mustJSON(levelPayload{Repo: r.Name, SHA: sha, FromSHA: from})})
+		PayloadJSON: mustJSON(hub.LevelApproval{Repo: r.Name, SHA: sha, FromSHA: from})})
 	if err != nil {
 		d.log.Warn("level: raise approval", "repo", r.Name, "err", err)
 		return
@@ -233,34 +235,57 @@ func (d *Daemon) raiseLevel(ctx context.Context, r store.Repo, pending []store.A
 	d.log.Info("level: held for approval", "repo", r.Name, "sha", selfupdate.Short(sha), "approval", a.ID)
 }
 
-// localCommits is local-commits.json: per repo, the commits this box
-// pushed (landings and scaffolds), newest last.
-const localCommitsFile = "local-commits.json"
+// localPushesFile is local-pushes.json: per repo, the pushes this box made
+// to main (landings and scaffolds), newest last.
+const localPushesFile = "local-pushes.json"
 
-func (d *Daemon) recordLocalCommit(repo, sha string) {
-	if sha == "" {
+// localPush is one push this box made: main moved from Base to SHA.
+type localPush struct {
+	Base, SHA string
+}
+
+// recordLocalPush notes that this box moved repo's main from base to sha.
+// A push with no known base is never recorded, so it needs an approval.
+func (d *Daemon) recordLocalPush(repo, base, sha string) {
+	if base == "" || sha == "" {
 		return
 	}
-	err := updateJSON(d, localCommitsFile, func(m *map[string][]string) {
+	err := updateJSON(d, localPushesFile, func(m *map[string][]localPush) {
 		if *m == nil {
-			*m = map[string][]string{}
+			*m = map[string][]localPush{}
 		}
-		l := append((*m)[repo], sha)
+		l := append((*m)[repo], localPush{Base: base, SHA: sha})
 		if len(l) > 100 {
 			l = l[len(l)-100:]
 		}
 		(*m)[repo] = l
 	})
 	if err != nil {
-		d.log.Warn("level: record local commit", "err", err)
+		d.log.Warn("level: record local push", "err", err)
 	}
 }
 
-// localCommit reports whether this box pushed sha to repo.
-func (d *Daemon) localCommit(repo, sha string) bool {
-	var m map[string][]string
+// localCommit reports whether this box's own pushes alone took repo's main
+// to target from head (the checkout's HEAD) or approved (the HEAD last
+// approved here): each step back from target is a push this box made, down
+// to one of the two. A commit pushed from elsewhere anywhere in between
+// (say a plugin change a local landing was then rebased onto) breaks the
+// chain, so the move needs the human's approval.
+func (d *Daemon) localCommit(repo, head, approved, target string) bool {
+	var m map[string][]localPush
 	d.fileMu.Lock()
-	_ = d.readJSON(localCommitsFile, &m)
+	_ = d.readJSON(localPushesFile, &m)
 	d.fileMu.Unlock()
-	return slices.ContainsFunc(m[repo], func(s string) bool { return selfupdate.Same(s, sha) })
+	pushes := m[repo]
+	for sha, steps := target, 0; steps <= len(pushes); steps++ {
+		i := slices.IndexFunc(pushes, func(p localPush) bool { return selfupdate.Same(p.SHA, sha) })
+		if i < 0 {
+			return false
+		}
+		sha = pushes[i].Base
+		if selfupdate.Same(sha, head) || selfupdate.Same(sha, approved) {
+			return true
+		}
+	}
+	return false
 }

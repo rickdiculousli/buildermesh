@@ -143,6 +143,31 @@ func TestClientReinitializesOnceAfterExpiry(t *testing.T) {
 	}
 }
 
+// Only a message saying the session id is unknown reads as an expired
+// session: a tool's own error that mentions a session never does, so the
+// tool is never run twice.
+func TestSessionRefusedIsNarrow(t *testing.T) {
+	t.Parallel()
+	for msg, want := range map[string]bool{
+		`{"error":"Bad Request: Session not found"}`:  true,
+		"Bad Request: No valid session ID provided":   true,
+		"Invalid or missing session ID":               true,
+		"unknown session":                             true,
+		"Session expired":                             true,
+		"t3_thread_launch: agent session failed":      false,
+		"thread session busy; try again":              false,
+		"could not start a session in the worktree":   false,
+		"sessions limit reached for this environment": false,
+	} {
+		if got := sessionRefused(http.StatusOK, msg); got != want {
+			t.Errorf("sessionRefused(%q) = %v, want %v", msg, got, want)
+		}
+	}
+	if !sessionRefused(http.StatusNotFound, "") || sessionRefused(http.StatusInternalServerError, "Session not found") {
+		t.Error("status handling")
+	}
+}
+
 // A refusal that doesn't name the session is the call's error, not retried.
 func TestClientDoesNotRetryOtherRefusals(t *testing.T) {
 	t.Parallel()

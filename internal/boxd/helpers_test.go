@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -72,8 +73,20 @@ type env struct {
 	name     string
 	role     string
 	priv     ed25519.PrivateKey
+	appPub   ed25519.PublicKey
 	appPriv  ed25519.PrivateKey
 	root     string
+
+	flakeMu sync.Mutex
+	flaky   func(r *http.Request) bool // a request it says yes to gets a 503
+}
+
+// flake has the hub answer 503 to each request f says yes to, until reset
+// with nil.
+func (e *env) flake(f func(r *http.Request) bool) {
+	e.flakeMu.Lock()
+	e.flaky = f
+	e.flakeMu.Unlock()
 }
 
 func newEnv(t *testing.T, role string) *env {
@@ -87,7 +100,17 @@ func newEnv(t *testing.T, role string) *env {
 	srv, err := hub.New(hub.Config{Store: st, HubKey: hubPub, LocalToken: localSecret, LocalBox: e.name,
 		KeepAlive: 50 * time.Millisecond, Logf: t.Logf})
 	must(t, err)
-	e.ts = httptest.NewServer(srv.Handler())
+	h := srv.Handler()
+	e.ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.flakeMu.Lock()
+		f := e.flaky
+		e.flakeMu.Unlock()
+		if f != nil && f(r) {
+			http.Error(w, "flaky hub", http.StatusServiceUnavailable)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
 	t.Cleanup(e.ts.Close)
 	e.op = e.client(hubclient.LocalTokenAuth(localSecret))
 	return e
@@ -106,11 +129,10 @@ func (e *env) join(withApproval bool) {
 	inv, err := e.op.Invite(bg, e.name, e.role, 0)
 	must(e.t, err)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	var appPub ed25519.PublicKey
 	if withApproval {
-		appPub, e.appPriv, _ = ed25519.GenerateKey(rand.Reader)
+		e.appPub, e.appPriv, _ = ed25519.GenerateKey(rand.Reader)
 	}
-	_, err = e.client(nil).JoinWithApprovalKey(bg, inv.Code, e.name, pub, appPub)
+	_, err = e.client(nil).JoinWithApprovalKey(bg, inv.Code, e.name, pub, e.appPub)
 	must(e.t, err)
 	e.priv = priv
 	e.box = e.client(hubclient.BoxAuth(e.name, priv))
@@ -235,9 +257,19 @@ func (e *env) putRepo(r store.Repo) {
 // fakeRunner records every call by thread; a keyed send is noted as a
 // send, its key kept apart.
 type fakeRunner struct {
-	mu    sync.Mutex
-	calls []string
-	keys  []string // "<thread> <key>" per keyed send
+	mu      sync.Mutex
+	calls   []string
+	keys    []string        // "<thread> <key>" per keyed send
+	running map[string]bool // threads whose turn is running
+}
+
+func (f *fakeRunner) setRunning(thread string, on bool) {
+	f.mu.Lock()
+	if f.running == nil {
+		f.running = map[string]bool{}
+	}
+	f.running[thread] = on
+	f.mu.Unlock()
 }
 
 func (f *fakeRunner) note(s string) {
@@ -267,7 +299,9 @@ func (f *fakeRunner) Start(context.Context, runner.StartSpec) (runner.Started, e
 
 func (f *fakeRunner) Status(_ context.Context, thread string) (runner.Status, error) {
 	f.note("status " + thread)
-	return runner.Status{Known: true}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return runner.Status{Known: true, Running: f.running[thread]}, nil
 }
 
 func (f *fakeRunner) Send(_ context.Context, thread, text string) error {

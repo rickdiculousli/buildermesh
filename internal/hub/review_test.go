@@ -360,3 +360,31 @@ func TestBoxStreamRetriesUnauthenticated(t *testing.T) {
 		t.Fatal("box stream never recovered")
 	}
 }
+
+// Approving a level approval of a box with an approval key needs that
+// key's signature of exactly what it moves to; the hub keeps it for the
+// secure box to check again.
+func TestLevelApprovalNeedsItsSignature(t *testing.T) {
+	m := newMesh(t)
+	inv, err := m.op.Invite(ctx, "lap", auth.BoxSecure, 0)
+	must(t, err)
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	apub, apriv, _ := ed25519.GenerateKey(rand.Reader)
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	_, err = m.client(nil).JoinWithApprovalKey(ctx, inv.Code, "lap", pub, apub)
+	must(t, err)
+	lap, lapApproved := m.client(hubclient.BoxAuth("lap", priv)), m.client(hubclient.ApprovalAuth("lap", apriv))
+	a, err := lap.CreateApproval(ctx, store.Approval{Kind: "level", Target: "tools", PayloadJSON: `{"repo":"tools","sha":"abc123"}`})
+	must(t, err)
+	wantErr(t, lapApproved.ResolveApproval(ctx, a.ID, store.ApprovalApproved), hubclient.ErrForbidden, "approving unsigned")
+	wantErr(t, lapApproved.ApproveLevel(ctx, a, other), hubclient.ErrForbidden, "approving signed by another key")
+	forged := a
+	forged.PayloadJSON = `{"repo":"tools","sha":"evil999"}`
+	wantErr(t, lapApproved.ApproveLevel(ctx, forged, apriv), hubclient.ErrForbidden, "approving a signature of another commit")
+	must(t, lapApproved.ApproveLevel(ctx, a, apriv))
+	got, err := m.st.GetApproval(ctx, a.ID)
+	must(t, err)
+	if got.Status != store.ApprovalApproved || !auth.VerifyLevelApproval(apub, "lap", a.ID, "tools", "abc123", got.Sig) {
+		t.Fatalf("approved level approval %+v", got)
+	}
+}

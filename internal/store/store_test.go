@@ -688,13 +688,13 @@ func TestApprovals(t *testing.T) {
 		t.Fatalf("pending: %+v", pending)
 	}
 	c.Add(time.Minute)
-	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, nil))
-	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, nil))
-	wantErr(t, s.ResolveApproval(ctx, a.ID, ApprovalDenied, nil), ErrConflict)
-	wantErr(t, s.ResolveApproval(ctx, a.ID, ApprovalPending, nil), ErrInvalid)
-	wantErr(t, s.ResolveApproval(ctx, "nope", ApprovalDenied, nil), ErrNotFound)
+	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, "sig1", nil))
+	must(t, s.ResolveApproval(ctx, a.ID, ApprovalApproved, "", nil))
+	wantErr(t, s.ResolveApproval(ctx, a.ID, ApprovalDenied, "", nil), ErrConflict)
+	wantErr(t, s.ResolveApproval(ctx, a.ID, ApprovalPending, "", nil), ErrInvalid)
+	wantErr(t, s.ResolveApproval(ctx, "nope", ApprovalDenied, "", nil), ErrNotFound)
 	got, _ := s.GetApproval(ctx, a.ID)
-	if got.Status != ApprovalApproved || !got.ResolvedAt.Equal(c.Now()) {
+	if got.Status != ApprovalApproved || got.Sig != "sig1" || !got.ResolvedAt.Equal(c.Now()) {
 		t.Fatalf("resolved: %+v", got)
 	}
 	all, _ := s.ListApprovals(ctx, "", "")

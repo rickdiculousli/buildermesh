@@ -119,7 +119,8 @@ func (d *Daemon) Execute(ctx context.Context, req RPCRequest) (string, error) {
 	return "", fmt.Errorf("unknown box command %q", req.Op)
 }
 
-// stop interrupts a session this box started and marks its node stopped.
+// stop interrupts a session this box started, marks its node stopped and
+// drops what the runner keeps about its thread.
 func (d *Daemon) stop(ctx context.Context, req RPCRequest) (string, error) {
 	ln, ok, err := d.local.Load(req.Node)
 	if err != nil {
@@ -140,6 +141,7 @@ func (d *Daemon) stop(ctx context.Context, req RPCRequest) (string, error) {
 			return "", fmt.Errorf("interrupt %s: %w", ln.Path, err)
 		}
 	}
+	d.forgetSession(ln)
 	if n.State == store.Stopped || n.State == store.Done {
 		return ln.Path + " already " + string(n.State), nil
 	}

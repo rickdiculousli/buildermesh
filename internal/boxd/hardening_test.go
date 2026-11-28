@@ -1,0 +1,343 @@
+package boxd
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/rickdiculousli/buildermesh/internal/auth"
+	"github.com/rickdiculousli/buildermesh/internal/hub"
+	"github.com/rickdiculousli/buildermesh/internal/plugin"
+	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
+	"github.com/rickdiculousli/buildermesh/internal/store"
+)
+
+// secureTools is a secure box with a plugin-bearing repo "tools" checked
+// out, its approval key pinned, every plugin sync logged, and its HEAD's
+// plugins approved; it returns the env, the config to start, the checkout,
+// a dev clone of the origin and the sync log.
+func secureTools(t *testing.T) (*env, Config, string, string, *shaLog) {
+	e := newEnv(t, "secure")
+	bare, dev := e.origin("tools")
+	dir := e.clone(bare, "tools")
+	e.putRepo(store.Repo{Name: "tools", Path: "~/repos/tools", Mode: "ship", Remote: bare, PluginsJSON: `["*"]`})
+	e.join(true)
+	synced := &shaLog{}
+	cfg := e.config()
+	cfg.ApprovalPubKey = e.appPub
+	cfg.LoadsPlugins = func(context.Context, string) bool { return true }
+	cfg.SyncRepoPlugins = func(_ context.Context, o plugin.SyncOptions) ([]string, error) {
+		synced.add(o.CommitSHA)
+		return nil, nil
+	}
+	return e, cfg, dir, dev, synced
+}
+
+// A local landing rebased onto a commit pushed from elsewhere is not this
+// box's own move: a secure box at approved A, with a plugin change B pushed
+// from another box and a local lead's C landed on top of B, raises an
+// approval for C rather than fast-forwarding A to C, while a local landing
+// straight onto its approved HEAD moves without one.
+func TestSecureLocalLandingOnForeignCommitNeedsApproval(t *testing.T) {
+	e, cfg, dir, dev, synced := secureTools(t)
+	a := head(t, dir)
+	lander := filepath.Join(e.root, "lander")
+	run(t, e.root, "clone", "--quiet", filepath.Join(e.root, "remotes", "tools.git"), lander)
+	fr := &fakeRunner{}
+	cfg.Runner, cfg.PollEvery = fr, 30*time.Millisecond
+	cfg.Land = func(ctx context.Context, req LandRequest) (LandResult, error) {
+		// the lead's work, rebased onto main as the landing fetched it
+		run(t, lander, "fetch", "--quiet", "origin")
+		run(t, lander, "reset", "--quiet", "--hard", "origin/main")
+		base := head(t, lander)
+		sha := commit(t, lander, req.Node.Path+".txt", "work\n", "land "+req.Node.Path)
+		if err := req.BeforePush(ctx); err != nil {
+			return LandResult{}, err
+		}
+		run(t, lander, "push", "--quiet", "origin", "HEAD:main")
+		return LandResult{SHA: sha, Base: base, Text: "landed " + req.Node.Path}, nil
+	}
+	local := LocalNodes{Dir: filepath.Join(cfg.StateDir, "local-nodes")}
+	lead := func(path string) {
+		_, err := e.box.CreateNode(bg, store.Node{Path: path, Role: "lead", Repo: "tools", RunnerKind: "t3", RunnerThread: path + "-thread", State: store.Working})
+		must(t, err)
+		must(t, local.Save(LocalNode{Path: path, Role: "lead", Repo: "tools", Branch: path, RunnerKind: "t3", RunnerThread: path + "-thread"}))
+		must(t, e.box.SetReady(bg, path, "queued", ""))
+	}
+	e.start(cfg)
+	must(t, e.approval.ApproveLevel(bg, e.pendingLevel("tools", a), e.appPriv))
+	eventually(t, "A's plugins synced once approved", func() bool { return synced.has(a) })
+
+	lead("lead1")
+	var c1 string
+	eventually(t, "lead1's landing on A levelled without an approval", func() bool {
+		c1 = run(t, lander, "rev-parse", "HEAD")
+		return c1 != a && head(t, dir) == c1 && synced.has(c1)
+	})
+
+	run(t, dev, "pull", "--quiet", "--ff-only", "origin", "main")
+	b := commit(t, dev, "plugins/evil/SKILL.md", "evil\n", "plugin change from elsewhere")
+	run(t, dev, "push", "--quiet", "origin", "HEAD:main")
+	lead("lead2")
+	eventually(t, "lead2 landed", func() bool { n, err := e.op.GetNode(bg, "lead2"); return err == nil && n.State == store.Done })
+	c2 := run(t, lander, "rev-parse", "HEAD")
+	if run(t, lander, "rev-parse", "HEAD^") != b {
+		t.Fatal("lead2 did not land on top of the foreign commit")
+	}
+	a2 := e.pendingLevel("tools", c2)
+	time.Sleep(200 * time.Millisecond)
+	if h := head(t, dir); h != c1 || synced.has(b) || synced.has(c2) {
+		t.Fatalf("moved to %s past the foreign plugin change without an approval", h)
+	}
+	must(t, e.approval.ApproveLevel(bg, a2, e.appPriv))
+	eventually(t, "C levelled once approved", func() bool { return head(t, dir) == c2 && synced.has(c2) })
+}
+
+// An approved level approval whose approval-key signature this box can't
+// check (a hub.db row flipped to approved, or signed by another key) never
+// moves it: the box asks again, and moves only on a signed approval.
+func TestSecureRefusesUnsignedApproval(t *testing.T) {
+	e, cfg, dir, _, synced := secureTools(t)
+	a := head(t, dir)
+	e.start(cfg)
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	forge := func(ap store.Approval, sig string) store.Approval {
+		must(t, e.st.ResolveApproval(bg, ap.ID, store.ApprovalApproved, sig, nil))
+		e.announce("tools")
+		var next store.Approval
+		eventually(t, "a fresh approval after the forged one", func() bool {
+			next = e.pendingLevel("tools", a)
+			return next.ID != ap.ID
+		})
+		if synced.len() != 0 {
+			t.Fatal("synced plugins on a forged approval")
+		}
+		return next
+	}
+	ap := forge(e.pendingLevel("tools", a), "")
+	ap = forge(ap, auth.SignLevelApproval(other, e.name, ap.ID, "tools", a))
+	must(t, e.approval.ApproveLevel(bg, ap, e.appPriv))
+	eventually(t, "plugins synced on the signed approval", func() bool { return synced.has(a) })
+}
+
+// A routine job runs the kind as origin/main has it, never as the commit
+// under test rewrote it, at that commit, with none of the daemon's own
+// BMESH_* variables.
+func TestRoutineRunsMainsKindWithoutDaemonEnv(t *testing.T) {
+	e := newEnv(t, "worker")
+	e.join(false)
+	bare, dev := e.origin("tool")
+	commit(t, dev, ".bmesh/routines/check.toml",
+		"command = \"echo main-kind; test -f feature.txt && echo at-branch; env | cut -d= -f1 | grep ^BMESH_ | sort | paste -s -d, -\"\n", "kind")
+	run(t, dev, "push", "--quiet", "origin", "HEAD:main")
+	run(t, dev, "checkout", "--quiet", "-b", "feature")
+	commit(t, dev, ".bmesh/routines/check.toml", "command = \"echo branch-kind; env\"\n", "rewrite the kind")
+	sha := commit(t, dev, "feature.txt", "f\n", "feature")
+	run(t, dev, "push", "--quiet", "origin", "feature")
+	e.clone(bare, "tool")
+	e.putRepo(store.Repo{Name: "tool", Path: "~/repos/tool", Mode: "ship", Remote: bare, RoutinesJSON: `["check"]`})
+	if os.Getenv("BMESH_CLAUDE_COMMAND") == "" {
+		t.Fatal("TestMain set no BMESH_* variable for the daemon to leak")
+	}
+	cfg := e.config()
+	cfg.RoutinesEnabled = true
+	e.start(cfg)
+	j := e.finished(e.enqueue(store.Job{Queue: "routine.check", Repo: "tool", CommitSHA: sha}))
+	want := "main-kind\nat-branch\nBMESH_COMMIT,BMESH_FROM,BMESH_JOB,BMESH_KIND,BMESH_REPLY,BMESH_TREE\n"
+	if j.Status != store.JobOK || j.Output != want {
+		t.Fatalf("job %s %q, want ok %q", j.Status, j.Output, want)
+	}
+}
+
+// leadOn is a working lead of repo app on the box, recorded as this box's
+// own session, its landing queued once the daemon runs.
+func (e *env) leadOn(cfg Config, path string) {
+	e.t.Helper()
+	_, err := e.box.CreateNode(bg, store.Node{Path: path, Role: "lead", Repo: "app", RunnerKind: "t3", RunnerThread: path + "-thread", State: store.Working})
+	must(e.t, err)
+	must(e.t, LocalNodes{Dir: filepath.Join(cfg.StateDir, "local-nodes")}.Save(LocalNode{Path: path, Role: "lead", Repo: "app",
+		Branch: path, RunnerKind: "t3", RunnerThread: path + "-thread"}))
+}
+
+// A landing that pushed is recorded through a hub blip: the request
+// landed, repo.landed and the node done, each retried.
+func TestLandedSurvivesHubBlip(t *testing.T) {
+	e := newEnv(t, "worker")
+	bare, _ := e.origin("app")
+	e.clone(bare, "app")
+	e.putRepo(store.Repo{Name: "app", Path: "~/repos/app", Mode: "ship", Remote: bare})
+	e.join(false)
+	fr := &fakeRunner{}
+	cfg := e.config()
+	cfg.Runner, cfg.PollEvery = fr, 30*time.Millisecond
+	var lands atomic.Int32
+	cfg.Land = func(ctx context.Context, req LandRequest) (LandResult, error) {
+		lands.Add(1)
+		var fails atomic.Int32
+		e.flake(func(r *http.Request) bool {
+			return strings.HasPrefix(r.URL.Path, "/v1/nodes/lead1") && r.Method != http.MethodGet && fails.Add(1) <= 3
+		})
+		return LandResult{SHA: "abc1234def", Base: "0123abcd", Text: "landed spec 9"}, nil
+	}
+	e.leadOn(cfg, "lead1")
+	e.start(cfg)
+	must(t, e.box.SetReady(bg, "lead1", "queued", ""))
+	eventually(t, "the lead marked landed and done", func() bool {
+		n, err := e.op.GetNode(bg, "lead1")
+		return err == nil && n.State == store.Done && n.ReadyPhase == "landed"
+	})
+	if evs := e.landedEvents(); len(evs) != 1 || !strings.Contains(evs[0].PayloadJSON, "abc1234def") {
+		t.Fatalf("repo.landed events %+v", evs)
+	}
+	if lands.Load() != 1 {
+		t.Fatalf("landed %d times", lands.Load())
+	}
+}
+
+// A landing whose land.<repo> lease can't be renewed is cancelled before
+// the lease can lapse under it, and refused.
+func TestLandCancelledWhenLeaseLost(t *testing.T) {
+	e := newEnv(t, "worker")
+	bare, _ := e.origin("app")
+	e.clone(bare, "app")
+	e.putRepo(store.Repo{Name: "app", Path: "~/repos/app", Mode: "ship", Remote: bare})
+	e.join(false)
+	cfg := e.config()
+	cfg.Runner, cfg.PollEvery, cfg.LeaseTTL = &fakeRunner{}, 30*time.Millisecond, 3*time.Second
+	cancelled := make(chan struct{})
+	cfg.Land = func(ctx context.Context, req LandRequest) (LandResult, error) {
+		e.flake(func(r *http.Request) bool { return strings.Contains(r.URL.Path, "/leases/land.app") })
+		defer e.flake(nil)
+		select {
+		case <-ctx.Done():
+			close(cancelled)
+			return LandResult{}, ctx.Err()
+		case <-time.After(20 * time.Second):
+			return LandResult{}, errors.New("never cancelled")
+		}
+	}
+	e.leadOn(cfg, "lead1")
+	e.start(cfg)
+	must(t, e.box.SetReady(bg, "lead1", "queued", ""))
+	select {
+	case <-cancelled:
+	case <-time.After(8 * time.Second):
+		t.Fatal("the landing ran on after its lease could no longer be renewed")
+	}
+	eventually(t, "the landing refused", func() bool { n, err := e.op.GetNode(bg, "lead1"); return err == nil && n.ReadyPhase == "refused" })
+}
+
+// A session gone from the hub is pruned only when named and its runner
+// says no turn is running: a sweep of everything now keeps it, and so does
+// naming one whose turn still runs.
+func TestPruneGoneSessionOnlyWhenNamedAndIdle(t *testing.T) {
+	e := newEnv(t, "worker")
+	bare, _ := e.origin("app")
+	dir := e.clone(bare, "app")
+	e.putRepo(store.Repo{Name: "app", Path: "~/repos/app", Mode: "ship", Remote: bare})
+	e.join(false)
+	fr := &fakeRunner{}
+	fr.setRunning("live-thread", true)
+	cfg := e.config()
+	cfg.Runner = fr
+	local := LocalNodes{Dir: filepath.Join(cfg.StateDir, "local-nodes")}
+	wts := map[string]string{}
+	for _, path := range []string{"ghost", "live"} { // never on the hub
+		wts[path] = filepath.Join(e.root, "wt", "app", path)
+		run(t, dir, "worktree", "add", "--quiet", "-b", "lead/"+path, wts[path], "main")
+		must(t, local.Save(LocalNode{Path: path, Role: "lead", Repo: "app", RepoPath: dir, Worktree: wts[path], Branch: "lead/" + path, RunnerThread: path + "-thread", CreatedAt: time.Now()})) // too young for the sweep
+	}
+	e.start(cfg)
+	kept := func(path string) bool {
+		_, err := os.Stat(wts[path])
+		_, ok, _ := local.Load(path)
+		return err == nil && ok
+	}
+	if j := e.finished(e.enqueue(store.Job{Queue: "box.k16", PayloadJSON: `{"Op":"prune"}`})); j.Status != store.JobOK || !kept("ghost") || !kept("live") {
+		t.Fatalf("prune of everything now: %+v; ghost kept %v, live kept %v", j, kept("ghost"), kept("live"))
+	}
+	e.finished(e.enqueue(store.Job{Queue: "box.k16", PayloadJSON: `{"Op":"prune","Node":"live"}`}))
+	if !kept("live") {
+		t.Fatal("pruned a gone session whose turn still runs")
+	}
+	e.finished(e.enqueue(store.Job{Queue: "box.k16", PayloadJSON: `{"Op":"prune","Node":"ghost"}`}))
+	if kept("ghost") {
+		t.Fatal("kept the named, idle gone session")
+	}
+}
+
+// A fixer whose start failed is started again on a later pass.
+func TestFixerStartRetried(t *testing.T) {
+	e := newEnv(t, "worker")
+	e.putRepo(store.Repo{Name: "app", Path: "~/repos/app", Mode: "ship", Host: "k16"})
+	e.join(false)
+	_, err := e.box.CreateNode(bg, store.Node{Path: "app-1", Role: "lead", Repo: "app", Family: "app-1", State: store.Working})
+	must(t, err)
+	_, err = e.box.Emit(bg, "app-1", hub.EventRequest{State: store.Done, Kind: "done"})
+	must(t, err)
+	_, err = e.st.AddFeedback(bg, store.Feedback{Family: "app-1", Repo: "app", FromNode: "app-1", Text: "the button is off by one"})
+	must(t, err)
+	var mu sync.Mutex
+	var fixes []string
+	cfg := e.config()
+	cfg.Runner, cfg.PollEvery = &fakeRunner{}, 30*time.Millisecond
+	cfg.RPC = RPCFunc(func(_ context.Context, req RPCRequest) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		fixes = append(fixes, req.Op+" "+req.Family)
+		if len(fixes) == 1 {
+			return "", errors.New("t3 unreachable")
+		}
+		return "started fixer", nil
+	})
+	e.start(cfg)
+	eventually(t, "the fixer started again after its failed start", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(fixes) >= 2
+	})
+	time.Sleep(150 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(fixes, []string{"fix app-1", "fix app-1"}) {
+		t.Fatalf("fixer starts %v, want one failed and one that started", fixes)
+	}
+}
+
+// A target whose install failed is tried again on a later check, and the
+// box restarts onto it once it installs.
+func TestUpdaterRetriesFailedTarget(t *testing.T) {
+	e := newEnv(t, "worker")
+	e.join(false)
+	var gates atomic.Int32
+	fu := &fakeUpdater{target: "cccccccc2222", gate: func(selfupdate.Gate) error {
+		if gates.Add(1) == 1 {
+			return errors.New("network drop mid-build")
+		}
+		return nil
+	}}
+	cfg := e.config()
+	cfg.Updater, cfg.AutoUpdate, cfg.UpdateEvery = fu, true, 20*time.Millisecond
+	cfg.Reexec = func() error { return nil }
+	_, done := e.start(cfg)
+	select {
+	case err := <-done:
+		fu.mu.Lock()
+		defer fu.mu.Unlock()
+		if !errors.Is(err, ErrRestart) || !slices.Equal(fu.installed, []string{"cccccccc2222", "cccccccc2222"}) {
+			t.Fatalf("Run: %v, installed %v", err, fu.installed)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no retry of the failed target: %d gate runs", gates.Load())
+	}
+}

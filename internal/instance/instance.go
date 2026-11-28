@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,10 @@ type Job struct {
 	// Out, when set, gets a command's output as it is printed, besides the
 	// reply that records it whole; a model run writes nothing to it.
 	Out io.Writer
+	// Clean drops every BMESH_* variable this process inherited (its
+	// config, token, node), so the commit under test never sees the
+	// runner's own; the job's BMESH_JOB and the rest are still set.
+	Clean bool
 }
 
 // Reply is a job's outcome. Judged is whether the run judged the job: a
@@ -59,7 +64,11 @@ type Instance interface {
 }
 
 func (j Job) env() []string {
-	return append(os.Environ(),
+	base := os.Environ()
+	if j.Clean {
+		base = slices.DeleteFunc(base, func(kv string) bool { return strings.HasPrefix(strings.ToUpper(kv), "BMESH_") })
+	}
+	return append(base,
 		"BMESH_JOB="+j.ID, "BMESH_KIND="+j.Kind, "BMESH_COMMIT="+j.Commit,
 		"BMESH_TREE="+j.Tree, "BMESH_FROM="+j.From, "BMESH_REPLY="+j.Reply)
 }

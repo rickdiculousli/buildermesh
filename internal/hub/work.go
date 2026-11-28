@@ -1,6 +1,8 @@
 package hub
 
 import (
+	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -365,12 +367,33 @@ func (s *Server) resolve(w http.ResponseWriter, r *http.Request, p auth.Principa
 		}
 		apply, evs = &rw, append(evs, ev)
 	}
+	if a.Kind == "level" && req.Status == store.ApprovalApproved && a.Status == store.ApprovalPending {
+		if err := s.checkLevelSig(r.Context(), a, req.Sig); err != nil {
+			return err
+		}
+	}
 	evs = append(evs, event(p.Actor(), "approval.resolved", "", map[string]any{"id": a.ID, "box": a.Box, "kind": a.Kind, "status": req.Status}))
-	if err := s.st.ResolveApproval(r.Context(), a.ID, req.Status, apply, evs...); err != nil {
+	if err := s.st.ResolveApproval(r.Context(), a.ID, req.Status, req.Sig, apply, evs...); err != nil {
 		return err
 	}
 	s.bc.notify()
 	return ok(w, struct{}{})
+}
+
+// checkLevelSig refuses approving level approval a without its box's
+// approval key's signature of it, when the box has that key; the secure
+// box checks the signature again itself before it moves.
+func (s *Server) checkLevelSig(ctx context.Context, a store.Approval, sig string) error {
+	b, err := s.st.GetBox(ctx, a.Box)
+	if err != nil || len(b.ApprovalPubkey) == 0 {
+		return err
+	}
+	var lp LevelApproval
+	if json.Unmarshal([]byte(a.PayloadJSON), &lp) != nil ||
+		!auth.VerifyLevelApproval(ed25519.PublicKey(b.ApprovalPubkey), a.Box, a.ID, lp.Repo, lp.SHA, sig) {
+		return forbidden("approving level approval %s needs box %s's approval-key signature of it", a.ID, a.Box)
+	}
+	return nil
 }
 
 func (s *Server) listFeedback(w http.ResponseWriter, r *http.Request, p auth.Principal) error {

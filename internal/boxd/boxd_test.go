@@ -172,7 +172,7 @@ func (e *env) pendingLevel(repo, sha string) store.Approval {
 		as, err := e.st.ListApprovals(bg, e.name, store.ApprovalPending)
 		must(e.t, err)
 		for _, a := range as {
-			var p levelPayload
+			var p hub.LevelApproval
 			_ = json.Unmarshal([]byte(a.PayloadJSON), &p)
 			if a.Kind == "level" && a.Target == repo && p.SHA == sha {
 				got = a
@@ -209,6 +209,7 @@ func TestSecureHoldsForApproval(t *testing.T) {
 	e.join(true)
 	synced := &shaLog{}
 	cfg := e.config()
+	cfg.ApprovalPubKey = e.appPub
 	cfg.LoadsPlugins = func(context.Context, string) bool { return true }
 	cfg.SyncRepoPlugins = func(_ context.Context, o plugin.SyncOptions) ([]string, error) {
 		if o.Repo != "tools" || o.RepoDir != dir || !slices.Equal(o.Plugins, []string{"*"}) {
@@ -223,7 +224,7 @@ func TestSecureHoldsForApproval(t *testing.T) {
 	if synced.len() != 0 {
 		t.Fatal("synced plugins before approval")
 	}
-	must(t, e.approval.ResolveApproval(bg, a1.ID, store.ApprovalApproved))
+	must(t, e.approval.ApproveLevel(bg, a1, e.appPriv))
 	eventually(t, "plugins synced at the approved HEAD", func() bool { return synced.has(head0) })
 
 	head1 := commit(t, dev, "plugins/x/SKILL.md", "x\n", "plugin change")
@@ -234,7 +235,7 @@ func TestSecureHoldsForApproval(t *testing.T) {
 	if h := head(t, dir); h != head0 || synced.has(head1) {
 		t.Fatalf("moved to %s before approval", h)
 	}
-	must(t, e.approval.ResolveApproval(bg, a2.ID, store.ApprovalApproved))
+	must(t, e.approval.ApproveLevel(bg, a2, e.appPriv))
 	eventually(t, "fast-forwarded and synced once approved", func() bool { return head(t, dir) == head1 && synced.has(head1) })
 	as, err := e.st.ListApprovals(bg, e.name, "")
 	must(t, err)
@@ -377,7 +378,7 @@ func TestBoxRPC(t *testing.T) {
 	if j := e.finished(e.enqueue(store.Job{Queue: "box.k16", PayloadJSON: `{"Op":"stop","Node":"lead2"}`})); j.Status != store.JobOK {
 		t.Fatalf("stop: %+v", j)
 	}
-	if n, _ := e.op.GetNode(bg, "lead2"); n.State != store.Stopped || !fr.has("interrupt t2") {
+	if n, _ := e.op.GetNode(bg, "lead2"); n.State != store.Stopped || !fr.has("interrupt t2") || !fr.has("forget t2") {
 		t.Fatalf("stop left %+v, runner %v", n, fr.Calls())
 	}
 	if j := e.finished(e.enqueue(store.Job{Queue: "box.k16", PayloadJSON: `{"Op":"rm-rf"}`})); j.Status != store.JobFail {

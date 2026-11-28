@@ -8,6 +8,7 @@ import (
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
 	"github.com/rickdiculousli/buildermesh/internal/hub"
+	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 	"github.com/rickdiculousli/buildermesh/internal/runner"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 )
@@ -23,10 +24,12 @@ type LandRequest struct {
 	BeforePush func(ctx context.Context) error
 }
 
-// LandResult is a landing that pushed: the commit main is at, and the
-// done line.
+// LandResult is a landing that pushed: the commit main is at, the commit
+// main was at before the push (what the landing rebased onto; "" unknown,
+// which leaves a secure box asking the human before it levels to SHA), and
+// the done line.
 type LandResult struct {
-	SHA, Text string
+	SHA, Base, Text string
 }
 
 // LandFunc lands a lead's branch on main (`bmesh land --sync`); an error is
@@ -68,14 +71,15 @@ func (d *Daemon) landPass(ctx context.Context, all bool, names []string) {
 
 // land runs one lead's landing: under ready.<path>, a hold moves it to held
 // (and a cleared one back to landing); under land.<repo>, the LandFunc,
-// whose BeforePush rechecks the hold; then the request's phase, the
-// node's state, repo.landed for the other boxes, and word to the lead.
+// whose BeforePush rechecks the hold, cancelled if either lease is lost;
+// then the request's phase, the node's state, repo.landed for the other
+// boxes, and word to the lead. A landing that pushed is always recorded.
 func (d *Daemon) land(ctx context.Context, ln LocalNode) {
 	n, err := d.hub.GetNode(ctx, ln.Path)
 	if err != nil || n.Host != d.cfg.BoxName || n.ReadyPhase != "queued" || n.State == store.Done || n.State == store.Stopped {
 		return
 	}
-	release, err := d.holdLease(ctx, "ready."+n.Path)
+	ctx, release, err := d.holdLease(ctx, "ready."+n.Path)
 	if err != nil {
 		return // another pass or box has it
 	}
@@ -92,12 +96,13 @@ func (d *Daemon) land(ctx context.Context, ln LocalNode) {
 	if err := d.moveTo(ctx, n, store.Landing, "progress", "landing"); err != nil {
 		return
 	}
-	releaseRepo, err := d.holdLease(ctx, "land."+r.Name)
+	n.State = store.Landing
+	landCtx, releaseRepo, err := d.holdLease(ctx, "land."+r.Name)
 	if err != nil {
 		return // another landing of the repo: the next pass tries again
 	}
 	defer releaseRepo()
-	res, err := d.cfg.Land(ctx, LandRequest{Node: ln, Repo: r, RepoPath: d.repoPath(r), BeforePush: func(ctx context.Context) error {
+	res, err := d.cfg.Land(landCtx, LandRequest{Node: ln, Repo: r, RepoPath: d.repoPath(r), BeforePush: func(ctx context.Context) error {
 		m, err := d.hub.GetNode(ctx, ln.Path)
 		switch {
 		case err != nil:
@@ -109,20 +114,22 @@ func (d *Daemon) land(ctx context.Context, ln LocalNode) {
 		}
 		return nil
 	}})
-	n, gerr := d.hub.GetNode(ctx, ln.Path)
-	if gerr != nil {
-		d.log.Warn("land: reread node", "node", ln.Path, "err", gerr)
+	if err == nil {
+		d.landed(ctx, ln, n, r, res) // pushed: recorded whatever the hub says now
 		return
+	}
+	if m, gerr := d.hub.GetNode(ctx, ln.Path); gerr == nil {
+		n = m
+	} else {
+		d.log.Warn("land: reread node", "node", ln.Path, "err", gerr)
 	}
 	switch {
 	case errors.Is(err, ErrHeld):
 		d.moveTo(ctx, n, store.Held, "held", err.Error())
 	case errors.Is(err, ErrCancelled):
 		d.moveTo(ctx, n, store.Working, "progress", "landing withdrawn")
-	case err != nil:
-		d.refuse(ctx, ln, n, err.Error())
 	default:
-		d.landed(ctx, ln, n, r, res)
+		d.refuse(ctx, ln, n, err.Error())
 	}
 }
 
@@ -135,13 +142,15 @@ func (d *Daemon) refuse(ctx context.Context, ln LocalNode, n store.Node, why str
 	d.tell(ctx, ln, text)
 }
 
+// landed records a landing that pushed, each hub write retried through a
+// passing blip, since the push can't be taken back: the local push first,
+// then the request landed, repo.landed, the node done, and word to the lead.
 func (d *Daemon) landed(ctx context.Context, ln LocalNode, n store.Node, r store.Repo, res LandResult) {
-	if err := d.hub.SetReady(ctx, n.Path, "landed", res.Text); err != nil {
-		d.log.Warn("land: set landed", "node", n.Path, "err", err)
-	}
-	d.recordLocalCommit(r.Name, res.SHA)
+	ctx = context.WithoutCancel(ctx)
+	d.recordLocalPush(r.Name, res.Base, res.SHA)
+	d.retry(ctx, "land: set landed "+n.Path, func(ctx context.Context) error { return d.hub.SetReady(ctx, n.Path, "landed", res.Text) })
 	d.announceLanded(ctx, r.Name, res.SHA)
-	d.moveTo(ctx, n, store.Done, "landed", res.Text)
+	d.retry(ctx, "land: mark done "+n.Path, func(ctx context.Context) error { return d.moveTo(ctx, n, store.Done, "landed", res.Text) })
 	d.tell(ctx, ln, "landed: "+res.Text)
 	d.log.Info("land: landed", "node", n.Path, "repo", r.Name, "sha", res.SHA)
 }
@@ -192,18 +201,53 @@ func (d *Daemon) tell(ctx context.Context, ln LocalNode, text string) {
 	}
 }
 
-// holdLease takes slot for LeaseTTL and renews it until released.
-func (d *Daemon) holdLease(ctx context.Context, slot string) (release func(), err error) {
+// retryWaits are the pauses between retry's tries.
+var retryWaits = []time.Duration{200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond, 1600 * time.Millisecond}
+
+// retry runs f until it succeeds, fails for good (the hub refused it), or
+// has been tried once per retryWaits and once more, logging the last error.
+func (d *Daemon) retry(ctx context.Context, what string, f func(ctx context.Context) error) error {
+	var err error
+	for i := 0; ; i++ {
+		if err = f(ctx); err == nil || !transient(err) || i == len(retryWaits) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(retryWaits[i]):
+		}
+	}
+	if err != nil {
+		d.log.Warn(what, "err", err)
+	}
+	return err
+}
+
+// transient: err may pass on a retry (no answer, or the hub's own failure),
+// unlike the hub's refusal.
+func transient(err error) bool {
+	var he *hubclient.Error
+	return !errors.As(err, &he) || he.Status >= 500
+}
+
+// holdLease takes slot for LeaseTTL and renews it until released. The
+// returned ctx ends with ctx, or when the lease is lost: the hub names
+// another holder, or renewals failed so long it may lapse before the next.
+func (d *Daemon) holdLease(ctx context.Context, slot string) (_ context.Context, release func(), err error) {
 	ttl := d.cfg.LeaseTTL
 	if _, err := d.hub.AcquireLease(ctx, slot, ttl); err != nil {
-		return nil, err
+		return ctx, nil, err
 	}
+	held, lost := context.WithCancel(ctx)
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		t := time.NewTicker(ttl / 3)
+		every := ttl / 3
+		t := time.NewTicker(every)
 		defer t.Stop()
+		renewed := time.Now()
 		for {
 			select {
 			case <-stop:
@@ -211,15 +255,24 @@ func (d *Daemon) holdLease(ctx context.Context, slot string) (release func(), er
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if _, err := d.hub.RenewLease(ctx, slot, ttl); err != nil {
-					d.log.Warn("lease: renew", "slot", slot, "err", err)
+				_, err := d.hub.RenewLease(ctx, slot, ttl)
+				if err == nil {
+					renewed = time.Now()
+					continue
+				}
+				d.log.Warn("lease: renew", "slot", slot, "err", err)
+				if !transient(err) || time.Since(renewed)+every >= ttl {
+					d.log.Warn("lease: lost; cancelling the work under it", "slot", slot)
+					lost()
+					return
 				}
 			}
 		}
 	}()
-	return func() {
+	return held, func() {
 		close(stop)
 		<-done
+		lost()
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		if err := d.hub.ReleaseLease(rctx, slot); err != nil {

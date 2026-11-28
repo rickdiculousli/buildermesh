@@ -168,9 +168,20 @@ type LeaseRequest struct {
 	TTLSeconds int64
 }
 
-// ResolveRequest settles an approval.
+// ResolveRequest settles an approval. Sig is the approval key's signature
+// an approved level approval carries (auth.SignLevelApproval of its
+// LevelApproval), which a secure box checks before it moves.
 type ResolveRequest struct {
 	Status store.ApprovalStatus
+	Sig    string `json:",omitempty"`
+}
+
+// LevelApproval is a level approval's payload: move Repo's checkout from
+// FromSHA to SHA.
+type LevelApproval struct {
+	Repo    string `json:"repo"`
+	SHA     string `json:"sha"`
+	FromSHA string `json:"from_sha"`
 }
 
 // DrainRequest drains a build family's pending feedback.

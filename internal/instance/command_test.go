@@ -109,3 +109,20 @@ func TestCommandInstanceTeesToOut(t *testing.T) {
 		t.Fatalf("reply %+v, out %q", r, live.String())
 	}
 }
+
+// A clean job's command sees none of the BMESH_* variables its runner
+// inherited, only the job's own.
+func TestCleanJobDropsInheritedBMESHEnv(t *testing.T) {
+	t.Setenv("BMESH_TOKEN", "secret-token")
+	t.Setenv("BMESH_CONFIG", "/daemon/config.toml")
+	j := Job{ID: "j1", Kind: "env", Dir: t.TempDir()}
+	cmd := `env | grep '^BMESH_' | cut -d= -f1 | sort | tr '\n' ' '`
+	if r := NewCommand(kind.Kind{Command: cmd}).Run(context.Background(), j); !strings.Contains(r.Output, "BMESH_TOKEN") {
+		t.Fatalf("a job not clean dropped the env: %q", r.Output)
+	}
+	j.Clean = true
+	r := NewCommand(kind.Kind{Command: cmd}).Run(context.Background(), j)
+	if want := "BMESH_COMMIT BMESH_FROM BMESH_JOB BMESH_KIND BMESH_REPLY BMESH_TREE "; !r.OK || r.Output != want {
+		t.Fatalf("clean job env %q, want %q", r.Output, want)
+	}
+}
