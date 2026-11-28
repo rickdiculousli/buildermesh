@@ -77,25 +77,63 @@ function renderRepoSelect() {
 }
 
 // --- needs you ---
-function copyBtn(text) {
-  if (!navigator.clipboard) return null;
-  return el('button', { type: 'button', class: 'btn', onclick: (ev) => {
-    navigator.clipboard.writeText(text).then(() => { ev.target.textContent = 'Copied'; setTimeout(() => { ev.target.textContent = 'Copy'; }, 1200); });
-  } }, 'Copy');
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
+  }
+  const ta = el('textarea', { readonly: true, 'aria-hidden': 'true', class: 'sr-only' }, text);
+  ta.value = text;
+  document.body.append(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove();
+  return ok;
 }
 const needLabel = { asking: 'asking', blocked: 'blocked', silent: 'silent', approval: 'approval', t3_expiring: 'T3 expiring', t3_expired: 'T3 expired', offline: 'offline' };
 function renderNeeds(needs) {
   const list = needs.filter((n) => matches(n.title, n.text, n.box, n.path));
   $('needs').hidden = list.length === 0;
   $('needs-n').textContent = list.length;
-  $('needs-list').replaceChildren(...list.map((n) => el('li', { class: 'row' },
-    badge(needLabel[n.kind] || n.kind, n.kind),
-    n.path ? el('button', { type: 'button', class: 'linkish', onclick: () => openLead(n.path) }, n.title) : el('span', { class: 'grow' }, n.title),
-    n.box && n.path ? el('span', { class: 'muted' }, n.box) : null,
-    n.kind.startsWith('t3') ? el('span', { class: 'muted' }, (n.kind === 't3_expired' ? 'expired ' + ago(n.at) + ' ago' : 'expires ' + ago(n.at)) + ' · sign in to T3 on ' + n.box) : null,
-    n.kind.startsWith('t3') ? null : age(n.at),
-    n.text ? el('div', { class: 'sub' }, n.text) : null,
-    n.command ? el('div', { class: 'sub cmd' }, el('code', null, n.command), copyBtn(n.command)) : null)));
+  $('needs-list').replaceChildren(...list.map((n) => {
+    let btn = null;
+    let row = null;
+    let reset = 0;
+    const doCopy = () => {
+      copyText(n.command).then((ok) => {
+        if (!ok || !btn) return;
+        btn.textContent = 'Copied';
+        btn.classList.add('copied');
+        if (row) row.classList.add('copied');
+        clearTimeout(reset);
+        reset = setTimeout(() => {
+          btn.textContent = 'Copy';
+          btn.classList.remove('copied');
+          if (row) row.classList.remove('copied');
+        }, 1400);
+      });
+    };
+    if (n.command) {
+      btn = el('button', { type: 'button', class: 'btn copy-btn', 'aria-live': 'polite', onclick: (ev) => { ev.stopPropagation(); doCopy(); } }, 'Copy');
+    }
+    row = el('li', {
+      class: 'row' + (n.command ? ' copyable' : ''),
+      title: n.command ? 'Click to copy command' : null,
+      onclick: n.command ? (ev) => {
+        if (ev.target.closest('a, button') || window.getSelection()?.toString()) return;
+        doCopy();
+      } : null,
+    },
+      badge(needLabel[n.kind] || n.kind, n.kind),
+      n.path ? el('button', { type: 'button', class: 'linkish', onclick: () => openLead(n.path) }, n.title) : el('span', { class: 'grow' }, n.title),
+      n.box && n.path ? el('span', { class: 'muted' }, n.box) : null,
+      n.kind.startsWith('t3') ? el('span', { class: 'muted' }, (n.kind === 't3_expired' ? 'expired ' + ago(n.at) + ' ago' : 'expires ' + ago(n.at)) + ' · sign in to T3 on ' + n.box) : null,
+      n.kind.startsWith('t3') ? null : age(n.at),
+      n.text ? el('div', { class: 'sub' }, n.text) : null,
+      n.command ? el('div', { class: 'sub cmd' }, el('code', null, n.command), btn) : null);
+    return row;
+  }));
 }
 
 // --- leads ---
