@@ -137,11 +137,11 @@ func (s *landStatus) cmdDone() {
 // at is a slot wait's poll: an inline kind's slot goes in its cmd, and
 // the text names only the slot; the lease (no command runs) names its
 // holder.
-func (s *landStatus) at(slot, holder string, place int) {
+func (s *landStatus) at(slot, holder string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c := s.land.Cmd; c != nil {
-		c.Wait = &mesh.LandWait{Slot: slot, Holder: holder, Place: place}
+		c.Wait = &mesh.LandWait{Slot: slot, Holder: holder}
 		s.changed("waiting for the "+slot+" slot for "+c.Kind, false)
 		return
 	}

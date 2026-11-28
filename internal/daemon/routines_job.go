@@ -27,8 +27,8 @@ import (
 const settleTimeout = 10 * time.Second
 
 // delivery is a fetched job until it is settled. While unsettled it is kept
-// in progress every ackWaitExtra/3 (20 s), so a job held in a batch or
-// running past the kind's timeout is not redelivered: every AckWait any box
+// in progress every ackWaitExtra/3 (20 s), so a job running past the
+// kind's timeout is not redelivered: every AckWait any box
 // writes is a timeout plus ackWaitExtra, so another box's shorter AckWait,
 // which applies to this box's pending jobs too, can't outrun the beat. A
 // loop that stops hands it back with a NAK (a running job's process group
@@ -44,28 +44,7 @@ type delivery struct {
 	stop chan struct{}
 	once sync.Once
 
-	held   bool // in f.held until started or settled
-	unheld sync.Once
-	noted  atomic.Bool // in the kind's bm-jobs entry until settled
-}
-
-// hold counts dl as waiting in a pool; call before handing it over.
-func (dl *delivery) hold() {
-	dl.held = true
-	dl.f.heldMu.Lock()
-	dl.f.held[dl] = dl.seq
-	dl.f.heldMu.Unlock()
-}
-
-// start ends dl's wait in a pool.
-func (dl *delivery) start() {
-	if dl.held {
-		dl.unheld.Do(func() {
-			dl.f.heldMu.Lock()
-			delete(dl.f.held, dl)
-			dl.f.heldMu.Unlock()
-		})
-	}
+	noted atomic.Bool // in the kind's bm-jobs entry until settled
 }
 
 func (r *routineSet) newDelivery(f *feed, m jetstream.Msg, j mesh.Job, from mesh.Path) *delivery {
@@ -100,7 +79,6 @@ func (r *routineSet) newDelivery(f *feed, m jetstream.Msg, j mesh.Job, from mesh
 }
 
 func (dl *delivery) settle(how string, do func() error) {
-	dl.start()
 	dl.once.Do(func() {
 		close(dl.stop)
 		dl.f.inflight.Add(-1)
@@ -187,8 +165,7 @@ func (r *routineSet) reply(dl *delivery, rep mesh.Reply) {
 	}
 }
 
-// worker is one instance path running jobs: a pooled instance across its
-// jobs, or a fresh run for one job.
+// worker is one fresh run's instance path running its job.
 type worker struct {
 	r     *routineSet
 	g     *group
@@ -221,15 +198,6 @@ func (w *worker) setState(state string) {
 	defer cancel()
 	if _, err := mesh.WriteState(ctx, w.r.d.Client, w.path, mesh.State{State: state, By: "daemon"}); err != nil {
 		w.r.d.Log.Warn("routines: state", "path", w.path, "state", state, "err", err)
-	}
-}
-
-// say keeps the instance working with text as its words.
-func (w *worker) say(text string) {
-	ctx, cancel := w.r.settleCtx()
-	defer cancel()
-	if _, err := mesh.WriteState(ctx, w.r.d.Client, w.path, mesh.State{State: "working", Text: text, By: "daemon"}); err != nil {
-		w.r.d.Log.Warn("routines: state", "path", w.path, "err", err)
 	}
 }
 
@@ -278,7 +246,6 @@ func (w *worker) end() {
 // slots are busy, or when the loop stops (mid-run, its process group
 // killed), so the next daemon runs it at once.
 func (w *worker) handle(dl *delivery) {
-	dl.start()
 	r, j := w.r, dl.job
 	ctx := r.ctx
 	fail := func(text string) {
@@ -412,10 +379,6 @@ func (w *worker) handle(dl *delivery) {
 	}
 	w.event("progress", text, dl.from.String())
 	w.idle()
-	if w.g.k.Mode != "fresh" && w.session != nil && w.session.ShouldRecycle(r.d.Now()) { // a fresh run's session ends with it
-		w.session.Recycle()
-		w.event("progress", "recycled", "")
-	}
 }
 
 // setup runs the checkout's [setup] (as committed at the job's commit,

@@ -73,12 +73,10 @@ type LandCmd struct {
 	Wait    *LandWait `json:"wait,omitempty"`
 }
 
-// LandWait is the slot an inline kind waits for, who holds it, and the
-// run's place in its line.
+// LandWait is the slot an inline kind waits for and who holds it.
 type LandWait struct {
 	Slot   string `json:"slot"`
 	Holder string `json:"holder"`
-	Place  int    `json:"place"`
 }
 
 // LandJob is a job a land run waits for the reply to: waiting, held or

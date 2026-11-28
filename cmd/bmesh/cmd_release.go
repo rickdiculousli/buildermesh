@@ -143,23 +143,14 @@ func (a *app) cmdRelease(args []string) error {
 	}
 	// A landing's trailers are on the commit that landed: it is in this
 	// release when the code head has it, and a later one's when it came
-	// after (a landing that changed no code). An old landing's `done at`
-	// commit came after the code it recorded, which a release may have
-	// tagged before it: a spec merged in the last release's history is in
-	// that release, not this one.
+	// after (a landing that changed no code).
 	landed := make([]*spec.Spec, 0, len(landings))
 	var ids []string
 	for _, l := range landings {
 		n, _ := strconv.Atoi(l.ID)
 		s, ok := spec.Find(specs, n)
-		if !l.Legacy {
-			if _, err := gitIn(ctx, repoPath, "merge-base", "--is-ancestor", l.At, head); err != nil {
-				continue
-			}
-		} else if ok && last != "" && s.Fields["merged"] != "" {
-			if _, err := gitIn(ctx, repoPath, "merge-base", "--is-ancestor", s.Fields["merged"], last); err == nil {
-				continue
-			}
+		if _, err := gitIn(ctx, repoPath, "merge-base", "--is-ancestor", l.At, head); err != nil {
+			continue
 		}
 		ids = append(ids, l.ID)
 		if ok {

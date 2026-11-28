@@ -84,12 +84,12 @@ func TestSettleFinishedFamilies(t *testing.T) {
 	f.member(t, fake, mesh.Node{Path: "demo-fix-1", Role: "fixer", Family: "demo-fix-1"}, "", done)
 	f.member(t, fake, mesh.Node{Path: "demo-008", Role: "lead", Family: "demo-fix-1"}, "", done)
 	// A round that settled done, and one whose engineer is done but the round is blocked.
-	if err := mesh.PutNode(f.ctx, f.c, mesh.Node{Path: "demo-round-1", Role: "round", Host: testHost}); err != nil {
+	if err := mesh.PutNode(f.ctx, f.c, mesh.Node{Path: "demo-round-1", Role: "round", Host: testHost, Children: []string{"eng", "ux"}}); err != nil {
 		t.Fatal(err)
 	}
 	meshtest.ForceState(t, f.c, "demo-round-1", done)
 	f.member(t, fake, mesh.Node{Path: "demo-round-1.eng", Role: "engineer", Parent: "demo-round-1"}, "", done)
-	if err := mesh.PutNode(f.ctx, f.c, mesh.Node{Path: "demo-round-2", Role: "round", Host: testHost}); err != nil {
+	if err := mesh.PutNode(f.ctx, f.c, mesh.Node{Path: "demo-round-2", Role: "round", Host: testHost, Children: []string{"eng", "ux"}}); err != nil {
 		t.Fatal(err)
 	}
 	meshtest.ForceState(t, f.c, "demo-round-2", mesh.State{State: "blocked", Text: "ux blocked"})

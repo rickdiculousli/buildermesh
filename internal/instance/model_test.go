@@ -50,9 +50,8 @@ func flag(argv, name string) string {
 	return ""
 }
 
-func TestModelInstanceResumesAndRecycles(t *testing.T) {
-	k := kind.Kind{Name: "review", Model: "m-test", Prompt: "SETUP PROMPT", Allow: []string{"Bash(go test:*)"},
-		RecycleUses: 2, RecycleContext: 120000, RecycleIdle: time.Hour}
+func TestModelInstanceResumes(t *testing.T) {
+	k := kind.Kind{Name: "review", Model: "m-test", Prompt: "SETUP PROMPT", Allow: []string{"Bash(go test:*)"}}
 	m := NewModel(k, "m-test", fakeClaude(t))
 	j := Job{ID: "j1", Kind: "review", Commit: "c0ffee", Tree: "7ree", Args: []string{"x", "y"}, Text: "look at it", Dir: t.TempDir()}
 	t.Setenv("FAKE_RESULT", "fine")
@@ -81,12 +80,8 @@ func TestModelInstanceResumesAndRecycles(t *testing.T) {
 			t.Fatalf("first stdin %q lacks %q", stdin, want)
 		}
 	}
-	now := time.Now()
-	if m.Uses() != 1 || m.ShouldRecycle(now) {
-		t.Fatalf("after one use: uses %d, ShouldRecycle %v", m.Uses(), m.ShouldRecycle(now))
-	}
-	if !m.ShouldRecycle(now.Add(2 * time.Hour)) {
-		t.Fatal("idle past recycle_idle: want ShouldRecycle")
+	if m.Uses() != 1 {
+		t.Fatalf("after one use: uses %d", m.Uses())
 	}
 
 	j.Effort = "high"
@@ -101,27 +96,14 @@ func TestModelInstanceResumesAndRecycles(t *testing.T) {
 	if strings.Contains(stdin, "SETUP PROMPT") || !strings.Contains(stdin, "look at it") {
 		t.Fatalf("second stdin %q: want the job text without the prompt", stdin)
 	}
-	if m.Uses() != 2 || !m.ShouldRecycle(time.Now()) {
-		t.Fatalf("after recycle_uses: uses %d, want ShouldRecycle", m.Uses())
-	}
-
-	m.Recycle()
-	if m.Uses() != 0 || m.ShouldRecycle(time.Now().Add(2*time.Hour)) {
-		t.Fatalf("after Recycle: uses %d, ShouldRecycle %v", m.Uses(), m.ShouldRecycle(time.Now().Add(2*time.Hour)))
-	}
-	_, argv, stdin = runLogged(t, m, j)
-	nid := flag(argv, "--session-id")
-	if nid == "" || nid == id || flag(argv, "--resume") != "" || !strings.Contains(stdin, "SETUP PROMPT") {
-		t.Fatalf("after Recycle argv %q stdin %q: want a new --session-id and the prompt", argv, stdin)
+	if m.Uses() != 2 {
+		t.Fatalf("after two uses: uses %d", m.Uses())
 	}
 
 	t.Setenv("FAKE_CACHE", "200000")
 	r, argv, _ = runLogged(t, m, j)
-	if flag(argv, "--resume") != nid || r.Context != 201000 || m.LastContext() != 201000 {
-		t.Fatalf("argv %q reply %+v: want --resume %s and context 201000", argv, r, nid)
-	}
-	if !m.ShouldRecycle(time.Now()) {
-		t.Fatal("context past recycle_context: want ShouldRecycle")
+	if flag(argv, "--resume") != id || r.Context != 201000 || m.LastContext() != 201000 {
+		t.Fatalf("argv %q reply %+v: want --resume %s and context 201000", argv, r, id)
 	}
 }
 

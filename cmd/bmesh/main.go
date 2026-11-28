@@ -232,10 +232,9 @@ commands:
                                            hold a lease while a command runs; exit with its code
   routine list [--json]                    the repo's kinds with their instances and queue depth
   routine status [<kind>] [--json]         a kind's (or every kind's) instances with state and model
-  routine queue <kind> [--commit C] [--model M] [--effort E] [--go] [--rerun] [--again] [--text T] [-- args...]
+  routine queue <kind> [--commit C] [--model M] [--effort E] [--rerun] [--again] [--text T] [-- args...]
                                            queue a job (a deterministic kind answers from a recorded result; a
                                            review for a branch that has one is refused without --again)
-  routine go <kind>                        tell the kind's instances to start on waiting jobs
   routine wait <job id> [--timeout D]      wait for a job's reply; print its output, exit 0 ok / 1 fail / 5 timeout
   routine run <kind> [--commit HEAD] [--model M] [--effort E] [--here] [--rerun] [--text T] [-- args...]
                                            run a kind on this worktree's HEAD (its tree clean) and record its

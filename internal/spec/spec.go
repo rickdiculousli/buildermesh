@@ -176,50 +176,6 @@ func ScanMainLocal(ctx context.Context, repoPath, glob string) ([]*Spec, error) 
 	return specs, nil
 }
 
-// Done is the verdict of CheckDone. Verified is the spec's verified line,
-// parsed; OK and Why do not depend on it.
-type Done struct {
-	Path, Status, Merged string
-	OK                   bool
-	Why                  string
-	Verified             []Entry
-}
-
-// CheckDone reports whether spec id has landed as done with a merged value
-// that is on main (origin/main when the repo has an origin). A missing spec
-// is a verdict (OK false), a malformed one (frontmatter or verified line) an
-// error.
-func CheckDone(repoPath, glob, id string) (Done, error) {
-	p, text, ref, err := findOnMain(context.Background(), repoPath, glob, id, true)
-	var nf *notFoundError
-	if errors.As(err, &nf) {
-		return Done{Why: nf.Error()}, nil
-	}
-	if err != nil {
-		return Done{}, err
-	}
-	fm, err := Frontmatter(text)
-	if err != nil {
-		return Done{Path: p}, fmt.Errorf("%s: %w", p, err)
-	}
-	verified, err := ParseVerified(fm["verified"])
-	if err != nil {
-		return Done{Path: p}, fmt.Errorf("%s: %w", p, err)
-	}
-	d := Done{Path: p, Status: fm["status"], Merged: fm["merged"], Verified: verified}
-	switch {
-	case d.Status != "done":
-		d.Why = "status is " + d.Status
-	case d.Merged == "":
-		d.Why = "merged is empty"
-	case !onRef(repoPath, d.Merged, ref):
-		d.Why = "merged " + d.Merged + " is not on " + ref
-	default:
-		d.OK = true
-	}
-	return d, nil
-}
-
 // onRef reports whether rev names a commit that ref contains.
 func onRef(repoPath, rev, ref string) bool {
 	sha, err := git(repoPath, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")

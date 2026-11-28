@@ -12,32 +12,11 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
 )
 
-// landRelease lands spec id of kind on the demo repo's main as a lead would:
-// a code commit, then the spec's `NNN: done at` commit, both pushed. It
-// returns the code commit.
+// landRelease lands spec id of kind on the demo repo's main as land does,
+// its code in code-<id>.txt (landTrailers). It returns the commit.
 func landRelease(t *testing.T, repo, id, kind string) string {
 	t.Helper()
-	return landReleaseWith(t, repo, id, kind, "")
-}
-
-// landReleaseWith is landRelease with more of the spec's body after its
-// Proposal.
-func landReleaseWith(t *testing.T, repo, id, kind, more string) string {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(repo, "code-"+id+".txt"), []byte(id), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	meshtest.Git(t, repo, "add", "-A")
-	meshtest.Git(t, repo, "commit", "-qm", "build "+id)
-	code := gitOut(t, "-C", repo, "rev-parse", "HEAD")
-	text := "---\nid: " + id + "\ntitle: Spec " + id + "\nkind: " + kind + "\nsize: S\nstatus: done\nmerged: " + code + "\n---\n\n## Proposal\nx\n" + more
-	if err := os.WriteFile(filepath.Join(repo, "docs", "proposals", id+"-spec.md"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	meshtest.Git(t, repo, "add", "-A")
-	meshtest.Git(t, repo, "commit", "-qm", id+": done at "+code[:8])
-	meshtest.Git(t, repo, "push", "-q", "origin", "main")
-	return code
+	return landTrailers(t, repo, id, kind, "code-"+id+".txt")
 }
 
 // landTrailers lands spec id of kind as land does now: one commit with
@@ -134,7 +113,7 @@ func TestRelease(t *testing.T) {
 	if out, errs, exit := runCLI(t, nil, "release", "demo"); exit != 0 || !strings.HasPrefix(out, "released demo v0.1.1 at ") || !strings.HasSuffix(out, " (021)\n") {
 		t.Fatalf("refinement: %d %q %q", exit, out, errs)
 	}
-	landTrailers(t, repo, "022", "feature", "code-022.txt") // landed with trailers, beside old landings
+	landTrailers(t, repo, "022", "feature", "code-022.txt")
 	landRelease(t, repo, "023", "refinement")
 	if out, _, exit := runCLI(t, nil, "release", "demo", "--dry-run", "--patch"); exit != 0 || !strings.HasPrefix(out, "would release demo v0.1.2 at ") {
 		t.Fatalf("--patch: %d %q", exit, out)
@@ -172,11 +151,11 @@ func TestRelease(t *testing.T) {
 		t.Fatalf("describe at the tag: %q", got)
 	}
 	past := landRelease(t, repo, "025", "refinement")
-	if got := selfupdate.Describe(repo, "main"); got != "v0.2.1+2" {
+	if got := selfupdate.Describe(repo, "main"); got != "v0.2.1+1" {
 		t.Fatalf("describe past the tag: %q (code %s)", got, past[:8])
 	}
-	v := selfupdate.Version{Revision: past, Time: "2026-10-16T22:38:04Z", Release: "v0.2.1+2"}
-	if v.String() != "v0.2.1+2 ("+past[:8]+" 2026-10-16T22:38:04Z)" {
+	v := selfupdate.Version{Revision: past, Time: "2026-10-16T22:38:04Z", Release: "v0.2.1+1"}
+	if v.String() != "v0.2.1+1 ("+past[:8]+" 2026-10-16T22:38:04Z)" {
 		t.Fatalf("version %q", v.String())
 	}
 

@@ -445,7 +445,7 @@ func TestTreeEndpoint(t *testing.T) {
 		t.Fatalf("routines %s", body)
 	}
 	rev, ver := v.Routines[0], v.Routines[1]
-	if rev.Kind != "review" || rev.Mode != "pooled" || rev.Depth != 1 || len(rev.Instances) != 3 {
+	if rev.Kind != "review" || rev.Mode != "fresh" || rev.Depth != 1 || len(rev.Instances) != 3 {
 		t.Fatalf("review %+v", rev)
 	}
 	byKey := map[string]Instance{}
@@ -730,7 +730,7 @@ func TestRoutinesEndpointListsLeases(t *testing.T) {
 		ver.Leases[0].ExpiresAt != now.Add(time.Hour).UTC().Format(time.RFC3339) {
 		t.Fatalf("verify %+v", ver)
 	}
-	if rev.Mode != "pooled" || rev.Deterministic || rev.Results != 0 || len(rev.Leases) != 0 || len(rev.Instances) != 1 {
+	if rev.Mode != "fresh" || rev.Deterministic || rev.Results != 0 || len(rev.Leases) != 0 || len(rev.Instances) != 1 {
 		t.Fatalf("review %+v", rev)
 	}
 	if lint.Mode != "" || lint.Deterministic || lint.Results != 1 || len(lint.Instances) != 0 {

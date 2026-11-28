@@ -137,7 +137,7 @@ func TestStatusShowsInstanceHost(t *testing.T) {
 	out, errs, code := runCLI(t, nil, "routine", "status", "mac-build")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if code != 0 || len(lines) != 2 || strings.Join(strings.Fields(lines[0]), " ") != "KIND MODE DETERMINISTIC RUN DEPTH INSTANCE HOST STATE MODEL" ||
-		strings.Join(strings.Fields(lines[1]), " ") != "mac-build pooled false make 0 routine.mac-build.cmd-1 ricks-macbook idle -" {
+		strings.Join(strings.Fields(lines[1]), " ") != "mac-build fresh false make 0 routine.mac-build.cmd-1 ricks-macbook idle -" {
 		t.Fatalf("status: %d %q %q", code, out, errs)
 	}
 	out, _, code = runCLI(t, nil, "routine", "status", "mac-build", "--json")
@@ -181,7 +181,7 @@ func TestQueuePooledKindNeedsPushWithOrigin(t *testing.T) {
 	meshtest.Git(t, repo, "push", "-q", "origin", "main")
 	meshtest.Git(t, repo, "checkout", "-q", "-b", "feature")
 	meshtest.CommitFiles(t, repo, map[string]string{"b.txt": "b\n"})
-	// A daemon on another box takes a pooled job too, and fetches from origin.
+	// A daemon on another box takes a fresh job too, and fetches from origin.
 	_, errs, code := runCLI(t, as("app-001"), "routine", "queue", "build")
 	if code != 3 || errs != "bmesh: push first: build can run on another box, which fetches the commit from origin: git push origin HEAD, then queue it again\n" {
 		t.Fatalf("unpushed: %d %q", code, errs)

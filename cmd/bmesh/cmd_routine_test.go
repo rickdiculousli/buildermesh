@@ -199,26 +199,22 @@ func TestWaitReturnsReplyExitByOK(t *testing.T) {
 	}
 }
 
-func TestRoutineListStatusAndGo(t *testing.T) {
+func TestRoutineListAndStatus(t *testing.T) {
 	c, ctx := setup(t)
 	kindRepo(t, map[string]string{
 		"verify": "deterministic = true\ncommand = \"make test\"\n",
 		"review": "models = [\"m1\", \"m2\"]\n",
 	})
 	putNode(t, c, ctx, mesh.Node{Path: "routine.review.m1-1", Role: "routine", Model: "m1"})
-	out, errs, code := runCLI(t, as("app-001"), "routine", "go", "review")
-	if code != 0 || !strings.HasPrefix(out, "sent ") {
-		t.Fatalf("go: %d %q %q", code, out, errs)
-	}
-	out, errs, code = runCLI(t, nil, "routine", "list")
+	out, errs, code := runCLI(t, nil, "routine", "list")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if code != 0 || len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != "KIND MODE DETERMINISTIC RUN INSTANCES DEPTH" {
 		t.Fatalf("list: %d %q %q", code, out, errs)
 	}
-	if got := strings.Join(strings.Fields(lines[1]), " "); got != "review pooled false m1,m2 1 1" {
+	if got := strings.Join(strings.Fields(lines[1]), " "); got != "review fresh false m1,m2 1 0" {
 		t.Fatalf("review row %q", got)
 	}
-	if got := strings.Join(strings.Fields(lines[2]), " "); got != "verify pooled true make test 0 0" {
+	if got := strings.Join(strings.Fields(lines[2]), " "); got != "verify fresh true make test 0 0" {
 		t.Fatalf("verify row %q", got)
 	}
 	out, _, code = runCLI(t, nil, "routine", "list", "--json")

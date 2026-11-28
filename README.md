@@ -282,7 +282,6 @@ One always-on box runs the hub; the other boxes reach it over a tailnet such as 
 |---|---|
 | [`bmesh whoami`](docs/manual.md#bmesh-whoami) |  |
 | [`bmesh context`](docs/manual.md#bmesh-context) | `[--json]` |
-| [`bmesh audit [<path>]`](docs/manual.md#bmesh-audit) | `[--session ID] [--json]` |
 | [`bmesh usage [<path>]`](docs/manual.md#bmesh-usage) | `[--session ID] [--since D] [--repo R] [--calls] [--json]` |
 | [`bmesh started\|progress\|blocked\|ask`](docs/manual.md#bmesh-started-progress-blocked-ask-done) | `[--text T]` |
 | [`bmesh done`](docs/manual.md#bmesh-started-progress-blocked-ask-done) | `--commit SHA [--text T]` |
@@ -304,7 +303,6 @@ One always-on box runs the hub; the other boxes reach it over a tailnet such as 
 | [`bmesh routine list`](docs/manual.md#bmesh-routine-list) | `[--json]` |
 | [`bmesh routine status [<kind>]`](docs/manual.md#bmesh-routine-status) | `[--json]` |
 | [`bmesh routine queue <kind>`](docs/manual.md#bmesh-routine-queue) | `[--commit C] [--model M] [--effort E] [--go] [--rerun] [--again] [--text T] [-- args...]` |
-| [`bmesh routine go <kind>`](docs/manual.md#bmesh-routine-go) |  |
 | [`bmesh routine wait <job id>`](docs/manual.md#bmesh-routine-wait) | `[--timeout D]` |
 | [`bmesh routine run <kind>`](docs/manual.md#bmesh-routine-run) | `[--commit HEAD] [--model M] [--effort E] [--here] [--rerun] [--text T] [-- args...]` |
 | [`bmesh result find <kind>`](docs/manual.md#bmesh-result-find) | `[--commit C] [--model M] [--json] [-- args...]` |
@@ -313,7 +311,6 @@ One always-on box runs the hub; the other boxes reach it over a tailnet such as 
 | [`bmesh lock-lease renew <key>`](docs/manual.md#bmesh-lock-lease) | `[--ttl D]` |
 | [`bmesh lock-lease release <key>`](docs/manual.md#bmesh-lock-lease) |  |
 | [`bmesh lock-lease run <slot>`](docs/manual.md#bmesh-lock-lease) | `[--ttl D] -- <cmd...>` |
-| [`bmesh run`](docs/manual.md#bmesh-run) | `[--timeout D] [--no-stall] -- <cmd...>` |
 | [`bmesh setup`](docs/manual.md#bmesh-setup) | `[--check] [--force]` |
 | [`bmesh land`](docs/manual.md#bmesh-land) | `[--spec NNN] [--size XS\|S\|M\|L] [--ttl D] [--wait D]` |
 | [`bmesh ready`](docs/manual.md#bmesh-ready) | `--text "<done line>" [--size XS\|S\|M\|L] \| --cancel` |

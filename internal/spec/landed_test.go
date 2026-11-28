@@ -8,8 +8,8 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/meshtest"
 )
 
-// A commit's trailers name its landing; an old record commit's subject
-// does; the range lists each id once, oldest first; LandingOf finds the
+// A commit's trailers name its landing (an old `NNN: done at` record
+// commit names none); the range lists each id once, oldest first; LandingOf finds the
 // newest landing of an id on main.
 func TestLandings(t *testing.T) {
 	repo := newRepo(t)
@@ -27,14 +27,14 @@ func TestLandings(t *testing.T) {
 	commit("again\n\nSpec: 012\nVerified: verify ok t:00000000")
 
 	l, err := ReadLanded(ctx, repo, a)
-	if err != nil || l.Commit != a || l.Spec != "012" || l.Verified != "review fail t:0011aabb m:claude-opus-5-5 at:882e6c94; verify ok t:3f2a9c1e" || l.Legacy != "" {
+	if err != nil || l.Commit != a || l.Spec != "012" || l.Verified != "review fail t:0011aabb m:claude-opus-5-5 at:882e6c94; verify ok t:3f2a9c1e" {
 		t.Fatalf("%+v %v", l, err)
 	}
-	if l, _ := ReadLanded(ctx, repo, a+"~1"); l.Spec != "" || l.Legacy != "011" || l.LegacyAt != work[:8] {
-		t.Fatalf("legacy %+v", l)
+	if l, _ := ReadLanded(ctx, repo, a+"~1"); l.Spec != "" {
+		t.Fatalf("old record %+v", l)
 	}
 	got, err := Landings(ctx, repo, base+"..HEAD")
-	want := []Landing{{ID: "011", At: work[:8], Legacy: true}, {ID: "012", At: a}}
+	want := []Landing{{ID: "012", At: a}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v %v", got, err)
 	}

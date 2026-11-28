@@ -28,7 +28,6 @@ type Job struct {
 	Model  string   `json:"model"`
 	Effort string   `json:"effort,omitempty"`
 	Text   string   `json:"text"`
-	Go     bool     `json:"go"`
 	Rerun  bool     `json:"rerun"`
 }
 

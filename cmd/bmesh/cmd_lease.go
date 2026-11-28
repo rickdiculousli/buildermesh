@@ -27,8 +27,8 @@ const (
 	minTTL     = 3 * time.Second // renewals run every ttl/3
 )
 
-// leaseSignals delivers the signals that interrupt `lock-lease run` and
-// `bmesh run`; tests replace it.
+// leaseSignals delivers the signals that interrupt a lease's wait and hold;
+// tests replace it.
 var leaseSignals = func() (<-chan os.Signal, func()) {
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM)
@@ -139,8 +139,8 @@ func slotCapacity(slot string) (int, error) {
 
 // leaseRun holds a lease on slot while argv runs, waiting its turn for it
 // as withLeases does. The command runs in its own process group so the
-// whole group can be killed when the lease is lost, yielded or the run
-// interrupted; otherwise the command's exit code is returned.
+// whole group can be killed when the lease is lost or the run interrupted;
+// otherwise the command's exit code is returned.
 func (a *app) leaseRun(slot string, argv []string, ttl time.Duration) error {
 	ctx, cancel := cmdCtx()
 	holder, err := a.identityOrHost(ctx, "lock-lease")
@@ -148,7 +148,7 @@ func (a *app) leaseRun(slot string, argv []string, ttl time.Duration) error {
 	if err != nil {
 		return err
 	}
-	return a.withLeases([]string{slot}, holder, ttl, slotCapacity, a.roleWait(a.stderr), func(ctx context.Context) error {
+	return a.withLeases([]string{slot}, holder, ttl, slotCapacity, leaseWait{out: a.stderr}, func(ctx context.Context) error {
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = a.stdin, a.stdout, a.stderr
 		shell.Group(cmd)
@@ -167,104 +167,52 @@ func (a *app) leaseRun(slot string, argv []string, ttl time.Duration) error {
 	})
 }
 
-// leaseWait is how a run waits for its slots: its priority, set by role
-// and never by a flag, and where it says that it waits.
+// leaseWait is how a run waits for its slots and where it says that it
+// waits.
 type leaseWait struct {
-	prio      mesh.Priority
-	why       string                // an urgent wait's reason, named in the yield it asks of a best-effort holder; "" asks none
-	out       io.Writer             // where each new waiting line goes
-	say       func(text string)     // the run's status line, given each new waiting line and "" once it holds; nil: none
-	check     func(by string) error // called with the holder before each pause; an error ends the wait
-	deadline  time.Time             // given up at (exit 5); zero: none
-	preempted string                // who made this run yield, while it waits again
-	said      bool                  // say was given a line since the run last held its slots
-	held      []string              // the places a wait for a later slot already took: renewed each poll, and given up when one is asked to yield
-	sigs      <-chan os.Signal      // ends the wait, "interrupted"; nil: none
-	// at, when set, is told at each poll that waits the slot waited for,
-	// who holds it and the run's place in its line.
-	at func(slot, holder string, place int)
+	out      io.Writer             // where each new waiting line goes
+	say      func(text string)     // the run's status line, given each new waiting line and "" once it holds; nil: none
+	check    func(by string) error // called with the holder before each pause; an error ends the wait
+	deadline time.Time             // given up at (exit 5); zero: none
+	said     bool                  // say was given a line since the run last held its slots
+	held     []string              // the places a wait for a later slot already took: renewed each poll
+	sigs     <-chan os.Signal      // ends the wait, "interrupted"; nil: none
+	// at, when set, is told at each poll that waits the slot waited for
+	// and who holds it.
+	at func(slot, holder string)
 	// track, when set, is told each command an inline run starts (its
 	// setup, then the kind) and gets its output as it is printed.
 	track func(kind, command string) io.Writer
 }
 
-// roleWait is an inline run's wait outside land: urgent from the operator
-// node, best effort from any other.
-func (a *app) roleWait(out io.Writer) leaseWait {
-	if a.givenNode() == "operator" {
-		return leaseWait{prio: mesh.Urgent, why: "the operator's run", out: out}
-	}
-	return leaseWait{prio: mesh.BestEffort, out: out}
-}
-
-// waiterTTL is how long a waiter's place outlasts its last poll, so a
-// waiter that died drops out of line. Tests shorten it.
-var waiterTTL = 30 * time.Second
-
-// acquireWait takes a place in slot (capacity places) for holder, waiting
-// its turn: it records holder as a waiter beside the slot's leases every
-// landPoll, and takes a place once one is free for it in the waiters'
-// order (urgent first, then oldest first). An urgent wait with every place
-// held marks the best-effort holder that started last to yield (one per
-// urgent waiter ahead of it and itself). Each new line of the wait is
-// printed and said; check runs before each pause, and past the deadline
-// it gives up (exit 5). Each poll renews w.held, the places a wait for a
-// later slot already took: a lost one exits 1 "lease lost", and one asked
-// to yield returns *yielded. A signal on w.sigs ends it (exit 1). The
-// waiter's record goes when it returns.
+// acquireWait takes a place in slot (capacity places) for holder, trying
+// again every landPoll while every place is held. Each new line of the
+// wait is printed and said; check runs before each pause, and past the
+// deadline it gives up (exit 5). Each poll renews w.held, the places a
+// wait for a later slot already took: a lost one exits 1 "lease lost". A
+// signal on w.sigs ends it (exit 1).
 func (a *app) acquireWait(slot, holder string, ttl time.Duration, capacity int, w *leaseWait) (string, error) {
-	since, said, prio := time.Now(), "", w.prio
-	defer func() {
-		ctx, cancel := cmdCtx()
-		defer cancel()
-		mesh.DeleteWaiter(ctx, a.client, slot, holder, prio) // one that outlives a failure expires
-	}()
+	said := ""
 	for {
 		ctx, cancel := cmdCtx()
-		now := time.Now()
 		if err := a.keepHeld(ctx, holder, ttl, w); err != nil {
 			cancel()
 			return "", err
 		}
-		err := mesh.PutWaiter(ctx, a.client, slot, mesh.Waiter{Holder: holder, Priority: w.prio, Why: w.why, Since: since}, waiterTTL, now)
-		var line mesh.SlotLine
-		if err == nil {
-			line, err = mesh.SlotQueue(ctx, a.client, slot, capacity, now)
-		}
-		if err != nil {
+		key, err := mesh.AcquireLease(ctx, a.client, slot, holder, ttl, capacity, time.Now())
+		if !errors.Is(err, mesh.ErrBusy) {
 			cancel()
-			return "", err
-		}
-		place := slices.IndexFunc(line.Waiters, func(x mesh.Waiter) bool { return x.Holder == holder && x.Priority == w.prio })
-		if place < 0 {
-			place = len(line.Waiters) // expired between the write and the read: last until the next poll
-		}
-		text, by := waitLine(slot, line, place+1, w.preempted)
-		if place < line.Free {
-			key, err := mesh.AcquireRanked(ctx, a.client, slot, holder, w.prio, ttl, capacity, time.Now())
-			cancel()
-			if errors.Is(err, mesh.ErrBusy) {
-				continue // taken since the read: read again at once
-			}
-			if err == nil && w.preempted != "" {
-				if said == "" {
-					w.tell(text)
-				}
-				w.preempted = ""
-			}
 			return key, err
 		}
-		if w.prio == mesh.Urgent && w.why != "" && line.Free == 0 {
-			err = askYield(ctx, a.client, line, place, holder+" ("+w.why+")")
-		}
+		by, err := slotHolder(ctx, a.client, slot)
 		cancel()
 		if err != nil {
 			return "", err
 		}
 		if w.at != nil {
-			w.at(slot, by, place+1)
+			w.at(slot, by)
 		}
-		if text != said {
+		if text := "waiting for " + slot + " (held by " + by + ")"; text != said {
 			w.tell(text)
 			said = text
 		}
@@ -284,8 +232,24 @@ func (a *app) acquireWait(slot, holder string, ttl time.Duration, capacity int, 
 	}
 }
 
-// keepHeld renews the places w.held while a wait for a later slot goes
-// on, and reads a best-effort run's for a yield asked of it.
+// slotHolder is who holds slot's first unexpired place, "someone" when the
+// read finds none (released since the acquire).
+// shortcut: names the first place's holder only; name each when a slot of capacity > 1 needs it.
+func slotHolder(ctx context.Context, c *mesh.Client, slot string) (string, error) {
+	leases, err := mesh.ListLeases(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now()
+	for _, l := range leases {
+		if l.Slot == slot && l.ExpiresAt.After(now) {
+			return l.Holder, nil
+		}
+	}
+	return "someone", nil
+}
+
+// keepHeld renews the places w.held while a wait for a later slot goes on.
 func (a *app) keepHeld(ctx context.Context, holder string, ttl time.Duration, w *leaseWait) error {
 	for _, key := range w.held {
 		if err := mesh.RenewLease(ctx, a.client, key, holder, ttl, time.Now()); err != nil {
@@ -293,16 +257,6 @@ func (a *app) keepHeld(ctx context.Context, holder string, ttl time.Duration, w 
 				return fail(exitError, "lease lost")
 			}
 			return err
-		}
-		if w.prio != mesh.BestEffort {
-			continue
-		}
-		by, err := mesh.LeaseYield(ctx, a.client, key, holder)
-		if err != nil {
-			return err
-		}
-		if by != "" {
-			return &yielded{by: by}
 		}
 	}
 	return nil
@@ -317,81 +271,25 @@ func (w *leaseWait) tell(text string) {
 	}
 }
 
-// waitLine is a wait's line at place in line, and who holds the slot
-// ("someone" when no place is held): "waiting for <slot> (held by
-// <holder>, <priority>); #N", or, waiting again after a yield,
-// "preempted by <holder> (<why>); waiting again at #N".
-func waitLine(slot string, line mesh.SlotLine, place int, preempted string) (text, by string) {
-	by, held := "someone", ""
-	if len(line.Held) > 0 {
-		// shortcut: names the first place's holder only; name each when a slot of capacity > 1 needs it.
-		h := line.Held[0]
-		by, held = h.Holder, " (held by "+h.Holder
-		if p := h.Priority.Word(); p != "" {
-			held += ", " + p
-		}
-		held += ")"
-	}
-	if preempted != "" {
-		return fmt.Sprintf("preempted by %s; waiting again at #%d", preempted, place), by
-	}
-	return fmt.Sprintf("waiting for %s%s; #%d", slot, held, place), by
-}
-
-// askYield marks the best-effort holder of line that started last to yield
-// to by, the urgent waiter at place, unless the places already marked
-// cover every urgent waiter up to it.
-func askYield(ctx context.Context, c *mesh.Client, line mesh.SlotLine, place int, by string) error {
-	ahead := 0
-	for _, w := range line.Waiters[:min(place, len(line.Waiters))] {
-		if w.Priority == mesh.Urgent {
-			ahead++
-		}
-	}
-	var pick *mesh.Lease
-	marked := 0
-	for i, l := range line.Held {
-		switch {
-		case l.Yield != "":
-			marked++
-		case l.Priority == mesh.BestEffort && (pick == nil || l.Started.After(pick.Started)):
-			pick = &line.Held[i]
-		}
-	}
-	if pick == nil || marked > ahead {
-		return nil
-	}
-	return mesh.AskYield(ctx, c, *pick, by)
-}
-
 // withLeases waits for a place in each slot for holder, in sorted order so
 // two runs never each hold what the other waits for (capacity per slot
-// from capacity; see acquireWait), then runs body, renewing every
-// lease each ttl/3. A failed wait releases the places already taken. A
-// failed renew cancels body's context and exits 1 "lease lost"; SIGINT or
-// SIGTERM cancels it, releases the leases and exits 1 "interrupted". A
-// best-effort run asked to yield has body's context cancelled (its
-// child's process group killed), releases its leases and waits again as
-// urgent, so it yields at most once, then runs body again; otherwise the
+// from capacity; see acquireWait), then runs body, renewing every lease
+// each ttl/3. A failed wait releases the places already taken. A failed
+// renew cancels body's context and exits 1 "lease lost"; SIGINT or SIGTERM
+// cancels it, releases the leases and exits 1 "interrupted"; otherwise the
 // leases are released and body's error is returned.
 func (a *app) withLeases(slots []string, holder string, ttl time.Duration, capacity func(slot string) (int, error),
 	w leaseWait, body func(ctx context.Context) error) error {
 	slots = slices.Sorted(slices.Values(slots))
-	for {
-		keys, err := a.waitAll(slots, holder, ttl, capacity, &w)
-		var y *yielded
-		if err == nil {
-			if w.said {
-				w.say("")
-				w.said = false
-			}
-			err = a.holdLeases(keys, holder, ttl, w.prio == mesh.BestEffort, body)
-		}
-		if !errors.As(err, &y) {
-			return err
-		}
-		w.prio, w.why, w.preempted = mesh.Urgent, "", y.by
+	keys, err := a.waitAll(slots, holder, ttl, capacity, &w)
+	if err != nil {
+		return err
 	}
+	if w.said {
+		w.say("")
+		w.said = false
+	}
+	return a.holdLeases(keys, holder, ttl, body)
 }
 
 // waitAll waits for each of slots in turn, as withLeases does, SIGINT or
@@ -416,11 +314,6 @@ func (a *app) waitAll(slots []string, holder string, ttl time.Duration, capacity
 	return w.held, nil
 }
 
-// yielded is holdLeases giving its leases up to an urgent waiter, by.
-type yielded struct{ by string }
-
-func (y *yielded) Error() string { return "preempted by " + y.by }
-
 // releaseLeases gives back keys held by holder; the first failure is
 // returned after every key was tried.
 func (a *app) releaseLeases(keys []string, holder string) error {
@@ -436,45 +329,24 @@ func (a *app) releaseLeases(keys []string, holder string) error {
 }
 
 // holdLeases runs body while holder holds keys, as withLeases describes,
-// and releases them after. A preemptable holder reads its leases every
-// landPoll for a yield asked of it; asked, it returns *yielded.
-func (a *app) holdLeases(keys []string, holder string, ttl time.Duration, preemptable bool, body func(ctx context.Context) error) error {
+// and releases them after.
+func (a *app) holdLeases(keys []string, holder string, ttl time.Duration, body func(ctx context.Context) error) error {
 	release := func() error { return a.releaseLeases(keys, holder) }
 	sigs, stopSigs := leaseSignals()
 	defer stopSigs()
 	runCtx, kill := context.WithCancel(context.Background())
 	defer kill()
 	var lost, interrupted atomic.Bool
-	yieldTo := "" // written before watched closes
 	stop := make(chan struct{})
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
 		t := time.NewTicker(ttl / 3)
 		defer t.Stop()
-		var polls <-chan time.Time
-		if preemptable {
-			p := time.NewTicker(landPoll)
-			defer p.Stop()
-			polls = p.C
-		}
 		for {
 			select {
 			case <-stop:
 				return
-			case <-polls:
-				ctx, cancel := cmdCtx()
-				for _, key := range keys {
-					if by, err := mesh.LeaseYield(ctx, a.client, key, holder); err == nil && by != "" {
-						yieldTo = by
-						break
-					}
-				}
-				cancel()
-				if yieldTo != "" {
-					kill()
-					return
-				}
 			case <-sigs:
 				interrupted.Store(true)
 				kill()
@@ -504,9 +376,6 @@ func (a *app) holdLeases(keys []string, holder string, ttl time.Duration, preemp
 	}
 	if err := release(); err != nil {
 		return err
-	}
-	if yieldTo != "" && !interrupted.Load() {
-		return &yielded{by: yieldTo}
 	}
 	if interrupted.Load() {
 		return fail(exitError, "interrupted")

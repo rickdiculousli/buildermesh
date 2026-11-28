@@ -108,26 +108,9 @@ func TestRoundsOnceSettlesAOneThreadRoundOnItsThread(t *testing.T) {
 	}
 }
 
-func TestRoundsOnceWaitsForUXOnARoundFromBeforeChildren(t *testing.T) {
-	f := setup(t)
-	// A round started before rounds recorded their children had two.
-	if err := mesh.PutNode(f.ctx, f.c, mesh.Node{Path: "demo-round-1", Role: "round", Repo: "demo", Host: testHost}); err != nil {
-		t.Fatal(err)
-	}
-	f.setState(t, "demo-round-1", "working")
-	f.setState(t, "demo-round-1.eng", "working")
-	if _, err := mesh.WriteState(f.ctx, f.c, "demo-round-1.eng", mesh.State{State: "done", Text: "013 A (feature, M, opus): why", By: "node"}); err != nil {
-		t.Fatal(err)
-	}
-	roundsOnce(f.ctx, f.d)
-	if st, _, _ := mesh.ReadState(f.ctx, f.c, "demo-round-1"); st.State != "working" {
-		t.Fatalf("settled without its ux thread: %+v", st)
-	}
-}
-
 func TestRoundsOnceSettlesAnIdeaRoundOnItsEngineer(t *testing.T) {
 	f := setup(t)
-	if err := mesh.PutNode(f.ctx, f.c, mesh.Node{Path: "demo-round-1", Role: "round", Repo: "demo", Host: testHost, Idea: true}); err != nil {
+	if err := mesh.PutNode(f.ctx, f.c, mesh.Node{Path: "demo-round-1", Role: "round", Repo: "demo", Host: testHost, Idea: true, Children: []string{"eng"}}); err != nil {
 		t.Fatal(err)
 	}
 	f.setState(t, "demo-round-1", "working")

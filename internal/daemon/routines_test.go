@@ -22,7 +22,6 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/mesh"
 	"github.com/rickdiculousli/buildermesh/internal/meshtest"
-	"github.com/rickdiculousli/buildermesh/internal/web"
 )
 
 const requester = "app-001"
@@ -34,15 +33,23 @@ type rfix struct {
 	repo    string
 	replies map[string]mesh.Reply
 	inbox   jetstream.Consumer
+	logMu   sync.Mutex
+	logs    map[string]*meshtest.SyncBuffer // each started box's log, by host
+}
+
+// keepLog keeps host's log for waitReady.
+func (f *rfix) keepLog(host string, buf *meshtest.SyncBuffer) {
+	f.logMu.Lock()
+	defer f.logMu.Unlock()
+	f.logs[host] = buf
 }
 
 func tune(t *testing.T) {
 	t.Helper()
-	saved := []time.Duration{kindRescan, ackWaitExtra, busyNakDelay, fetchWait, drainWait}
-	kindRescan, ackWaitExtra, busyNakDelay, fetchWait, drainWait =
-		time.Minute, time.Second, time.Second, 200*time.Millisecond, 300*time.Millisecond
+	saved := []time.Duration{kindRescan, ackWaitExtra, busyNakDelay, fetchWait}
+	kindRescan, ackWaitExtra, busyNakDelay, fetchWait = time.Minute, time.Second, time.Second, 200*time.Millisecond
 	t.Cleanup(func() {
-		kindRescan, ackWaitExtra, busyNakDelay, fetchWait, drainWait = saved[0], saved[1], saved[2], saved[3], saved[4]
+		kindRescan, ackWaitExtra, busyNakDelay, fetchWait = saved[0], saved[1], saved[2], saved[3]
 	})
 }
 
@@ -75,7 +82,7 @@ func routineSetup(t *testing.T, files map[string]string) *rfix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &rfix{fixture: f, repo: repo, replies: map[string]mesh.Reply{}, inbox: inbox}
+	return &rfix{fixture: f, repo: repo, replies: map[string]mesh.Reply{}, inbox: inbox, logs: map[string]*meshtest.SyncBuffer{}}
 }
 
 // start runs the routine loop until the returned stop is called (or the
@@ -84,7 +91,9 @@ func (f *rfix) start(t *testing.T) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(f.ctx)
 	done := make(chan struct{})
-	go func() { routines(ctx, f.d); close(done) }()
+	d := f.d
+	f.keepLog(d.Host, teeLog(&d))
+	go func() { routines(ctx, d); close(done) }()
 	var once sync.Once
 	stop = func() {
 		once.Do(func() {
@@ -221,65 +230,23 @@ func (f *rfix) events(t *testing.T, path, event string) int {
 	return len(hist)
 }
 
-// waitStarted waits until the instance at path has announced itself.
-func (f *rfix) waitStarted(t *testing.T, path string, n int) {
-	t.Helper()
-	waitFor(t, 20*time.Second, path+" started", func() bool { return f.events(t, path, "started") >= n })
-	// started is followed by the reset to idle; then the instance waits.
-	waitFor(t, 5*time.Second, path+" idle", func() bool { return f.state(t, path) == "idle" })
+// teeLog sends d's log to a buffer too, so a test can wait on its lines.
+func teeLog(d *Deps) *meshtest.SyncBuffer {
+	buf := &meshtest.SyncBuffer{}
+	d.Log = slog.New(slog.NewMultiHandler(d.Log.Handler(), slog.NewTextHandler(buf, nil)))
+	return buf
 }
 
-func TestPooledKindDrainsOnGoAndOnIdle(t *testing.T) {
-	log := filepath.Join(t.TempDir(), "runs")
-	f := routineSetup(t, map[string]string{".bmesh/routines/verify.toml": `
-mode = "pooled"
-timeout = "30s"
-batch_idle = "5s"
-command = "echo $BMESH_JOB >> ` + log + `; echo ran $BMESH_JOB"
-`})
-	f.start(t)
-	f.waitStarted(t, "routine.verify.testhost-cmd-1", 1)
-
-	id1 := f.queue(t, mesh.Job{Kind: "verify"})
-	id2 := f.queue(t, mesh.Job{Kind: "verify"})
-	f.noReply(t, id1, 2500*time.Millisecond)
-	if got := lines(t, log); len(got) != 0 {
-		t.Fatalf("ran before batch_idle: %q", got)
-	}
-	r1 := f.reply(t, id1, 15*time.Second)
-	r2 := f.reply(t, id2, 15*time.Second)
-	if !r1.OK || r1.Output != "ran "+id1+"\n" || r1.By != "routine.verify.testhost-cmd-1" || !r2.OK {
-		t.Fatalf("replies %+v %+v", r1, r2)
-	}
-	if got := lines(t, log); strings.Join(got, " ") != id1+" "+id2 {
-		t.Fatalf("runs %q, want %s %s", got, id1, id2)
-	}
-
-	// A job with go runs at once.
-	start := time.Now()
-	id3 := f.queue(t, mesh.Job{Kind: "verify", Go: true})
-	if r := f.reply(t, id3, 10*time.Second); !r.OK || time.Since(start) > 3500*time.Millisecond {
-		t.Fatalf("go job: %+v after %s", r, time.Since(start))
-	}
-
-	// A go message starts a waiting job, even while the held job keeps the
-	// consumer at MaxAckPending.
-	f.poll(t, time.Second) // let the drain after id3 end
-	start = time.Now()
-	id4 := f.queue(t, mesh.Job{Kind: "verify"})
-	if _, err := mesh.Send(f.ctx, f.c, mesh.Message{Kind: "message", Text: "go", From: requester, To: "routine.verify"}); err != nil {
-		t.Fatal(err)
-	}
-	if r := f.reply(t, id4, 10*time.Second); !r.OK || time.Since(start) > 3500*time.Millisecond {
-		t.Fatalf("go message: %+v after %s", r, time.Since(start))
-	}
-	if got := lines(t, log); len(got) != 4 || got[2] != id3 || got[3] != id4 {
-		t.Fatalf("runs %q", got)
-	}
-	// Each job: "job <id> started" and "job <id> ok <ms>".
-	if n := f.events(t, "routine.verify.testhost-cmd-1", "progress"); n != 8 {
-		t.Fatalf("progress events %d, want 8", n)
-	}
+// waitReady waits until host's routine loop has read kind from a repo's
+// main and fetches its jobs.
+func (f *rfix) waitReady(t *testing.T, host, kind string) {
+	t.Helper()
+	waitFor(t, 20*time.Second, host+"'s "+kind+" ready", func() bool {
+		f.logMu.Lock()
+		buf := f.logs[host]
+		f.logMu.Unlock()
+		return buf != nil && strings.Contains(buf.String(), "routines: kind "+kind+" ready for ")
+	})
 }
 
 // A running job is kept in progress past AckWait, never handed to a second
@@ -289,35 +256,27 @@ func TestJobDeliveredOnceAndHandedBackOnStop(t *testing.T) {
 	runs := filepath.Join(t.TempDir(), "runs")
 	alive := filepath.Join(t.TempDir(), "alive")
 	f := routineSetup(t, map[string]string{".bmesh/routines/slow.toml": `
-mode = "pooled"
+mode = "fresh"
 pool = 2
 timeout = "1m"
-batch_idle = "1s"
 command = "echo x >> ` + runs + `; if [ $(wc -l < ` + runs + `) -ge 2 ]; then echo second; else sleep 30; echo late >> ` + alive + `; fi; true"
 `})
 	ackWaitExtra = 3*time.Second - time.Minute // AckWait = timeout + extra = 3s
 	stop := f.start(t)
-	f.waitStarted(t, "routine.slow.testhost-cmd-1", 1)
-	f.waitStarted(t, "routine.slow.testhost-cmd-2", 1)
+	f.waitReady(t, "testhost", "slow")
 
-	id := f.queue(t, mesh.Job{Kind: "slow", Go: true})
+	id := f.queue(t, mesh.Job{Kind: "slow"})
 	waitFor(t, 10*time.Second, "first run", func() bool { return len(lines(t, runs)) == 1 })
-	// Held past AckWait by one instance, never handed to the other.
+	// Held past AckWait by one run, never handed to a second.
 	deadline := time.Now().Add(3500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		working := 0
-		for _, p := range []string{"routine.slow.testhost-cmd-1", "routine.slow.testhost-cmd-2"} {
-			if f.state(t, p) == "working" {
-				working++
-			}
-		}
-		if working != 1 || len(lines(t, runs)) != 1 {
-			t.Fatalf("working %d, runs %d", working, len(lines(t, runs)))
+		if n := len(lines(t, runs)); n != 1 {
+			t.Fatalf("runs %d", n)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	if jobs, err := mesh.KindJobs(f.ctx, f.c, "slow"); err != nil || len(jobs) != 1 || jobs[0].ID != id ||
-		jobs[0].State != "running" || !strings.HasPrefix(jobs[0].Holder, "routine.slow.testhost-cmd-") {
+		jobs[0].State != "running" || !strings.HasPrefix(jobs[0].Holder, "routine.slow.f") {
 		t.Fatalf("jobs while running %+v %v", jobs, err)
 	}
 	stop() // mid-job: the run is killed and the job handed back, unanswered
@@ -341,40 +300,6 @@ command = "echo x >> ` + runs + `; if [ $(wc -l < ` + runs + `) -ge 2 ]; then ec
 	f.poll(t, time.Second) // a second reply would fail the test
 	if jobs, err := mesh.KindJobs(f.ctx, f.c, "slow"); err != nil || len(jobs) != 0 {
 		t.Fatalf("jobs after the reply %+v %v", jobs, err)
-	}
-}
-
-// A job held in a batch when the daemon stops goes back to the inbox, and
-// the next daemon runs it without waiting out AckWait.
-func TestHeldJobHandedBackOnStop(t *testing.T) {
-	runs := filepath.Join(t.TempDir(), "runs")
-	f := routineSetup(t, map[string]string{".bmesh/routines/slow.toml": `
-mode = "pooled"
-timeout = "1m"
-batch_idle = "2s"
-command = "echo $BMESH_JOB >> ` + runs + `"
-`})
-	ackWaitExtra = time.Minute // AckWait 2m
-	stop := f.start(t)
-	f.waitStarted(t, "routine.slow.testhost-cmd-1", 1)
-
-	id := f.queue(t, mesh.Job{Kind: "slow"})
-	waitFor(t, 5*time.Second, "the job held", func() bool {
-		jobs, err := mesh.KindJobs(f.ctx, f.c, "slow")
-		return err == nil && len(jobs) == 1 && jobs[0].State == "held" && jobs[0].Holder == "routine.slow.testhost-cmd-1"
-	})
-	stop()
-	if got := lines(t, runs); len(got) != 0 {
-		t.Fatalf("ran before the stop: %q", got)
-	}
-	stopped := time.Now()
-	f.start(t)
-	r := f.reply(t, id, 20*time.Second)
-	if !r.OK || time.Since(stopped) > 15*time.Second {
-		t.Fatalf("reply %+v after %s", r, time.Since(stopped))
-	}
-	if got := lines(t, runs); len(got) != 1 || got[0] != id {
-		t.Fatalf("runs %q", got)
 	}
 }
 
@@ -429,41 +354,6 @@ command = "echo $BMESH_FROM; pwd"
 	}
 }
 
-// A fresh model run past recycle_context is not recycled: its session ends
-// with the run, and a recycled event would zero its use on the map.
-func TestFreshModelRunNeverRecycles(t *testing.T) {
-	f := routineSetup(t, map[string]string{".bmesh/routines/review.toml": `
-mode = "fresh"
-model = "m-a"
-prompt = "P"
-timeout = "30s"
-recycle_context = 10
-`})
-	t.Setenv("FAKE_RESULT", "VERDICT: ok")
-	t.Setenv("FAKE_CACHE", "5000")
-	f.start(t)
-	id := f.queue(t, mesh.Job{Kind: "review"})
-	r := f.reply(t, id, 20*time.Second)
-	path := "routine.review.f" + strings.ToLower(id[:8])
-	if !r.OK || r.By != path {
-		t.Fatalf("reply %+v", r)
-	}
-	waitFor(t, 10*time.Second, path+" done", func() bool { return f.events(t, path, "done") == 1 })
-	hist, err := mesh.History(f.ctx, f.c, "bm."+path+".>", time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range hist {
-		var ev mesh.Event
-		if json.Unmarshal(m.Data, &ev) == nil && ev.Text == "recycled" {
-			t.Fatalf("fresh run recycled: %+v", ev)
-		}
-	}
-	if u := web.InstanceUsage(hist); u[path].Uses != 1 {
-		t.Fatalf("uses %+v, want 1", u[path])
-	}
-}
-
 // A queued job's effort reaches the claude it runs; a job without one
 // passes none.
 func TestModelJobCarriesItsEffort(t *testing.T) {
@@ -477,7 +367,7 @@ timeout = "30s"
 	t.Setenv("FAKE_LOG", log)
 	t.Setenv("FAKE_RESULT", "VERDICT: ok")
 	f.start(t)
-	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Effort: "high", Go: true}), 20*time.Second); !r.OK {
+	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Effort: "high"}), 20*time.Second); !r.OK {
 		t.Fatalf("reply %+v", r)
 	}
 	if b, err := os.ReadFile(log); err != nil || !strings.Contains(string(b), "--effort high ") {
@@ -486,7 +376,7 @@ timeout = "30s"
 	if err := os.Remove(log); err != nil {
 		t.Fatal(err)
 	}
-	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Text: "again", Go: true}), 20*time.Second); !r.OK {
+	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Text: "again"}), 20*time.Second); !r.OK {
 		t.Fatalf("reply %+v", r)
 	}
 	if b, err := os.ReadFile(log); err != nil || strings.Contains(string(b), "--effort") {
@@ -498,25 +388,26 @@ func TestLeaseLostKillsJob(t *testing.T) {
 	f := routineSetup(t, map[string]string{
 		".bmesh/config.toml": "[slots]\ngame = 1\n",
 		".bmesh/routines/play.toml": `
-mode = "pooled"
+mode = "fresh"
 slots = ["game"]
 timeout = "6s"
 command = "sleep 30"
 `})
 	ackWaitExtra = 0 // lease ttl 6s, renewed every 2s
 	f.start(t)
-	id := f.queue(t, mesh.Job{Kind: "play", Go: true})
+	id := f.queue(t, mesh.Job{Kind: "play"})
 	kv, err := f.c.JS.KeyValue(f.ctx, mesh.BucketLeases)
 	if err != nil {
 		t.Fatal(err)
 	}
+	holder := "routine.play.f" + strings.ToLower(id[:8])
 	waitFor(t, 20*time.Second, "lease game.0", func() bool {
 		e, err := kv.Get(f.ctx, "game.0")
-		return err == nil && strings.Contains(string(e.Value()), "routine.play.testhost-cmd-1")
+		return err == nil && strings.Contains(string(e.Value()), holder)
 	})
 	// The lease runs out (as if renewals had stalled) and another holder
 	// takes the place; retried when a renewal lands between the two.
-	expired := []byte(`{"holder":"routine.play.testhost-cmd-1","expires_at":"2000-01-01T00:00:00Z"}`)
+	expired := []byte(`{"holder":"` + holder + `","expires_at":"2000-01-01T00:00:00Z"}`)
 	waitFor(t, 10*time.Second, "other to take game.0", func() bool {
 		if _, err := kv.Put(f.ctx, "game.0", expired); err != nil {
 			t.Fatal(err)
@@ -528,7 +419,7 @@ command = "sleep 30"
 		return key == "game.0"
 	})
 	r := f.reply(t, id, 15*time.Second)
-	if r.OK || r.Output != "lease lost" || r.By != "routine.play.testhost-cmd-1" {
+	if r.OK || r.Output != "lease lost" || r.By != holder {
 		t.Fatalf("reply %+v", r)
 	}
 	// The instance released nothing of other's.
@@ -550,13 +441,13 @@ func TestJobCommitFetchedFromOrigin(t *testing.T) {
 	meshtest.Git(t, f.repo, "remote", "add", "origin", other)
 	meshtest.Git(t, f.repo, "fetch", "-q", "origin")
 	f.start(t)
-	f.waitStarted(t, "routine.verify.testhost-cmd-1", 1) // the rescan's fetch is over
+	f.waitReady(t, "testhost", "verify") // the rescan's fetch is over
 	pushed := meshtest.CommitFiles(t, other, map[string]string{"b.txt": "from origin\n"})
 	if _, err := exec.Command("git", "-C", f.repo, "cat-file", "-e", pushed+"^{commit}").Output(); err == nil {
 		t.Fatal("the daemon's clone already has the commit")
 	}
 	id := nextID()
-	j := mesh.Job{ID: id, Kind: "verify", Repo: "app", Commit: pushed, Go: true}
+	j := mesh.Job{ID: id, Kind: "verify", Repo: "app", Commit: pushed}
 	if _, err := mesh.Queue(f.ctx, f.c, mesh.Path{requester}, j, other); err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +456,7 @@ func TestJobCommitFetchedFromOrigin(t *testing.T) {
 	}
 	// A commit no remote has is still refused (sent as is: Queue would
 	// refuse it first).
-	bad := mesh.Job{ID: nextID(), Kind: "verify", Repo: "app", Commit: strings.Repeat("ab", 20), Args: []string{}, Go: true}
+	bad := mesh.Job{ID: nextID(), Kind: "verify", Repo: "app", Commit: strings.Repeat("ab", 20), Args: []string{}}
 	meshtest.QueueJob(t, f.c, "verify", requester, bad)
 	r := f.reply(t, bad.ID, 20*time.Second)
 	if r.OK || !strings.Contains(r.Output, "not a commit") {
@@ -576,7 +467,7 @@ func TestJobCommitFetchedFromOrigin(t *testing.T) {
 func TestDeterministicAnsweredFromRecordInDaemon(t *testing.T) {
 	mark := filepath.Join(t.TempDir(), "mark")
 	f := routineSetup(t, map[string]string{".bmesh/routines/check.toml": `
-mode = "pooled"
+mode = "fresh"
 deterministic = true
 timeout = "30s"
 command = "echo ran >> ` + mark + `; echo fresh-run"
@@ -589,7 +480,7 @@ command = "echo ran >> ` + mark + `; echo fresh-run"
 	}
 	f.start(t)
 	key := mesh.ResultKey("check", tree, nil, "")
-	r := f.reply(t, f.queue(t, mesh.Job{Kind: "check", Go: true}), 20*time.Second)
+	r := f.reply(t, f.queue(t, mesh.Job{Kind: "check"}), 20*time.Second)
 	if r.OK || r.Output != "from record" || r.By != "someone" || r.ResultKey != key || r.Tree != tree {
 		t.Fatalf("reply %+v", r)
 	}
@@ -597,12 +488,12 @@ command = "echo ran >> ` + mark + `; echo fresh-run"
 		t.Fatal("ran despite a record")
 	}
 
-	r = f.reply(t, f.queue(t, mesh.Job{Kind: "check", Go: true, Rerun: true}), 20*time.Second)
-	if !r.OK || r.Output != "fresh-run\n" || r.By != "routine.check.testhost-cmd-1" || r.ResultKey != key {
+	r = f.reply(t, f.queue(t, mesh.Job{Kind: "check", Rerun: true}), 20*time.Second)
+	if !r.OK || r.Output != "fresh-run\n" || !strings.HasPrefix(r.By, "routine.check.f") || r.ResultKey != key {
 		t.Fatalf("rerun reply %+v", r)
 	}
 	rec, ok, err := mesh.GetResult(f.ctx, f.c, key)
-	if err != nil || !ok || !rec.OK || rec.By != "routine.check.testhost-cmd-1" || rec.Output != "fresh-run\n" || rec.Commit != commit {
+	if err != nil || !ok || !rec.OK || rec.By != r.By || rec.Output != "fresh-run\n" || rec.Commit != commit {
 		t.Fatalf("record %+v %v %v", rec, ok, err)
 	}
 }
@@ -612,10 +503,10 @@ func TestKindReadFromJobCommit(t *testing.T) {
 	c1 := meshtest.Git(t, f.repo, "rev-parse", "HEAD")
 	c2 := meshtest.CommitFiles(t, f.repo, map[string]string{".bmesh/routines/verify.toml": "timeout = \"30s\"\ncommand = \"echo c2\"\n"})
 	f.start(t)
-	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "verify", Commit: c1, Go: true}), 20*time.Second); !r.OK || r.Output != "c1\n" {
+	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "verify", Commit: c1}), 20*time.Second); !r.OK || r.Output != "c1\n" {
 		t.Fatalf("job at c1: %+v", r)
 	}
-	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "verify", Commit: c2, Go: true}), 20*time.Second); !r.OK || r.Output != "c2\n" {
+	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "verify", Commit: c2}), 20*time.Second); !r.OK || r.Output != "c2\n" {
 		t.Fatalf("job at c2: %+v", r)
 	}
 	// Every run that names a commit records, deterministic or not (R12).
@@ -630,29 +521,28 @@ func TestUnknownModelReplies(t *testing.T) {
 models = ["m-a", "m-b"]
 prompt = "P"
 timeout = "30s"
-batch_idle = "1s"
 `})
 	t.Setenv("FAKE_RESULT", "VERDICT: ok")
 	f.start(t)
-	r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Model: "m-x", Go: true}), 20*time.Second)
+	r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Model: "m-x"}), 20*time.Second)
 	if r.OK || r.Output != "unknown model m-x" {
 		t.Fatalf("unknown model reply %+v", r)
 	}
 	// A repo this box's registry doesn't name is deferred, never answered:
 	// serve reads repos.toml only at start, and another box may have it.
-	f.noReply(t, f.queue(t, mesh.Job{Kind: "review", Repo: "elsewhere", Go: true}), time.Second)
+	f.noReply(t, f.queue(t, mesh.Job{Kind: "review", Repo: "elsewhere"}), time.Second)
 	tree := meshtest.Git(t, f.repo, "rev-parse", "HEAD^{tree}")
-	id := f.queue(t, mesh.Job{Kind: "review", Model: "m-b", Go: true})
+	id := f.queue(t, mesh.Job{Kind: "review", Model: "m-b"})
 	r = f.reply(t, id, 20*time.Second)
 	key := mesh.ResultKey("review", tree, nil, "m-b")
-	if !r.OK || r.Output != "VERDICT: ok" || r.By != "routine.review.testhost-m-b-1" || r.ResultKey != key {
+	if !r.OK || r.Output != "VERDICT: ok" || !strings.HasPrefix(r.By, "routine.review.f") || r.ResultKey != key {
 		t.Fatalf("m-b reply %+v", r)
 	}
-	if rec, ok, err := mesh.GetResult(f.ctx, f.c, key); err != nil || !ok || rec.Model != "m-b" || rec.By != "routine.review.testhost-m-b-1" {
+	if rec, ok, err := mesh.GetResult(f.ctx, f.c, key); err != nil || !ok || rec.Model != "m-b" || rec.By != r.By {
 		t.Fatalf("record %+v %v %v", rec, ok, err)
 	}
 	// A model instance's finished-job line carries its context tokens.
-	hist, err := mesh.History(f.ctx, f.c, "bm.routine.review.testhost-m-b-1.progress", time.Time{})
+	hist, err := mesh.History(f.ctx, f.c, "bm."+r.By+".progress", time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -666,10 +556,6 @@ batch_idle = "1s"
 		!strings.HasSuffix(texts[len(texts)-1], " ctx 1000") {
 		t.Fatalf("m-b progress %q", texts)
 	}
-	n, ok, err := mesh.GetNode(f.ctx, f.c, "routine.review.testhost-m-a-1")
-	if err != nil || !ok || n.Model != "m-a" || n.Role != "routine" {
-		t.Fatalf("m-a node %+v %v %v", n, ok, err)
-	}
 }
 
 // A model's result records the patch-id of the diff its job text's base
@@ -679,7 +565,6 @@ func TestModelResultRecordsReviewedPatch(t *testing.T) {
 models = ["m-a"]
 prompt = "P"
 timeout = "30s"
-batch_idle = "1s"
 `})
 	base := meshtest.Git(t, f.repo, "rev-parse", "HEAD")
 	head := meshtest.CommitFiles(t, f.repo, map[string]string{"a.txt": "a\n"})
@@ -691,13 +576,13 @@ batch_idle = "1s"
 	t.Setenv("FAKE_RESULT", "VERDICT: ok")
 	f.start(t)
 	key := mesh.ResultKey("review", tree, nil, "m-a")
-	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Go: true, Text: "base: " + base}), 20*time.Second); !r.OK {
+	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Text: "base: " + base}), 20*time.Second); !r.OK {
 		t.Fatalf("reply %+v", r)
 	}
 	if rec, ok, err := mesh.GetResult(f.ctx, f.c, key); err != nil || !ok || rec.PatchID != want {
 		t.Fatalf("record %+v %v %v, want patch %s", rec, ok, err, want)
 	}
-	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Go: true, Args: []string{"x"}}), 20*time.Second); !r.OK {
+	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Args: []string{"x"}}), 20*time.Second); !r.OK {
 		t.Fatalf("reply %+v", r)
 	}
 	if rec, ok, err := mesh.GetResult(f.ctx, f.c, mesh.ResultKey("review", tree, []string{"x"}, "m-a")); err != nil || !ok || rec.PatchID != "" {
@@ -713,7 +598,6 @@ func TestModelRunThatNeverAnsweredRecordsNothing(t *testing.T) {
 models = ["m-a"]
 prompt = "P"
 timeout = "1s"
-batch_idle = "1s"
 `})
 	tree := meshtest.Git(t, f.repo, "rev-parse", "HEAD^{tree}")
 	key := mesh.ResultKey("review", tree, nil, "m-a")
@@ -730,7 +614,7 @@ batch_idle = "1s"
 		for _, v := range []string{"FAKE_IS_ERROR", "FAKE_EXIT", "FAKE_RESULT", "FAKE_NOJSON", "FAKE_SLEEP"} {
 			t.Setenv(v, c.env[v])
 		}
-		r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Go: true}), 20*time.Second)
+		r := f.reply(t, f.queue(t, mesh.Job{Kind: "review"}), 20*time.Second)
 		if want := "model run failed: " + c.why + "; nothing recorded"; r.OK || r.ResultKey != "" || r.Output != want {
 			t.Fatalf("%s: reply %+v, want %q", c.name, r, want)
 		}
@@ -742,7 +626,7 @@ batch_idle = "1s"
 		t.Setenv(v, "")
 	}
 	t.Setenv("FAKE_RESULT", "findings\nVERDICT: fail")
-	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "review", Go: true}), 20*time.Second); r.OK || r.ResultKey != key {
+	if r := f.reply(t, f.queue(t, mesh.Job{Kind: "review"}), 20*time.Second); r.OK || r.ResultKey != key {
 		t.Fatalf("fail verdict: reply %+v", r)
 	}
 	if rec, ok, err := mesh.GetResult(f.ctx, f.c, key); err != nil || !ok || rec.OK {
@@ -755,11 +639,11 @@ func TestJobFetchedWhileStoppingStaysQueued(t *testing.T) {
 	f := routineSetup(t, map[string]string{".bmesh/routines/verify.toml": "timeout = \"30s\"\ncommand = \"echo ran\"\n"})
 	fetchWait = 2 * time.Second // the dispatcher's fetch outlives the stop
 	stop := f.start(t)
-	f.waitStarted(t, "routine.verify.testhost-cmd-1", 1)
+	f.waitReady(t, "testhost", "verify")
 	time.Sleep(300 * time.Millisecond) // the dispatcher is inside a fetch
 	done := make(chan struct{})
 	go func() { stop(); close(done) }()
-	id := f.queue(t, mesh.Job{Kind: "verify", Go: true})
+	id := f.queue(t, mesh.Job{Kind: "verify"})
 	<-done
 	f.noReply(t, id, 500*time.Millisecond)
 	if n, err := mesh.Depth(f.ctx, f.c, "verify"); err != nil || n != 1 {
@@ -767,9 +651,9 @@ func TestJobFetchedWhileStoppingStaysQueued(t *testing.T) {
 	}
 }
 
-// A pooled instance stopped because its kind left main stays done until
-// [status] keep_done has passed, then the rescan forgets it; a fresh run's
-// node left from before is forgotten the same way, a running one never.
+// A fresh run's node left from before stays done until [status] keep_done
+// has passed, then the rescan forgets it; another host's is its own
+// daemon's to sweep.
 func TestRescanForgetsStoppedInstancesAfterKeepDone(t *testing.T) {
 	f := routineSetup(t, map[string]string{".bmesh/routines/verify.toml": "timeout = \"30s\"\ncommand = \"echo ran\"\n"})
 	kindRescan = 300 * time.Millisecond
@@ -790,10 +674,6 @@ func TestRescanForgetsStoppedInstancesAfterKeepDone(t *testing.T) {
 	f.setState(t, elsewhere, "done")
 
 	f.start(t)
-	f.waitStarted(t, "routine.verify.testhost-cmd-1", 1)
-	meshtest.Git(t, f.repo, "rm", "-q", ".bmesh/routines/verify.toml")
-	meshtest.Git(t, f.repo, "commit", "-q", "-m", "drop verify")
-	waitFor(t, 10*time.Second, "cmd-1 done", func() bool { return f.state(t, "routine.verify.testhost-cmd-1") == "done" })
 
 	present := func(path string) bool {
 		_, ok, err := mesh.GetNode(f.ctx, f.c, path)
@@ -803,24 +683,19 @@ func TestRescanForgetsStoppedInstancesAfterKeepDone(t *testing.T) {
 		return ok
 	}
 	f.poll(t, 2*time.Second) // several rescans, none past keep_done
-	for _, p := range []string{"routine.verify.testhost-cmd-1", stale, elsewhere} {
+	for _, p := range []string{stale, elsewhere} {
 		if !present(p) {
 			t.Fatalf("%s forgotten before keep_done", p)
 		}
 	}
 
 	offset.Store(int64(time.Hour + time.Minute))
-	for _, p := range []string{"routine.verify.testhost-cmd-1", stale} {
-		waitFor(t, 10*time.Second, p+" forgotten", func() bool { return !present(p) })
-		if s, rev, err := mesh.ReadState(f.ctx, f.c, p); err != nil || rev != 0 {
-			t.Fatalf("%s state %+v rev %d %v, want none", p, s, rev, err)
-		}
+	waitFor(t, 10*time.Second, stale+" forgotten", func() bool { return !present(stale) })
+	if s, rev, err := mesh.ReadState(f.ctx, f.c, stale); err != nil || rev != 0 {
+		t.Fatalf("%s state %+v rev %d %v, want none", stale, s, rev, err)
 	}
 	if !present(elsewhere) {
 		t.Fatalf("%s on another host forgotten", elsewhere)
-	}
-	if f.events(t, "routine.verify.testhost-cmd-1", "done") != 1 {
-		t.Fatal("cmd-1's done event is gone")
 	}
 }
 
@@ -833,7 +708,7 @@ func TestRescanSkipsRepoMissingHereLoggingOnce(t *testing.T) {
 	f.d.Log = slog.New(slog.NewTextHandler(&log, nil))
 
 	f.start(t)
-	f.waitStarted(t, "routine.verify.testhost-cmd-1", 1)
+	f.waitReady(t, "testhost", "verify")
 	f.poll(t, time.Second) // several rescans
 	out := log.String()
 	if n := strings.Count(out, "routines: repo has no checkout on this box; skipped"); n != 1 || !strings.Contains(out, "repo=gone") {
@@ -846,7 +721,7 @@ func TestRescanSkipsRepoMissingHereLoggingOnce(t *testing.T) {
 		t.Fatalf("a checkout was made for the missing repo: %v", err)
 	}
 	// The repo that is here still runs its kind.
-	id := f.queue(t, mesh.Job{Kind: "verify", Commit: meshtest.Git(t, f.repo, "rev-parse", "HEAD"), Go: true})
+	id := f.queue(t, mesh.Job{Kind: "verify", Commit: meshtest.Git(t, f.repo, "rev-parse", "HEAD")})
 	if r := f.reply(t, id, 20*time.Second); !r.OK {
 		t.Fatalf("reply %+v", r)
 	}
@@ -862,6 +737,7 @@ func (f *rfix) startAs(t *testing.T, host, goos string, opts ...func(*Deps)) (st
 	for _, opt := range opts {
 		opt(&d)
 	}
+	f.keepLog(host, teeLog(&d))
 	ctx, cancel := context.WithCancel(f.ctx)
 	done := make(chan struct{})
 	go func() { routines(ctx, d); close(done) }()
@@ -888,24 +764,11 @@ func TestOSKindRunsOnlyOnItsOS(t *testing.T) {
 	})
 	stopMac := f.startAs(t, "mac-box", "darwin")
 	f.startAs(t, "linux-box", "linux")
-	f.waitStarted(t, "routine.mac-build.mac-box-cmd-1", 1)
+	f.waitReady(t, "mac-box", "mac-build")
 	for i := 0; i < 3; i++ {
-		r := f.reply(t, f.queue(t, mesh.Job{Kind: "mac-build", Go: true}), 20*time.Second)
-		if !r.OK || r.Output != "built\n" || r.By != "routine.mac-build.mac-box-cmd-1" {
+		r := f.reply(t, f.queue(t, mesh.Job{Kind: "mac-build"}), 20*time.Second)
+		if !r.OK || r.Output != "built\n" || !strings.HasPrefix(r.By, "routine.mac-build.f") {
 			t.Fatalf("mac-build reply %+v", r)
-		}
-	}
-	n, ok, err := mesh.GetNode(f.ctx, f.c, "routine.mac-build.mac-box-cmd-1")
-	if err != nil || !ok || n.Host != "mac-box" {
-		t.Fatalf("instance %+v %v %v", n, ok, err)
-	}
-	nodes, err := mesh.ListNodes(f.ctx, f.c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, n := range nodes {
-		if strings.HasPrefix(n.Path, "routine.mac-build.") && n.Host != "mac-box" {
-			t.Fatalf("mac-build instance on %s: %+v", n.Host, n)
 		}
 	}
 
@@ -918,7 +781,7 @@ func TestOSKindRunsOnlyOnItsOS(t *testing.T) {
 	})
 	meshtest.Git(t, f.repo, "checkout", "-q", "main")
 	before := len(lines(t, mark))
-	r := f.reply(t, f.queue(t, mesh.Job{Kind: "verify", Commit: side, Go: true}), 20*time.Second)
+	r := f.reply(t, f.queue(t, mesh.Job{Kind: "verify", Commit: side}), 20*time.Second)
 	if want := "kind verify at " + side[:8] + " runs on darwin; this box is linux"; r.OK || r.Output != want {
 		t.Fatalf("wrong-box reply %+v, want %q", r, want)
 	}
@@ -945,7 +808,7 @@ func TestRescanLogsAKindReadFailureOncePerCommit(t *testing.T) {
 	f.d.Log = slog.New(slog.NewTextHandler(&log, nil))
 
 	f.start(t)
-	f.waitStarted(t, "routine.verify.testhost-cmd-1", 1)
+	f.waitReady(t, "testhost", "verify")
 	f.poll(t, time.Second) // several rescans
 	out := log.String()
 	if n := strings.Count(out, "routines: read kinds"); n != 1 || !strings.Contains(out, "repo=old") {
@@ -953,10 +816,9 @@ func TestRescanLogsAKindReadFailureOncePerCommit(t *testing.T) {
 	}
 }
 
-// A command job brings the checkout's installs current after the move:
-// again when an input changed, on every job when [setup] names no inputs;
-// a model job never runs it, and a failing setup answers ok=false with
-// nothing recorded.
+// A command job brings its fresh checkout's installs current after the
+// move, so [setup] runs on every command job; a model job never runs it,
+// and a failing setup answers ok=false with nothing recorded.
 func TestCommandJobRunsSetupAfterTheMove(t *testing.T) {
 	slog := filepath.Join(t.TempDir(), "setup.log")
 	install := `mkdir -p node_modules && touch node_modules/dep && echo setup >> ` + slog
@@ -965,7 +827,7 @@ func TestCommandJobRunsSetupAfterTheMove(t *testing.T) {
 		"web/lock.json":      "1\n",
 		".bmesh/config.toml": "[setup]\ncommand = \"" + install + "\"\ninputs = [\"web/lock.json\"]\n",
 		".bmesh/routines/check.toml": `
-mode = "pooled"
+mode = "fresh"
 timeout = "30s"
 command = "test -f node_modules/dep && echo deps"
 `,
@@ -973,14 +835,13 @@ command = "test -f node_modules/dep && echo deps"
 models = ["m-a"]
 prompt = "P"
 timeout = "30s"
-batch_idle = "1s"
 `})
 	t.Setenv("FAKE_RESULT", "VERDICT: ok")
 	setups := func() int { return len(lines(t, slog)) }
 	f.start(t)
 	job := func(kind, commit string, want int) mesh.Reply {
 		t.Helper()
-		r := f.reply(t, f.queue(t, mesh.Job{Kind: kind, Commit: commit, Go: true}), 20*time.Second)
+		r := f.reply(t, f.queue(t, mesh.Job{Kind: kind, Commit: commit}), 20*time.Second)
 		if !r.OK || setups() != want {
 			t.Fatalf("%s at %.8s: %+v setups %d, want %d", kind, commit, r, setups(), want)
 		}
@@ -990,16 +851,15 @@ batch_idle = "1s"
 	if r := job("check", c1, 1); r.Output != "deps\n" {
 		t.Fatalf("check %+v", r)
 	}
-	job("check", meshtest.CommitFiles(t, f.repo, map[string]string{"a.txt": "a\n"}), 1)
+	job("check", meshtest.CommitFiles(t, f.repo, map[string]string{"a.txt": "a\n"}), 2)
 	c3 := meshtest.CommitFiles(t, f.repo, map[string]string{"web/lock.json": "2\n"})
-	job("check", c3, 2)
-	job("review", c3, 2)
+	job("check", c3, 3)
+	job("review", c3, 3)
 	c4 := meshtest.CommitFiles(t, f.repo, map[string]string{".bmesh/config.toml": "[setup]\ncommand = \"" + install + "\"\n"})
-	job("check", c4, 3)
 	job("check", c4, 4)
 
 	c5 := meshtest.CommitFiles(t, f.repo, map[string]string{".bmesh/config.toml": "[setup]\ncommand = \"echo down; exit 1\"\n"})
-	r := f.reply(t, f.queue(t, mesh.Job{Kind: "check", Commit: c5, Go: true}), 20*time.Second)
+	r := f.reply(t, f.queue(t, mesh.Job{Kind: "check", Commit: c5}), 20*time.Second)
 	if r.OK || r.ResultKey != "" || r.Output != "setup failed: exit status 1; nothing recorded\ndown" {
 		t.Fatalf("failing setup: %+v", r)
 	}

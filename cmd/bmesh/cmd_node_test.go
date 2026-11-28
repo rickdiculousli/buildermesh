@@ -464,7 +464,7 @@ func TestNodeStopLeadAndExecutors(t *testing.T) {
 func TestNodeStopRound(t *testing.T) {
 	c, fake := leadSetup(t)
 	ctx := t.Context()
-	putNode(t, c, ctx, mesh.Node{Path: "app-round-3", Role: "round", Repo: "app", Host: testHost})
+	putNode(t, c, ctx, mesh.Node{Path: "app-round-3", Role: "round", Repo: "app", Host: testHost, Children: []string{"eng", "ux"}})
 	stateAt(t, c, "app-round-3", "silent", time.Now())
 	for _, ch := range []string{"eng", "ux"} {
 		p, th := "app-round-3."+ch, "mcp:th-"+ch

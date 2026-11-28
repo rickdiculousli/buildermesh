@@ -343,9 +343,7 @@ func (l *landers) wakeForMail(ctx context.Context, n mesh.Node) {
 
 // landedOnMain reports a request whose change is on main (a daemon that
 // died after the push finds it here): the worktree's HEAD carries a Spec
-// trailer naming the request's spec and is on origin/main. A HEAD that is
-// the old `NNN: done at` record commit is read as before: the spec on
-// origin/main reads done with a merged commit that is an ancestor of HEAD.
+// trailer naming the request's spec and is on origin/main.
 func (l *landers) landedOnMain(ctx context.Context, n mesh.Node, r mesh.Ready) (bool, error) {
 	if n.RepoPath == "" || !dirExists(n.Worktree) {
 		return false, nil
@@ -354,21 +352,11 @@ func (l *landers) landedOnMain(ctx context.Context, n mesh.Node, r mesh.Ready) (
 	if err != nil {
 		return false, err
 	}
-	switch {
-	case head.Spec != "":
-		if head.Spec != spec.NormID(r.Spec) {
-			return false, nil
-		}
-		on, _, err := spec.OnMain(ctx, n.RepoPath, head.Commit, true)
-		return on, err
-	case head.Legacy != "":
-		done, err := spec.CheckDone(n.RepoPath, l.d.Cfg.Spec.Glob, r.Spec)
-		if err != nil || !done.OK {
-			return false, err
-		}
-		return gitOK(ctx, n.Worktree, "merge-base", "--is-ancestor", done.Merged, "HEAD"), nil
+	if head.Spec == "" || head.Spec != spec.NormID(r.Spec) {
+		return false, nil
 	}
-	return false, nil
+	on, _, err := spec.OnMain(ctx, n.RepoPath, head.Commit, true)
+	return on, err
 }
 
 // doneStep records the landed change with bmesh done, its text the lead's

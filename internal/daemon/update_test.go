@@ -196,9 +196,8 @@ func TestUpdateHandsRunningJobBack(t *testing.T) {
 	runs := filepath.Join(t.TempDir(), "runs")
 	alive := filepath.Join(t.TempDir(), "alive")
 	u := updateSetup(t, map[string]string{".bmesh/routines/slow.toml": `
-mode = "pooled"
+mode = "fresh"
 timeout = "1m"
-batch_idle = "1s"
 command = "echo $BMESH_JOB >> ` + runs + `; if [ $(wc -l < ` + runs + `) -ge 2 ]; then echo slow $BMESH_JOB; else sleep 30; echo late >> ` + alive + `; fi"
 `})
 	ackWaitExtra = time.Minute // AckWait 2m
@@ -221,9 +220,9 @@ command = "echo $BMESH_JOB >> ` + runs + `; if [ $(wc -l < ` + runs + `) -ge 2 ]
 		}
 	}
 	u.start(t)
-	u.waitStarted(t, "routine.slow.testhost-cmd-1", 1)
+	u.waitReady(t, "testhost", "slow")
 
-	id1 := u.queue(t, mesh.Job{Kind: "slow", Go: true})
+	id1 := u.queue(t, mesh.Job{Kind: "slow"})
 	waitFor(t, 10*time.Second, "the job running", func() bool { return len(lines(t, runs)) == 1 })
 	u.land(t, "a.txt")
 	u.restarted(t, 15*time.Second) // well before the run's 30s
@@ -313,15 +312,14 @@ func upstreamSetup(t *testing.T, upstream bool) *ufix {
 
 func (u *ufix) notice() string { return selfupdate.ReadNotice(u.d.StateDir) }
 
-// landSpec lands spec 001 on app's main as a lead would: its code, then
-// the spec with its `001: done at` ledger commit. It returns the code
-// commit, main's code head.
+// landSpec lands spec 001 on app's main as land does: its code and the
+// spec in one commit carrying its Spec trailer. It returns that commit,
+// main's code head.
 func (u *ufix) landSpec(t *testing.T) string {
 	t.Helper()
-	code := u.land(t, "first.txt")
-	meshtest.CommitFiles(t, u.repo, map[string]string{"docs/proposals/001-first.md": "---\nid: 001\ntitle: The first\n---\n"})
-	meshtest.Git(t, u.repo, "commit", "-q", "--allow-empty", "-m", "001: done at "+code[:8])
-	return code
+	meshtest.CommitFiles(t, u.repo, map[string]string{"first.txt": "first.txt", "docs/proposals/001-first.md": "---\nid: 001\ntitle: The first\n---\n"})
+	meshtest.Git(t, u.repo, "commit", "-q", "--amend", "-m", "Land 001\n\nSpec: 001")
+	return meshtest.Git(t, u.repo, "rev-parse", "HEAD")
 }
 
 const behindOne = "bmesh: 1 commit behind main (landed since: 001 The first); run bmesh update"

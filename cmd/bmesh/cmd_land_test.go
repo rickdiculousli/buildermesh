@@ -360,7 +360,7 @@ func TestLandWaitsForHeldLease(t *testing.T) {
 	select {
 	case code := <-res:
 		if code != 0 || !strings.HasPrefix(out.String(), "required: verify (the repo's verify kind)\nverify ok t:"+gitOut(t, "rev-parse", "HEAD^{tree}")[:8]+" (recorded)\n"+
-			"waiting for land.repo (held by app-011); #1\nlease land.repo\n") ||
+			"waiting for land.repo (held by app-011)\nlease land.repo\n") ||
 			!strings.Contains(out.String(), "landed ") {
 			t.Fatalf("land: %d\n%s\nerr %q", code, out.String(), errb.String())
 		}
@@ -764,7 +764,7 @@ func TestLandReadsTheInboxWhileItWaitsForTheLease(t *testing.T) {
 	// prepare read an empty inbox (it got as far as waiting); the read
 	// while it waited found the message.
 	if out.String() != "required: verify (the repo's verify kind)\nverify ok t:"+gitOut(t, "rev-parse", "HEAD^{tree}")[:8]+" (recorded)\n"+
-		"waiting for land.repo (held by app-011); #1\n" ||
+		"waiting for land.repo (held by app-011)\n" ||
 		errb.String() != "bmesh: refused: 1 unread message(s) from the operator; run bmesh inbox, act on them, then run bmesh land again\n" {
 		t.Fatalf("land:\n%s\nerr %q", out.String(), errb.String())
 	}
@@ -1485,13 +1485,13 @@ func TestLandRefusesADuplicateID(t *testing.T) {
 	assertNoLeases(t, c, ctx)
 }
 
-// reviewLandRepo is newLandRepo with a pooled review kind on model m1 and
+// reviewLandRepo is newLandRepo with a fresh review kind on model m1 and
 // spec 012 sized size ("" for none), both committed on the lead's branch,
 // the repo in the registry and node app-012 landing it.
 func reviewLandRepo(t *testing.T, c *mesh.Client, ctx context.Context, size string) landRepo {
 	t.Helper()
 	r := newLandRepo(t)
-	writeFile(t, filepath.Join(r.wt, ".bmesh", "routines", "review.toml"), "mode = \"pooled\"\nmodels = [\"m1\"]\nprompt = \"check\"\n")
+	writeFile(t, filepath.Join(r.wt, ".bmesh", "routines", "review.toml"), "mode = \"fresh\"\nmodels = [\"m1\"]\nprompt = \"check\"\n")
 	front := "---\nid: 12\nstatus: done\n"
 	if size != "" {
 		front += "size: " + size + "\n"
@@ -1585,7 +1585,7 @@ func TestLandQueuesTheSizedReview(t *testing.T) {
 	base := gitOut(t, "merge-base", "origin/main", "HEAD")
 	out, errb, res := landBG(t, "app-012")
 	j := queuedJob(t, c, ctx, out, 1)
-	if j.Commit != head || j.Effort != "medium" || j.Model != "m1" || !j.Go || j.Text != reviewBrief(t, base) || j.Repo != "repo" {
+	if j.Commit != head || j.Effort != "medium" || j.Model != "m1" || j.Text != reviewBrief(t, base) || j.Repo != "repo" {
 		t.Fatalf("job %+v", j)
 	}
 	if gitOut(t, "-C", r.origin, "rev-parse", "lead") != head {
@@ -1689,7 +1689,7 @@ func TestLandWaitsForAReviewAlreadyQueued(t *testing.T) {
 			t.Fatalf("a second review: %+v\n%s", jobs, out.String())
 		}
 		msgs, err := mesh.InboxAfter(ctx, c, mesh.RoutinePath("review"), 0)
-		if err != nil || len(msgs) != 2 || msgs[0].Kind != "job" || msgs[1].Text != "go" || msgs[1].From != "app-012" {
+		if err != nil || len(msgs) != 1 || msgs[0].Kind != "job" {
 			t.Fatalf("the kind's inbox: %+v %v", msgs, err)
 		}
 		j, _, _ := mesh.FindJob(ctx, c, "review", id)
@@ -1811,7 +1811,7 @@ func TestLandReadsTheReviewsReply(t *testing.T) {
 			again, ok, _ = mesh.FindJob(ctx, c, "review", m[1])
 			return ok
 		})
-		if again.Effort != "medium" || again.Commit != j.Commit || again.Text != j.Text || again.ID == j.ID || !again.Go {
+		if again.Effort != "medium" || again.Commit != j.Commit || again.Text != j.Text || again.ID == j.ID {
 			t.Fatalf("queued again %+v, was %+v", again, j)
 		}
 		answer(t, c, ctx, again, false, false, "model run failed: rate limited; nothing recorded")
@@ -1940,7 +1940,7 @@ func TestLandOutsideANodeQueuesNoReview(t *testing.T) {
 	c, ctx := setup(t)
 	reviewLandRepo(t, c, ctx, "M")
 	gitOut(t, "push", "-q", "origin", "HEAD")
-	if _, errs, code := runCLI(t, as("app-012"), "routine", "queue", "review", "--go"); code != 0 {
+	if _, errs, code := runCLI(t, as("app-012"), "routine", "queue", "review"); code != 0 {
 		t.Fatal(code, errs)
 	}
 	out, errs, code := runCLI(t, nil, "land", "--spec", "012")

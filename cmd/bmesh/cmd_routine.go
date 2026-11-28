@@ -29,7 +29,7 @@ import (
 )
 
 const routineUsage = "usage: bmesh routine list [--json] | status [<kind>] [--json] | " +
-	"queue <kind> [--commit C] [--model M] [--effort E] [--go] [--rerun] [--again] [--text T] [-- args...] | go <kind> | wait <job id> [--timeout D] | " +
+	"queue <kind> [--commit C] [--model M] [--effort E] [--rerun] [--again] [--text T] [-- args...] | wait <job id> [--timeout D] | " +
 	"run <kind> [--commit HEAD] [--model M] [--effort E] [--here] [--rerun] [--text T] [-- args...]"
 
 // hostOS is the OS a kind's os is matched against: this box's; tests set it.
@@ -44,8 +44,6 @@ func (a *app) cmdRoutine(args []string) error {
 			return a.cmdRoutineStatus(args[1:])
 		case "queue":
 			return a.cmdRoutineQueue(args[1:])
-		case "go":
-			return a.cmdRoutineGo(args[1:])
 		case "wait":
 			return a.cmdRoutineWait(args[1:])
 		case "run":
@@ -303,7 +301,6 @@ func (a *app) cmdRoutineQueue(args []string) error {
 	commit := fs.String("commit", "HEAD", "commit the job runs against")
 	model := fs.String("model", "", "one of the kind's models (default the first)")
 	effort := fs.String("effort", "", "a model kind's effort for this job (default the model's)")
-	goNow := fs.Bool("go", false, "start the batch now")
 	rerun := fs.Bool("rerun", false, "run even when a result is recorded")
 	again := fs.Bool("again", false, "review: queue although this branch already has a review result")
 	text := fs.String("text", "", "text for a model kind")
@@ -414,7 +411,7 @@ func (a *app) cmdRoutineQueue(args []string) error {
 		}
 	}
 	j := mesh.Job{ID: newID(), Kind: name, Repo: repo, Commit: *commit, Args: jobArgs,
-		Model: *model, Effort: *effort, Text: *text, Go: *goNow, Rerun: *rerun}
+		Model: *model, Effort: *effort, Text: *text, Rerun: *rerun}
 	dup, err := mesh.Queue(ctx, a.client, self, j, top)
 	if err != nil {
 		return err
@@ -563,29 +560,6 @@ func (a *app) repoNameAt(top string) string {
 	return filepath.Base(filepath.Dir(common))
 }
 
-// cmdRoutineGo tells a kind's instances to start on the jobs waiting.
-func (a *app) cmdRoutineGo(args []string) error {
-	pos, err := parse(a.flags("routine go"), args)
-	if err != nil {
-		return err
-	}
-	if len(pos) != 1 || !kind.NameRE.MatchString(pos[0]) {
-		return fail(exitUsage, routineUsage)
-	}
-	ctx, cancel := cmdCtx()
-	defer cancel()
-	self, err := a.identity(ctx, "routine")
-	if err != nil {
-		return err
-	}
-	m := mesh.Message{ID: newID(), Kind: "message", Text: "go", From: self.String(), To: mesh.RoutinePath(pos[0]).String()}
-	if _, err := mesh.Send(ctx, a.client, m); err != nil {
-		return err
-	}
-	fmt.Fprintf(a.stdout, "sent %s\n", m.ID)
-	return nil
-}
-
 // cmdRoutineWait finds the reply to a job in this node's inbox history, or
 // follows the inbox until it arrives, and exits by the reply's verdict. A
 // reply still unread is acked, leaving every other message unread.
@@ -676,7 +650,7 @@ func (a *app) cmdRoutineRun(args []string) error {
 	commit := fs.String("commit", "HEAD", "commit to run (must be HEAD)")
 	model := fs.String("model", "", "one of the kind's models (default the first)")
 	effort := fs.String("effort", "", "a model kind's effort for this job (default the model's)")
-	here := fs.Bool("here", false, "run a fresh or pooled kind in this worktree")
+	here := fs.Bool("here", false, "run a fresh kind in this worktree")
 	rerun := fs.Bool("rerun", false, "run even when a result is recorded or would carry")
 	text := fs.String("text", "", "text for a model kind")
 	pos, err := parse(fs, args)
@@ -762,7 +736,7 @@ func (a *app) cmdRoutineRun(args []string) error {
 			return a.printRunVerdict(name, tree, *model, true, "", carriedHow(from))
 		}
 	}
-	w := a.roleWait(a.stdout)
+	w := leaseWait{out: a.stdout}
 	w.say = a.stateSay(self)
 	ok, out, how, err := a.runInline(ctx, k, top, head, tree, self, *model, *effort, *text, jobArgs, *rerun, w)
 	if err != nil {

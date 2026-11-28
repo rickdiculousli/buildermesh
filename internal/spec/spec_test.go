@@ -71,67 +71,6 @@ func TestFrontmatterParsesLikeProposalsPy(t *testing.T) {
 	}
 }
 
-func TestCheckDoneTrueOnlyWhenLanded(t *testing.T) {
-	repo := newRepo(t)
-	commitSpec(t, repo, "building", "")
-	meshtest.Git(t, repo, "push", "origin", "main")
-	d, err := CheckDone(repo, glob, "012")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.OK || d.Why != "status is building" {
-		t.Fatalf("%+v", d)
-	}
-	commitSpec(t, repo, "done", "abc")
-	meshtest.Git(t, repo, "push", "origin", "main")
-	d, _ = CheckDone(repo, glob, "012")
-	if d.OK || d.Why != "merged abc is not on origin/main" {
-		t.Fatalf("merged not a commit: %+v", d)
-	}
-	landed := revParse(t, repo, "HEAD")
-	commitSpec(t, repo, "done", landed)
-	meshtest.Git(t, repo, "push", "origin", "main")
-	d, err = CheckDone(repo, glob, "012")
-	if err != nil || !d.OK || d.Path != "docs/proposals/012-thing.md" || d.Merged != landed {
-		t.Fatalf("%+v %v", d, err)
-	}
-	// A commit on a branch never merged is not on origin/main.
-	meshtest.Git(t, repo, "checkout", "-q", "-b", "side")
-	meshtest.Git(t, repo, "commit", "--allow-empty", "-m", "side")
-	local := revParse(t, repo, "HEAD")
-	meshtest.Git(t, repo, "checkout", "-q", "main")
-	commitSpec(t, repo, "done", local)
-	meshtest.Git(t, repo, "push", "origin", "main")
-	d, _ = CheckDone(repo, glob, "012")
-	if d.OK || d.Why != "merged "+local+" is not on origin/main" {
-		t.Fatalf("unpushed merged: %+v", d)
-	}
-	commitSpec(t, repo, "done", "")
-	meshtest.Git(t, repo, "push", "origin", "main")
-	d, _ = CheckDone(repo, glob, "012")
-	if d.OK || d.Why != "merged is empty" {
-		t.Fatalf("%+v", d)
-	}
-	d, err = CheckDone(repo, glob, "099")
-	if err != nil || d.OK || d.Why != "no spec 099 on origin/main" {
-		t.Fatalf("%+v %v", d, err)
-	}
-}
-
-func TestCheckDoneReadsOriginNotLocal(t *testing.T) {
-	repo := newRepo(t)
-	commitSpec(t, repo, "building", "")
-	meshtest.Git(t, repo, "push", "origin", "main")
-	commitSpec(t, repo, "done", "abc")
-	d, err := CheckDone(repo, glob, "012")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.OK {
-		t.Fatalf("local-only done must not count: %+v", d)
-	}
-}
-
 func TestFindOnMainWithoutRemote(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "r")
 	meshtest.Git(t, filepath.Dir(repo), "init", "-b", "main", repo)
@@ -140,9 +79,8 @@ func TestFindOnMainWithoutRemote(t *testing.T) {
 	if err != nil || p != "docs/proposals/012-thing.md" || !strings.Contains(text, "done") {
 		t.Fatalf("%q %v", p, err)
 	}
-	d, _ := CheckDone(repo, glob, "077")
-	if d.Why != "no spec 077 on main" {
-		t.Fatalf("%+v", d)
+	if _, _, err := FindOnMain(repo, glob, "077"); !IsNotFound(err) {
+		t.Fatalf("missing spec: %v", err)
 	}
 }
 

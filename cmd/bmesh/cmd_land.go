@@ -170,7 +170,7 @@ func (a *app) cmdLand(args []string) (err error) {
 			return err
 		}
 		fmt.Fprintf(a.stdout, "lease %s\n", slot)
-		err = a.holdLeases([]string{key}, l.holder, *ttl, false, l.land)
+		err = a.holdLeases([]string{key}, l.holder, *ttl, l.land)
 		if !errors.Is(err, errReviewAgain) {
 			if err != nil {
 				return err
@@ -241,11 +241,10 @@ func (l *lander) setup(id *string) error {
 }
 
 // wait is how land waits for a slot (its lease, or an inline kind's):
-// urgent, naming the worktree it lands in any yield it asks, where it
-// waits and the inline run's commands told to its land events, the hold
-// and the mail read before each pause, given up at --wait.
+// where it waits and the inline run's commands told to its land events,
+// the hold and the mail read before each pause, given up at --wait.
 func (l *lander) wait(ctx context.Context) leaseWait {
-	return leaseWait{prio: mesh.Urgent, why: "land of " + l.top, out: l.a.stdout, deadline: l.deadline,
+	return leaseWait{out: l.a.stdout, deadline: l.deadline,
 		say: func(text string) {
 			if text == "" {
 				l.st.held()
@@ -800,7 +799,7 @@ func (l *lander) queueReview(ctx context.Context, again bool) (waitJob, error) {
 		return waitJob{}, err
 	}
 	j := mesh.Job{ID: newID(), Kind: reviewKind, Repo: l.repo, Commit: head, Model: model, Effort: effort,
-		Text: text, Go: true}
+		Text: text}
 	if _, err := mesh.Queue(ctx, l.a.client, l.node, j, l.top); err != nil {
 		return waitJob{}, err
 	}
@@ -895,18 +894,6 @@ func (l *lander) waitJobs(ctx context.Context, jobs []waitJob) error {
 		say(j)
 	}
 	l.st.waitFor(landJobs(jobs), "")
-	// A job queued without --go waits for a go its batch never gets from
-	// land's lead: land needs it now, so it starts each kind's batch once.
-	kinds := map[string]bool{}
-	for _, j := range jobs {
-		if !kinds[j.kind] {
-			kinds[j.kind] = true
-			m := mesh.Message{ID: newID(), Kind: "message", Text: "go", From: l.node.String(), To: mesh.RoutinePath(j.kind).String()}
-			if _, err := mesh.Send(ctx, l.a.client, m); err != nil {
-				return err
-			}
-		}
-	}
 	for {
 		since, err := mesh.InboxAfter(ctx, l.a.client, l.node, l.mailSeq)
 		if err != nil {
@@ -983,7 +970,7 @@ func (l *lander) requeue(ctx context.Context, j waitJob) (waitJob, error) {
 	if !ok {
 		return waitJob{}, fail(exitRefused, "refused: job %s (%s) recorded nothing and the stream no longer holds it; run bmesh land again", j.ID, j.kind)
 	}
-	job.ID, job.Go = newID(), true
+	job.ID = newID()
 	if _, err := mesh.Queue(ctx, l.a.client, l.node, job, l.top); err != nil {
 		return waitJob{}, err
 	}

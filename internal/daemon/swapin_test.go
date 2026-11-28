@@ -60,9 +60,8 @@ func count(path, s string) int { b, _ := os.ReadFile(path); return strings.Count
 func TestSwappedInBinaryRestartsTheDaemon(t *testing.T) {
 	runs := filepath.Join(t.TempDir(), "runs")
 	u, _ := swapSetup(t, map[string]string{".bmesh/routines/slow.toml": `
-mode = "pooled"
+mode = "fresh"
 timeout = "1m"
-batch_idle = "1s"
 command = "echo $BMESH_JOB >> ` + runs + `; sleep 30"
 `})
 	old := u.d.Revision
@@ -86,8 +85,8 @@ command = "echo $BMESH_JOB >> ` + runs + `; sleep 30"
 		}
 	}
 	u.start(t)
-	u.waitStarted(t, "routine.slow.testhost-cmd-1", 1)
-	id := u.queue(t, mesh.Job{Kind: "slow", Go: true})
+	u.waitReady(t, "testhost", "slow")
+	id := u.queue(t, mesh.Job{Kind: "slow"})
 	waitFor(t, 10*time.Second, "the job running", func() bool { return len(lines(t, runs)) == 1 })
 
 	// update holds its lock from before the swap to the end of its walk.
