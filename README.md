@@ -203,7 +203,7 @@ The top bar carries each box's CPU, memory and disk from its heartbeat every 30 
 ## Keys, approvals and what runs on its own
 
 - **Signed by construction.** Each box signs every request with its Ed25519 box key, over the method, path, body hash, a timestamp and a nonce; the hub refuses a stale timestamp or a nonce it has seen. Each agent session gets a token scoped to its one node, so a session can report its own work and nothing else: it can't touch the registry, another box or another node. ([Keys, tokens and approvals](docs/manual.md#keys-tokens-and-approvals))
-- **Three things wait for you.** Inviting or revoking a box, moving a plugin-bearing checkout on a `secure` box, and a registry edit from a box that isn't the admin each need the human's approval key, on macOS behind the Keychain. Every use of the key first shows a `bmesh:` dialog naming exactly what it signs; a Keychain prompt about bmesh with no such dialog before it is not bmesh's, so deny it. ([The three approval gates](docs/manual.md#the-three-approval-gates))
+- **Three things wait for you.** Inviting or revoking a box, moving a plugin-bearing checkout on a `secure` or `admin` box, and a registry edit from a box that isn't the admin each need the human's approval key, on macOS behind the Keychain. Every use of the key first shows a `bmesh:` dialog naming exactly what it signs; a Keychain prompt about bmesh with no such dialog before it is not bmesh's, so deny it. ([The three approval gates](docs/manual.md#the-three-approval-gates))
 - **The rest runs on its own.** Every box's daemon levels its checkouts ([the leveler](docs/manual.md#the-leveler)), and clones the ones a row marks `auto_clone`; scaffolds each repo it hosts again when its row or bmesh's version changes ([auto-scaffold](docs/manual.md#auto-scaffold)); writes the skills its binary carries into Claude Code, Antigravity and Codex, and installs the plugins a repo row declares ([plugins](docs/manual.md#plugins)); starts a fixer for a repo it hosts when a batch settles with feedback; prunes finished worktrees; and, when set to, rebuilds itself from each release ([self-update](docs/manual.md#self-update)).
 
 ## Quickstart (single box)
@@ -231,8 +231,8 @@ bmesh status
 One always-on box runs the hub; the other boxes reach it over a tailnet such as Tailscale.
 
 1. On the hub box, set `[hub] listen = "<its tailnet ip>:3774"` in its `config.toml` after `bmesh init --service`, and start the service (or `bmesh serve --hub`).
-2. On the hub box, for each new box: `bmesh box invite <name>` (add `--role secure` for a laptop whose plugins you approve by hand).
-3. On the new box: `bmesh init --hub http://<hub tailnet ip>:3774 --invite <the code> --service`, and start the service.
+2. On the admin box, for each new box: `bmesh box invite <name>` (add `--role secure` for a laptop whose plugins you approve by hand).
+3. On the new box: `bmesh init --hub http://<hub tailnet ip>:3774 --invite <the code> --service` (add `--role secure` to match a `secure` invite), and start the service.
 
 `bmesh box list` shows every box; `bmesh status` shows what needs you, the leads and their trees, and each box's CPU, memory and disk.
 
