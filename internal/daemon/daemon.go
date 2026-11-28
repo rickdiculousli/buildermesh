@@ -53,8 +53,6 @@ type Deps struct {
 	ConfigDir  string        // the config file's directory: host.key and the file store's keys
 	HostsEvery time.Duration // the hosts layer's tick; 0 = a minute
 
-	Quota *web.Quota // the quota gate the map shares; nil = one of the reminder's own from [quota] command
-
 	Revision string // this binary's commit (vcs.revision); "" = unknown
 	Release  string // the release this binary is or follows (v0.2.0, v0.2.0+3), as stamped; "" = none
 	Tag      string // with no Revision, the release tag a tagged module install was built at, resolved on main by an update; "" = none
@@ -205,15 +203,11 @@ func Run(ctx context.Context, d Deps) error {
 		start(func() { every(ctx, time.Hour, func() { t3LoginOnce(ctx, d) }) })
 	}
 	if d.Cfg.Quota.RemindTopic != "" {
-		q := d.Quota
-		if q == nil {
-			q = &web.Quota{Command: d.Cfg.Quota.Command, Client: d.Client, Host: d.Host}
-		}
+		q := &web.Quota{Command: d.Cfg.Quota.Command, Client: d.Client, Host: d.Host}
 		start(func() { every(ctx, remindEvery, func() { remindOnce(ctx, d, q) }) })
 	}
 	if d.ClaudeDir != "" && d.StateDir != "" {
-		f := &flagger{}
-		start(func() { every(ctx, usageEvery, func() { usageOnce(ctx, d, f) }) })
+		start(func() { every(ctx, usageEvery, func() { usageOnce(ctx, d) }) })
 	}
 	if pushEnabled(d.Cfg) {
 		start(func() { pushLoop(ctx, d) })

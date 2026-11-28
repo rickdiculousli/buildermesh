@@ -181,43 +181,27 @@ func TestEachMatchRule(t *testing.T) {
 	if len(lead.Subs) != 1 || lead.Subs[0].ID != "areview1" || lead.Subs[0].Desc != "Review spec 001" || lead.Sub.Read() != 7003 {
 		t.Errorf("app-1's subagents %+v", lead.Subs)
 	}
-	if lead.Design != nil || lead.Exec != nil {
-		t.Errorf("a node carries no phase: %+v %+v", lead.Design, lead.Exec)
-	}
 	if rep.Agents[0].Agent != "app-1" { // most read first
 		t.Errorf("first agent %s", rep.Agents[0].Agent)
 	}
 }
 
-func TestCoordinatorCallsPhaseAndCause(t *testing.T) {
+func TestCoordinatorCalls(t *testing.T) {
 	b := newBox(t)
 	b.all()
 	b.pass()
 	rep := b.read("session." + coordID[:8])
-	type call struct{ id, sub, phase, cause string }
-	want := []call{
-		{"msg_a1", "", Design, "message"},               // an operator's turn starts in design
-		{"msg_a2", "", Design, "Read main.go"},          // a spec's Write stays design
-		{"msg_a3", "", Exec, "Write 001-x.md"},          // the call making a git commit is exec
-		{"msg_a4", "", Exec, "Bash: Commit the change"}, // and the turn stays there
-		{"msg_b1", "", Design, "message"},               // the next turn starts in design
-		{"msg_s1", "aexplore1", Design, "message"},      // its subagent takes the phase it started in
-		{"msg_s2", "aexplore1", Design, "Bash"},         // a Bash call with no description: never its command
-		{"msg_b2", "", Exec, "Agent Explore the code"},  // an acting bmesh command moves it
-		{"msg_c1", "", Exec, "wake"},                    // a background task's notice starts in exec
-		{"msg_d1", "", Design, "message"},               // bmesh mesh-status and a gitignored file's Edit change nothing
-		{"msg_d2", "", Design, "Bash: Show the mesh +1"},
+	want := []struct{ id, sub string }{
+		{"msg_a1", ""}, {"msg_a2", ""}, {"msg_a3", ""}, {"msg_a4", ""}, {"msg_b1", ""},
+		{"msg_s1", "aexplore1"}, {"msg_s2", "aexplore1"}, // its subagent's calls carry its id
+		{"msg_b2", ""}, {"msg_c1", ""}, {"msg_d1", ""}, {"msg_d2", ""},
 	}
 	if len(rep.Calls) != len(want) {
 		t.Fatalf("calls %+v", rep.Calls)
 	}
 	for i, w := range want {
-		c := rep.Calls[i]
-		if c.ID != w.id || c.Sub != w.sub || c.Phase != w.phase || c.Cause != w.cause {
-			t.Errorf("call %d: %s sub %q %s %q, want %+v", i, c.ID, c.Sub, c.Phase, c.Cause, w)
-		}
-		if strings.Contains(c.Cause, "SECRET") || strings.Contains(c.Cause, "secret") {
-			t.Errorf("call %d's cause holds a command's text: %q", i, c.Cause)
+		if c := rep.Calls[i]; c.ID != w.id || c.Sub != w.sub {
+			t.Errorf("call %d: %s sub %q, want %+v", i, c.ID, c.Sub, w)
 		}
 	}
 	if c := rep.Calls[0]; c.In != 2 || c.CR != 1000 || c.CW != 500 || c.Out != 10 || c.Ctx != 1502 || c.Model != "claude-opus-5-5" {
@@ -226,9 +210,6 @@ func TestCoordinatorCallsPhaseAndCause(t *testing.T) {
 	a := rep.Agents[0]
 	if a.Calls != 11 || a.Peak != 1855 || a.LastCtx != 1682 || a.Compactions != 1 || len(rep.Marks) != 1 || rep.Marks[0].At != "2026-10-24T10:10:00.000Z" {
 		t.Errorf("agent %+v marks %+v", a, rep.Marks)
-	}
-	if a.Design.Read() != 1502+1703+1202+1572+1682+4003+4103 || a.Exec.Read() != 1804+1855+1302+1462 {
-		t.Errorf("design %d exec %d", a.Design.Read(), a.Exec.Read())
 	}
 }
 
@@ -362,7 +343,7 @@ func TestUnnamedWorktreeFileIsASessionAfterTenMinutes(t *testing.T) {
 	b.install("lead.jsonl", "-wt2/"+leadID+".jsonl")
 	b.pass() // now is noon: an hour past its first line
 	a := agentOf(t, b.read(""), "session.k16."+leadID)
-	if a.Role != Coordinator || a.Repo != "app" || a.Design == nil {
+	if a.Role != Coordinator || a.Repo != "app" {
 		t.Errorf("%+v", a)
 	}
 }
@@ -425,12 +406,8 @@ func TestCallsSplitAcrossMessagesAndPasses(t *testing.T) {
 			t.Fatalf("budget %d: %d calls", budget, len(calls))
 		}
 		for i, c := range calls {
-			cause := "message"
-			if i > 0 {
-				cause = "Read f" + strconv.Itoa(i) + ".go"
-			}
-			if c.ID != "msg_"+strconv.Itoa(i+1) || c.Cause != cause || c.Phase != Design {
-				t.Errorf("budget %d, call %d: %+v, want cause %q", budget, i, c, cause)
+			if c.ID != "msg_"+strconv.Itoa(i+1) {
+				t.Errorf("budget %d, call %d: %+v", budget, i, c)
 			}
 		}
 	}

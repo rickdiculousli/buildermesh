@@ -58,7 +58,6 @@ type entry struct {
 	Session string `json:"session,omitempty"`
 	Sub     string `json:"sub,omitempty"`
 	Desc    string `json:"desc,omitempty"`
-	Fixed   string `json:"fixed,omitempty"` // a coordinator's subagent's phase
 	Logged  bool   `json:"logged,omitempty"`
 	State
 }
@@ -238,7 +237,7 @@ func (p *pass) file(ctx context.Context, path, rel string, e *entry, size int64,
 	}
 	ls := lines(buf[:i+1], e.Off)
 	ls = ls[:cut(ls, e.LastID, quiet)]
-	h := how{Track: e.Role == Coordinator && e.Sub == "", Fixed: e.Fixed, Sub: e.Sub, Since: p.env.Now().Add(-Keep)}
+	h := how{Sub: e.Sub, Since: p.env.Now().Add(-Keep)}
 	for len(ls) > 0 {
 		st := e.State
 		r, rest := st.segment(ls, h, ls[len(ls)-1].end)

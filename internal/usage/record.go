@@ -19,14 +19,12 @@ type Call struct {
 	At    string `json:"at"`
 	ID    string `json:"id"`
 	Model string `json:"model,omitempty"`
-	In    int64  `json:"in"`              // input tokens
-	CR    int64  `json:"cr"`              // cache read
-	CW    int64  `json:"cw"`              // cache write
-	Out   int64  `json:"out"`             // output tokens
-	Ctx   int64  `json:"ctx"`             // in + cr + cw: the context the call read
-	Sub   string `json:"sub,omitempty"`   // the subagent's id, "" on the main thread
-	Phase string `json:"phase,omitempty"` // design or exec for a coordinator, "" for a node
-	Cause string `json:"cause,omitempty"` // what fed its growth: the previous message's tool uses, message, wake or compact
+	In    int64  `json:"in"`            // input tokens
+	CR    int64  `json:"cr"`            // cache read
+	CW    int64  `json:"cw"`            // cache write
+	Out   int64  `json:"out"`           // output tokens
+	Ctx   int64  `json:"ctx"`           // in + cr + cw: the context the call read
+	Sub   string `json:"sub,omitempty"` // the subagent's id, "" on the main thread
 }
 
 // Mark is a compaction: kind "compact".

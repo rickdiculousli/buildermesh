@@ -128,25 +128,13 @@ func stampOf(at string) string {
 	return dayMinute(t)
 }
 
-// share is part's share of whole, as a whole percent.
-func share(part, whole int64) string {
-	if whole == 0 {
-		return "0%"
-	}
-	return fmt.Sprintf("%.0f%%", float64(part)*100/float64(whole))
-}
-
 func printUsageTable(a *app, rep tokenuse.Report) {
 	tw := tabwriter.NewWriter(a.stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "AGENT\tROLE\tHOST\tREAD\tOUT\tSUB\tPEAK\tDESIGN\tEXEC")
+	fmt.Fprintln(tw, "AGENT\tROLE\tHOST\tREAD\tOUT\tSUB\tPEAK")
 	var read, out int64
 	for _, ag := range rep.Agents {
-		design, exec := "-", "-"
-		if ag.Design != nil && ag.Exec != nil {
-			design, exec = share(ag.Design.Read(), ag.Read()), share(ag.Exec.Read(), ag.Read())
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", tokenuse.Short(ag.Agent), ag.Role, ag.Host,
-			tokenuse.Tokens(ag.Read()), tokenuse.Tokens(ag.Main.Out+ag.Sub.Out), tokenuse.Tokens(ag.Sub.Read()), tokenuse.Tokens(ag.Peak), design, exec)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", tokenuse.Short(ag.Agent), ag.Role, ag.Host,
+			tokenuse.Tokens(ag.Read()), tokenuse.Tokens(ag.Main.Out+ag.Sub.Out), tokenuse.Tokens(ag.Sub.Read()), tokenuse.Tokens(ag.Peak))
 		read += ag.Read()
 		out += ag.Main.Out + ag.Sub.Out
 	}
@@ -180,16 +168,12 @@ func printUsageAgent(a *app, ag tokenuse.Agent) {
 		}
 		fmt.Fprintf(w, "  %s: %s read, %s out, %d calls\n", desc, tokenuse.Tokens(s.Read()), tokenuse.Tokens(s.Out), s.Calls)
 	}
-	if ag.Design != nil && ag.Exec != nil {
-		fmt.Fprintf(w, "design   %s: %s read, %s out\n", share(ag.Design.Read(), ag.Read()), tokenuse.Tokens(ag.Design.Read()), tokenuse.Tokens(ag.Design.Out))
-		fmt.Fprintf(w, "exec     %s: %s read, %s out\n", share(ag.Exec.Read(), ag.Read()), tokenuse.Tokens(ag.Exec.Read()), tokenuse.Tokens(ag.Exec.Out))
-	}
 	fmt.Fprintf(w, "context  peak %s, last %s, %d compactions\n", tokenuse.Tokens(ag.Peak), tokenuse.Tokens(ag.LastCtx), ag.Compactions)
 }
 
 // printUsageCalls prints each call, a subagent's after its id, with the
-// context it read, its growth over the thread's previous call, its output
-// and its cause; a compaction is its own line.
+// context it read, its growth over the thread's previous call and its
+// output; a compaction is its own line.
 func printUsageCalls(a *app, rep tokenuse.Report) {
 	w := a.stdout
 	fmt.Fprintln(w)
@@ -219,12 +203,6 @@ func printUsageCalls(a *app, rep tokenuse.Report) {
 			sign, growth = "-", -growth
 		}
 		line := fmt.Sprintf("%s%s  ctx %s  %s%s  out %s", who(c.Sub), clock(c.At), tokenuse.Tokens(c.Ctx), sign, tokenuse.Tokens(growth), tokenuse.Tokens(c.Out))
-		if c.Phase != "" {
-			line += "  " + c.Phase
-		}
-		if c.Cause != "" {
-			line += "  " + c.Cause
-		}
 		fmt.Fprintln(w, line)
 	}
 	for _, m := range marks {

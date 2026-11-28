@@ -16,7 +16,7 @@ import (
 const usageSession = "c0ffee00-1111-4111-8111-000000000001"
 
 // publishUsage puts what a box's usage pass would on the stream: a lead
-// with a subagent, and a coordinator session in design and exec.
+// with a subagent, and a coordinator session.
 func publishUsage(t *testing.T, c *mesh.Client, ctx context.Context) {
 	t.Helper()
 	at := func(ago time.Duration) string { return time.Now().Add(-ago).UTC().Format(time.RFC3339Nano) }
@@ -25,19 +25,19 @@ func publishUsage(t *testing.T, c *mesh.Client, ctx context.Context) {
 		m    tokenuse.Message
 	}{
 		{"bmusage.node.app-1", tokenuse.Message{Agent: "app-1", Role: "lead", Host: testHost, Repo: "app", Calls: []tokenuse.Call{
-			{At: at(3 * time.Hour), ID: "m1", Model: "claude-opus-5-5", In: 5, CW: 20000, Out: 800, Ctx: 20005, Cause: "message"},
-			{At: at(2 * time.Hour), ID: "m2", Model: "claude-opus-5-5", In: 5, CR: 20000, CW: 18800, Out: 845, Ctx: 38805, Cause: "Read cases.go"},
+			{At: at(3 * time.Hour), ID: "m1", Model: "claude-opus-5-5", In: 5, CW: 20000, Out: 800, Ctx: 20005},
+			{At: at(2 * time.Hour), ID: "m2", Model: "claude-opus-5-5", In: 5, CR: 20000, CW: 18800, Out: 845, Ctx: 38805},
 		}, Marks: []tokenuse.Mark{{At: at(90 * time.Minute), Kind: "compact"}}}},
 		{"bmusage.node.app-1", tokenuse.Message{Agent: "app-1", Role: "lead", Host: testHost, Repo: "app", Sub: "areview1", Desc: "Review spec 001", Calls: []tokenuse.Call{
-			{At: at(150 * time.Minute), ID: "s1", Model: "claude-opus-5-5", CW: 7000, Out: 90, Ctx: 7000, Sub: "areview1", Cause: "message"},
+			{At: at(150 * time.Minute), ID: "s1", Model: "claude-opus-5-5", CW: 7000, Out: 90, Ctx: 7000, Sub: "areview1"},
 		}}},
 		{"bmusage.node.app-1", tokenuse.Message{Agent: "app-1", Role: "lead", Host: testHost, Repo: "app", Calls: []tokenuse.Call{
 			{At: at(60 * time.Hour), ID: "m0", CR: 999999, Ctx: 999999}, // outside the default window
-			{At: at(time.Hour), ID: "m3", Model: "claude-opus-5-5", CR: 10000, Out: 100, Ctx: 10000, Cause: "compact"},
+			{At: at(time.Hour), ID: "m3", Model: "claude-opus-5-5", CR: 10000, Out: 100, Ctx: 10000},
 		}}},
 		{"bmusage.session." + testHost + "." + usageSession, tokenuse.Message{Agent: "session." + testHost + "." + usageSession, Role: "coordinator", Host: testHost, Repo: "other", Calls: []tokenuse.Call{
-			{At: at(4 * time.Hour), ID: "c1", Model: "claude-opus-5-5", CW: 3000, Out: 50, Ctx: 3000, Phase: "design", Cause: "message"},
-			{At: at(4*time.Hour - time.Minute), ID: "c2", Model: "claude-opus-5-5", CR: 3000, CW: 1000, Out: 60, Ctx: 4000, Phase: "exec", Cause: "Bash: Commit the change"},
+			{At: at(4 * time.Hour), ID: "c1", Model: "claude-opus-5-5", CW: 3000, Out: 50, Ctx: 3000},
+			{At: at(4*time.Hour - time.Minute), ID: "c2", Model: "claude-opus-5-5", CR: 3000, CW: 1000, Out: 60, Ctx: 4000},
 		}}},
 	}
 	for i, x := range msgs {
@@ -58,9 +58,9 @@ func TestUsageTable(t *testing.T) {
 		t.Fatalf("%d %q %q", code, out, errs)
 	}
 	want := [][]string{
-		{"AGENT", "ROLE", "HOST", "READ", "OUT", "SUB", "PEAK", "DESIGN", "EXEC"},
-		{"app-1", "lead", testHost, "75.8k", "1.8k", "7.0k", "38.8k", "-", "-"},
-		{"session." + testHost + ".c0ffee00", "coordinator", testHost, "7.0k", "110", "0", "4.0k", "43%", "57%"},
+		{"AGENT", "ROLE", "HOST", "READ", "OUT", "SUB", "PEAK"},
+		{"app-1", "lead", testHost, "75.8k", "1.8k", "7.0k", "38.8k"},
+		{"session." + testHost + ".c0ffee00", "coordinator", testHost, "7.0k", "110", "0", "4.0k"},
 	}
 	for i, w := range want {
 		if got := strings.Fields(lines[i]); strings.Join(got, " ") != strings.Join(w, " ") {
@@ -101,25 +101,17 @@ func TestUsageAgentAndCalls(t *testing.T) {
 			t.Errorf("no %q in\n%s", w, out)
 		}
 	}
-	if strings.Contains(out, "design") {
-		t.Errorf("a lead has no phase split:\n%s", out)
-	}
 	out, _, _ = runCLI(t, nil, "usage", "app-1", "--calls")
 	calls := strings.Split(out[strings.Index(out, "\n\n")+2:], "\n")
-	want := []string{"ctx 20.0k  +20.0k  out 800  message", "areview1  ", "ctx 38.8k  +18.8k  out 845  Read cases.go", "compact", "ctx 10.0k  -28.8k  out 100  compact"}
+	want := []string{"ctx 20.0k  +20.0k  out 800", "areview1  ", "ctx 38.8k  +18.8k  out 845", "compact", "ctx 10.0k  -28.8k  out 100"}
 	for i, w := range want {
 		if !strings.Contains(calls[i], w) {
 			t.Errorf("call line %d: %q, want it to hold %q", i, calls[i], w)
 		}
 	}
 	out, _, code = runCLI(t, nil, "usage", "--session", usageSession[:8])
-	if code != 0 || !strings.Contains(out, "session."+testHost+".c0ffee00  coordinator on "+testHost+", repo other") ||
-		!strings.Contains(out, "design   43%: 3.0k read, 50 out\n") || !strings.Contains(out, "exec     57%: 4.0k read, 60 out\n") {
+	if code != 0 || !strings.Contains(out, "session."+testHost+".c0ffee00  coordinator on "+testHost+", repo other") {
 		t.Errorf("--session: %d\n%s", code, out)
-	}
-	out, _, _ = runCLI(t, nil, "usage", "session."+testHost+"."+usageSession, "--calls")
-	if !strings.Contains(out, "exec  Bash: Commit the change") {
-		t.Errorf("a coordinator's call carries its phase:\n%s", out)
 	}
 }
 
@@ -135,7 +127,7 @@ func TestUsageJSON(t *testing.T) {
 	if a := rep.Agents[0]; a.Agent != "app-1" || a.Main.CR != 30000 || a.Sub.CW != 7000 || a.Peak != 38805 || a.Subs[0].Desc != "Review spec 001" {
 		t.Errorf("%+v", a)
 	}
-	if a := rep.Agents[1]; a.Design == nil || a.Design.CW != 3000 || a.Exec.CR != 3000 {
+	if a := rep.Agents[1]; a.Main.CW != 4000 || a.Main.CR != 3000 {
 		t.Errorf("%+v", a)
 	}
 	out, _, _ = runCLI(t, nil, "usage", "app-1", "--calls", "--json")
