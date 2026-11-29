@@ -42,6 +42,7 @@ type Heartbeat struct {
 	T3ExpiresAt time.Time
 	ReposJSON   string
 	Metrics     *BoxMetrics
+	Backfill    []BoxMetrics
 	Notes       *string // nil keeps the box's notes
 }
 
@@ -124,10 +125,21 @@ func (s *Store) HeartbeatBox(ctx context.Context, hb Heartbeat) error {
 			return fmt.Errorf("box %s: %w", hb.Box, ErrNotFound)
 		}
 		if m := hb.Metrics; m != nil {
-			_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO box_metrics(at, box, cpu_pct, mem_used_bytes, mem_total_bytes, disk_used_bytes, disk_total_bytes)
-				VALUES(?,?,?,?,?,?,?)`, now, hb.Box, m.CPUPct, m.MemUsedBytes, m.MemTotalBytes, m.DiskUsedBytes, m.DiskTotalBytes)
+			if _, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO box_metrics(at, box, cpu_pct, mem_used_bytes, mem_total_bytes, disk_used_bytes, disk_total_bytes)
+				VALUES(?,?,?,?,?,?,?)`, now, hb.Box, m.CPUPct, m.MemUsedBytes, m.MemTotalBytes, m.DiskUsedBytes, m.DiskTotalBytes); err != nil {
+				return err
+			}
 		}
-		return err
+		for _, m := range hb.Backfill {
+			if m.At.IsZero() {
+				continue
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO box_metrics(at, box, cpu_pct, mem_used_bytes, mem_total_bytes, disk_used_bytes, disk_total_bytes)
+				VALUES(?,?,?,?,?,?,?)`, m.At.Unix(), hb.Box, m.CPUPct, m.MemUsedBytes, m.MemTotalBytes, m.DiskUsedBytes, m.DiskTotalBytes); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

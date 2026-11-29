@@ -397,3 +397,76 @@ func TestGrafanaDashboard(t *testing.T) {
 		}
 	}
 }
+
+func TestHistory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, clk := newStore(t)
+	clk.Add(5 * time.Minute) // inside a 15m bucket so now and now-2m share one bucket
+	now := clk.Now()
+	must(t, st.UpsertBox(ctx, store.Box{Name: "k16", Role: "worker", OS: "linux", Version: "v1"}))
+	must(t, st.UpsertBox(ctx, store.Box{Name: "mac", Role: "admin", OS: "darwin", Version: "v1"}))
+	// Two samples in the same 15m bucket average cleanly; an earlier bucket stays separate.
+	must(t, st.HeartbeatBox(ctx, store.Heartbeat{Box: "k16",
+		Metrics: &store.BoxMetrics{CPUPct: 20, MemUsedBytes: 4, MemTotalBytes: 8, DiskUsedBytes: 5, DiskTotalBytes: 10},
+		Backfill: []store.BoxMetrics{
+			{At: now.Add(-2 * time.Minute), CPUPct: 40, MemUsedBytes: 4, MemTotalBytes: 8, DiskUsedBytes: 5, DiskTotalBytes: 10},
+			{At: now.Add(-2 * time.Hour), CPUPct: 10, MemUsedBytes: 2, MemTotalBytes: 8, DiskUsedBytes: 5, DiskTotalBytes: 10},
+		},
+	}))
+	_, _, err := st.AppendEvent(ctx, store.Event{From: "box:k16", Kind: "landed"})
+	must(t, err)
+	finishJob := func(queue string, status store.JobStatus) {
+		j, err := st.EnqueueJob(ctx, store.Job{Queue: queue, Repo: "app", Requester: "app-001"})
+		must(t, err)
+		_, ok, err := st.ClaimJob(ctx, queue, "box:k16", time.Minute)
+		must(t, err)
+		if !ok {
+			t.Fatalf("claim %s: none", queue)
+		}
+		must(t, st.CompleteJob(ctx, j.ID, "box:k16", status, string(status), ""))
+	}
+	finishJob("routine.verify", store.JobOK)
+	finishJob("routine.review", store.JobFail)
+	finishJob("box.k16", store.JobOK)
+	_, err = st.AddUsage(ctx, store.Usage{Box: "k16", Model: "sonnet", InputTokens: 100, OutputTokens: 50, CostUSD: 0.10})
+	must(t, err)
+	_, err = st.AddUsage(ctx, store.Usage{Box: "k16", Model: "opus", InputTokens: 200, OutputTokens: 100, CacheReadTokens: 50, CostUSD: 1.25})
+	must(t, err)
+
+	h := Handler(st, Options{})
+	if code := get(t, h, "evil.example", "/api/history", nil); code != http.StatusForbidden {
+		t.Fatalf("evil host /api/history: %d, want 403", code)
+	}
+	if code := get(t, h, "127.0.0.1:3774", "/api/history?range=30d", nil); code != http.StatusBadRequest {
+		t.Fatalf("30d range: %d, want 400", code)
+	}
+
+	var out historyJSON
+	if code := get(t, h, "127.0.0.1:3774", "/api/history", &out); code != http.StatusOK {
+		t.Fatalf("GET /api/history: %d", code)
+	}
+	if out.Range != "24h" || len(out.Activity) != 24 {
+		t.Fatalf("range=%q activity=%d", out.Range, len(out.Activity))
+	}
+	if out.Summary.BoxCount != 2 || out.Summary.SampleCount != 3 || out.Summary.Landings != 1 ||
+		out.Summary.RoutinesOK != 1 || out.Summary.RoutinesFail != 1 || out.Summary.RoutinesTotal != 2 ||
+		out.Summary.Tokens != 500 || out.Summary.CostUSD < 1.34 || out.Summary.CostUSD > 1.36 {
+		t.Fatalf("summary = %+v", out.Summary)
+	}
+	if len(out.Models) != 2 || out.Models[0].Model != "opus" || out.Models[1].Model != "sonnet" {
+		t.Fatalf("models = %+v", out.Models)
+	}
+	if len(out.Boxes) != 2 || out.Boxes[0].Name != "k16" || len(out.Boxes[0].Points) != 2 {
+		t.Fatalf("boxes = %+v", out.Boxes)
+	}
+	// Latest bucket averaged 20% and 40% -> 30%.
+	if p := out.Boxes[0].Points[1].CPUPct; p == nil || *p != 30 {
+		t.Fatalf("averaged cpu = %v, want 30", p)
+	}
+
+	var out7d historyJSON
+	if code := get(t, h, "localhost", "/api/history?range=7d", &out7d); code != http.StatusOK || out7d.Range != "7d" || len(out7d.Activity) != 7 {
+		t.Fatalf("7d: code=%d range=%q len=%d", code, out7d.Range, len(out7d.Activity))
+	}
+}

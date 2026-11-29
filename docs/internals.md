@@ -65,7 +65,7 @@ Thirteen tables, all hub state; times are unix seconds of the hub's clock.
 
 **The state machine** is one table in `internal/store` (manual: [Nodes and their states](manual.md#nodes-and-their-states)): every state may stay where it is (a progress line) but `done`, which is final. A transition writes the node row and its event in one transaction, keyed by the request's idempotency key, so a retried emit appends once.
 
-**Retention.** Once an hour the hub deletes `box_metrics` rows older than 30 days and `events`, `inbox`, `jobs` and `usage` rows older than 90, never a queued or running job or an unread message; results older than `[routines] keep_results`. A box unseen for 90 seconds is marked offline.
+**Retention.** Once an hour the hub deletes `box_metrics` rows older than 7 days and `events`, `inbox`, `jobs` and `usage` rows older than 90, never a queued or running job or an unread message; results older than `[routines] keep_results`. A box unseen for 90 seconds is marked offline. Heartbeat requests also accept a capped `Backfill` batch (at most 250 samples per request, clamped to the 7-day retention window and +60 s clock skew) so a box that buffered samples in `<state dir>/metrics-spool.jsonl` while disconnected repairs `box_metrics` idempotently on reconnect.
 
 ### Routes
 
@@ -184,7 +184,7 @@ The embedded plugin is stamped `<digest12> <version>` (a digest of its files and
 
 [Manual: The console](manual.md#the-console)
 
-`internal/webv2` serves `GET /` (one HTML page), `GET /app.css` and `GET /app.js` (its CSS and JS, embedded), `GET /api/overview` (the four sections as JSON), `GET /api/lead/{path}` (a lead's drawer: its tree, spec, unread inbox, recent events) and `GET /api/stream`, all `GET`, read straight from the hub's store behind the `Host` allowlist, with headers that keep the page from framing or loading anything but its own files. The page builds its DOM with `textContent`, never `innerHTML`.
+`internal/webv2` serves `GET /` (one HTML page), `GET /app.css` and `GET /app.js` (its CSS and JS, embedded), `GET /api/overview` (the Live tab's four sections as JSON), `GET /api/history?range=6h|24h|7d` (the lazily loaded History tab: bucketed box metrics, landings, finished routine jobs and usage), `GET /api/lead/{path}` (a lead's drawer: its tree, spec, unread inbox, recent events) and `GET /api/stream`, all `GET`, read straight from the hub's store behind the `Host` allowlist, with headers that keep the page from framing or loading anything but its own files. The page builds its DOM with `textContent`, never `innerHTML`.
 
 `/api/stream` sends a `hello` frame, then one `change` frame per new event (its seq, kind and node, no text), with pings between; the page refetches what it shows on each. It starts at the log's tail, found without reading the log: it doubles `x` while an event after `x` exists, then bisects, each step one primary-key lookup.
 

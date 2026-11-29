@@ -3,6 +3,7 @@ package boxd
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,5 +90,48 @@ func TestStreamSeqResetsWithTheHub(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if keys := fr.Keys(); len(keys) != 1 || keys[0] != want {
 		t.Fatalf("wake keys %v, want [%s]", keys, want)
+	}
+}
+
+// Samples taken while the hub is unreachable are buffered in metrics-spool.jsonl,
+// survive a daemon restart, and backfill into box_metrics once the hub returns.
+func TestPresenceMetricsSpoolAndBackfill(t *testing.T) {
+	e := newEnv(t, "worker")
+	e.join(false)
+	now := time.Now().UTC().Truncate(time.Second)
+	t1, t2 := now.Add(-2*time.Minute), now.Add(-time.Minute)
+	cur := t1
+
+	// Hub answers 503 while disconnected so presencePass buffers two samples to disk.
+	e.flake(func(*http.Request) bool { return true })
+	cfg := e.config()
+	cfg.Now = func() time.Time { return cur }
+	d1, err := New(cfg)
+	must(t, err)
+	d1.presencePass(bg, true, nil)
+	cur = t2
+	d1.presencePass(bg, true, nil)
+
+	spoolPath := filepath.Join(cfg.StateDir, "metrics-spool.jsonl")
+	raw, err := os.ReadFile(spoolPath)
+	must(t, err)
+	if lines := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); lines != 2 {
+		t.Fatalf("spool has %d lines, want 2:\n%s", lines, raw)
+	}
+
+	// Hub recovers; a new daemon on the same StateDir (simulating restart) drains both buffered samples.
+	e.flake(nil)
+	cur = now
+	d2, err := New(cfg)
+	must(t, err)
+	d2.presencePass(bg, true, nil)
+
+	if _, err := os.Stat(spoolPath); !os.IsNotExist(err) {
+		t.Fatalf("spool file still present after drain: err=%v", err)
+	}
+	ms, err := e.st.ListBoxMetrics(bg, "k16", t1.Add(-time.Minute))
+	must(t, err)
+	if len(ms) != 3 || !ms[0].At.Equal(t1) || !ms[1].At.Equal(t2) || ms[2].At.Before(t2) {
+		t.Fatalf("repaired metrics = %+v, want [%v, %v, ~now]", ms, t1, t2)
 	}
 }

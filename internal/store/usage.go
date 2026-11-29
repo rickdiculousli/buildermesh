@@ -51,9 +51,9 @@ type RetentionPolicy struct {
 	BoxMetrics, Events, Inbox, Jobs, Usage, Results time.Duration
 }
 
-// DefaultRetention keeps metrics 30 days, the logs 90, results forever.
+// DefaultRetention keeps box metrics 7 days, the logs 90, results forever.
 var DefaultRetention = RetentionPolicy{
-	BoxMetrics: 30 * 24 * time.Hour,
+	BoxMetrics: 7 * 24 * time.Hour,
 	Events:     90 * 24 * time.Hour,
 	Inbox:      90 * 24 * time.Hour,
 	Jobs:       90 * 24 * time.Hour,

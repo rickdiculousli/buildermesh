@@ -54,6 +54,16 @@ type JoinPayload struct {
 	Role string
 }
 
+// MetricsSample is one timestamped box-metrics sample sent in heartbeat
+// backfill after a connectivity drop.
+type MetricsSample struct {
+	At     time.Time         `json:"at"`
+	Sample sysmetrics.Sample `json:"sample"`
+}
+
+// MaxBackfillSamples is the most buffered samples one heartbeat may carry.
+const MaxBackfillSamples = 250
+
 // HeartbeatRequest is a box's 30 s report. Empty fields keep what the hub
 // holds; nil Metrics records no sample.
 type HeartbeatRequest struct {
@@ -62,7 +72,8 @@ type HeartbeatRequest struct {
 	T3ExpiresAt time.Time
 	ReposJSON   string
 	Metrics     *sysmetrics.Sample
-	Notes       *string // the box's notes.md, at most NotesMax bytes; nil keeps the hub's
+	Backfill    []MetricsSample `json:",omitempty"`
+	Notes       *string         // the box's notes.md, at most NotesMax bytes; nil keeps the hub's
 }
 
 // NotesMax is the most of a box's notes a heartbeat may carry.

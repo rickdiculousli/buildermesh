@@ -198,7 +198,7 @@ The hub box's `bmesh serve` serves the [console](docs/manual.md#the-console) at 
 - **Routines**: jobs queued and running, and recent results with how long each took.
 - **Specs**: every repo's specs, `proposed`, `building` and `done`, filterable.
 
-The top bar carries each box's CPU, memory and disk from its heartbeat every 30 seconds, read from the OS itself on Linux, macOS and Windows, with no exporter. The hub serves the same numbers, and node, landing, routine, token and cost counters, at [`GET /metrics`](docs/manual.md#metrics) in OpenMetrics text; [`contrib/grafana/`](contrib/grafana/README.md) has an optional dashboard with a compose file running VictoriaMetrics and Grafana against it.
+The top bar carries each box's CPU, memory and disk from its heartbeat every 30 seconds, read from the OS itself on Linux, macOS and Windows, with no exporter (missed samples while disconnected buffer in `<state dir>/metrics-spool.jsonl` and backfill on reconnect; `box_metrics` retains up to 7 days). A lazy-loaded **History** tab (`#history`) plots 6 h, 24 h and 7 d charts for box health, landings, routine jobs and spend directly from `hub.db`. The hub also serves OpenMetrics text at [`GET /metrics`](docs/manual.md#metrics), and [`contrib/grafana/`](contrib/grafana/README.md) has an optional VictoriaMetrics + Grafana bundle.
 
 ## Keys, approvals and what runs on its own
 

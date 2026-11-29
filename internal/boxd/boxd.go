@@ -125,6 +125,7 @@ type Daemon struct {
 	presenceT, levelT, scaffoldT, sessionT, landT, rpcT, routineT, pruneT *trigger
 
 	routineW workers
+	spool    metricsSpool
 
 	// exeStamp is the binary as New found it, so a swap before the update
 	// loop first looks is still a swap.
@@ -211,6 +212,7 @@ func New(cfg Config) (*Daemon, error) {
 	d := &Daemon{
 		cfg: cfg, hub: cfg.Hub, cache: newStateCache(), local: LocalNodes{Dir: filepath.Join(cfg.StateDir, "local-nodes")},
 		log:      cfg.Logger.With("box", cfg.BoxName),
+		spool:    metricsSpool{path: filepath.Join(cfg.StateDir, "metrics-spool.jsonl")},
 		woken:    map[string]int64{},
 		families: map[string]bool{}, fixing: map[string]bool{}, synced: map[string]string{},
 		restartC: make(chan struct{}),

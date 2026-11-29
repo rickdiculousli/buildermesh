@@ -11,31 +11,44 @@
 <body>
 <header id="top">
   <h1>bmesh</h1>
+  <nav class="tabs" role="tablist" aria-label="Console view">
+    <button id="tab-live" type="button" class="tab" role="tab" aria-selected="true" aria-controls="live-view" tabindex="0">Live</button>
+    <button id="tab-history" type="button" class="tab" role="tab" aria-selected="false" aria-controls="history-view" tabindex="-1">History</button>
+  </nav>
   <span id="conn" class="conn" role="status">connecting</span>
   <ul id="boxes" class="pills" aria-label="Boxes"></ul>
-  <div class="filters">
+  <div id="live-filters" class="filters">
     <input id="q" type="search" placeholder="Filter…" aria-label="Filter by node, repo, branch or title" autocomplete="off" spellcheck="false">
     <select id="repo" aria-label="Repo"><option value="">All repos</option></select>
   </div>
 </header>
 <p id="err" class="err" role="alert" hidden></p>
 <main>
-  <section id="needs" class="needs" aria-labelledby="needs-h" hidden>
-    <h2 id="needs-h">Needs you <span id="needs-n" class="count"></span></h2>
-    <ul id="needs-list" class="rows"></ul>
-  </section>
-  <section id="leads-s" aria-labelledby="leads-h">
-    <h2 id="leads-h">Live leads <span id="leads-n" class="count"></span></h2>
-    <div id="leads"></div>
-  </section>
-  <section id="routines-s" aria-labelledby="routines-h">
-    <h2 id="routines-h">Routines <span id="routines-n" class="count"></span></h2>
-    <div id="routines"></div>
-  </section>
-  <section id="specs-s" aria-labelledby="specs-h">
-    <h2 id="specs-h">Specs <span id="specs-n" class="count"></span></h2>
-    <div id="spec-filter" class="chips" role="group" aria-label="Spec status"></div>
-    <div id="specs"></div>
+  <div id="live-view" class="live-grid" role="tabpanel" aria-labelledby="tab-live">
+    <section id="needs" class="needs" aria-labelledby="needs-h" hidden>
+      <h2 id="needs-h">Needs you <span id="needs-n" class="count"></span></h2>
+      <ul id="needs-list" class="rows"></ul>
+    </section>
+    <section id="leads-s" aria-labelledby="leads-h">
+      <h2 id="leads-h">Live leads <span id="leads-n" class="count"></span></h2>
+      <div id="leads"></div>
+    </section>
+    <section id="routines-s" aria-labelledby="routines-h">
+      <h2 id="routines-h">Routines <span id="routines-n" class="count"></span></h2>
+      <div id="routines"></div>
+    </section>
+    <section id="specs-s" aria-labelledby="specs-h">
+      <h2 id="specs-h">Specs <span id="specs-n" class="count"></span></h2>
+      <div id="spec-filter" class="chips" role="group" aria-label="Spec status"></div>
+      <div id="specs"></div>
+    </section>
+  </div>
+  <section id="history-view" class="history-view" role="tabpanel" aria-labelledby="tab-history" hidden>
+    <div class="history-head">
+      <h2>History <span class="muted">· retained 7 days</span></h2>
+      <div id="history-range" class="chips" role="group" aria-label="Time range"></div>
+    </div>
+    <div id="history-body"></div>
   </section>
 </main>
 <div id="scrim" class="scrim" hidden></div>

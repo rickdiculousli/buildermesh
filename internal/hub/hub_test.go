@@ -208,6 +208,22 @@ func TestJoinHeartbeatMetrics(t *testing.T) {
 		t.Errorf("metrics do not end with # EOF")
 	}
 
+	// Heartbeat backfill accepts in-window samples, drops expired/future ones, and caps batch size.
+	now := m.clk.Now()
+	tGood := now.Add(-10 * time.Minute)
+	must(t, k16.Heartbeat(ctx, "k16", hub.HeartbeatRequest{Backfill: []hub.MetricsSample{
+		{At: now.Add(-8 * 24 * time.Hour), Sample: sysmetrics.Sample{CPUPct: 1}}, // >7d retention, dropped
+		{At: now.Add(5 * time.Minute), Sample: sysmetrics.Sample{CPUPct: 2}},     // future past skew, dropped
+		{At: tGood, Sample: sysmetrics.Sample{CPUPct: 44.5, MemUsedBytes: 2 << 30, MemTotalBytes: 16 << 30}},
+	}}))
+	ms, err := m.st.ListBoxMetrics(ctx, "k16", now.Add(-30*24*time.Hour))
+	must(t, err)
+	if len(ms) != 2 || !ms[0].At.Equal(tGood) || ms[0].CPUPct != 44.5 {
+		t.Fatalf("backfill stored %+v, want tGood(44.5) then now(12.5)", ms)
+	}
+	tooMany := make([]hub.MetricsSample, hub.MaxBackfillSamples+1)
+	wantErr(t, k16.Heartbeat(ctx, "k16", hub.HeartbeatRequest{Backfill: tooMany}), hubclient.ErrInvalid, "backfill over cap")
+
 	req, _ := http.NewRequest("GET", m.ts.URL+"/metrics", nil)
 	req.Host = "evil.example"
 	resp, err = http.DefaultClient.Do(req)

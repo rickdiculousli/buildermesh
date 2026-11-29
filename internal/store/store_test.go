@@ -818,4 +818,23 @@ func TestPruneRetention(t *testing.T) {
 	if n["results"] != 1 || len(n) != 1 {
 		t.Fatalf("results pruned: %v", n)
 	}
+
+	// Default box_metrics retention is 7 days (not 30), and backfill writes at original timestamps.
+	old := c.Now().Add(-8 * 24 * time.Hour)
+	keep := c.Now().Add(-6 * 24 * time.Hour)
+	must(t, s.HeartbeatBox(ctx, Heartbeat{Box: "k16", Backfill: []BoxMetrics{
+		{At: old, CPUPct: 11},
+		{At: keep, CPUPct: 22},
+		{At: keep, CPUPct: 33}, // idempotent replace
+	}}))
+	n, err = s.PruneRetention(ctx, DefaultRetention)
+	must(t, err)
+	if n["box_metrics"] != 1 {
+		t.Fatalf("7d box_metrics prune deleted %d, want 1", n["box_metrics"])
+	}
+	ms, err := s.ListBoxMetrics(ctx, "k16", old)
+	must(t, err)
+	if len(ms) != 2 || !ms[0].At.Equal(keep) || ms[0].CPUPct != 33 {
+		t.Fatalf("box_metrics after 7d prune: %+v", ms)
+	}
 }

@@ -202,10 +202,33 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request, p auth.Princi
 	if req.Notes != nil && len(*req.Notes) > NotesMax {
 		return badRequest("notes are %d bytes, more than %d", len(*req.Notes), NotesMax)
 	}
+	if len(req.Backfill) > MaxBackfillSamples {
+		return badRequest("backfill has %d samples, more than %d", len(req.Backfill), MaxBackfillSamples)
+	}
 	hb := store.Heartbeat{Box: name, Version: req.Version, OS: req.OS, T3ExpiresAt: req.T3ExpiresAt, ReposJSON: req.ReposJSON, Notes: req.Notes}
 	if m := req.Metrics; m != nil {
 		hb.Metrics = &store.BoxMetrics{CPUPct: m.CPUPct, MemUsedBytes: int64(m.MemUsedBytes), MemTotalBytes: int64(m.MemTotalBytes),
 			DiskUsedBytes: int64(m.DiskUsedBytes), DiskTotalBytes: int64(m.DiskTotalBytes)}
+	}
+	if len(req.Backfill) > 0 {
+		keep := store.DefaultRetention.BoxMetrics
+		if s.cfg.Retention != nil && s.cfg.Retention.BoxMetrics > 0 {
+			keep = s.cfg.Retention.BoxMetrics
+		}
+		now := s.now()
+		lo, hi := now.Add(-keep), now.Add(time.Minute)
+		hb.Backfill = make([]store.BoxMetrics, 0, len(req.Backfill))
+		for _, bs := range req.Backfill {
+			if bs.At.IsZero() || bs.At.Before(lo) || bs.At.After(hi) {
+				continue
+			}
+			m := bs.Sample
+			hb.Backfill = append(hb.Backfill, store.BoxMetrics{
+				At: bs.At.UTC(), CPUPct: m.CPUPct,
+				MemUsedBytes: int64(m.MemUsedBytes), MemTotalBytes: int64(m.MemTotalBytes),
+				DiskUsedBytes: int64(m.DiskUsedBytes), DiskTotalBytes: int64(m.DiskTotalBytes),
+			})
+		}
 	}
 	s.boxMu.Lock()
 	prev, err := s.st.GetBox(r.Context(), name)

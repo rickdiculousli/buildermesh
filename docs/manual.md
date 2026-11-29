@@ -922,18 +922,22 @@ A command meant for another box, `build`, `ideate` or `fix` on a repo hosted the
 
 ### The console
 
-The hub box serves a read-only page on `[serve] console_listen` (loopback only; default `http://127.0.0.1:3774`), refreshed live over the stream, in four sections:
+The hub box serves a read-only page on `[serve] console_listen` (loopback only; default `http://127.0.0.1:3774`), refreshed live over the stream, with two tabs:
 
-1. **Needs you**: asking, blocked, silent and held nodes, refused landings, pending approvals, and boxes whose T3 sign-in ends within seven days.
+**Live** (default):
+
+1. **Needs you**: asking, blocked, silent and held nodes, refused landings, pending approvals (click the row or button to copy the command), and boxes whose T3 sign-in ends within seven days.
 2. **Live leads and trees**: active leads by repo with their executors and landing step; a lead opens a drawer with its T3 thread link (from `[console] thread_url`, or `[console.hosts] <box>` for another box's), its spec and its inbox.
 3. **Routines**: jobs queued and running, and recent results.
 4. **Specs**: every repo's specs, `proposed`, `building` (a live lead) and `done`, filterable.
+
+**History** (`#history`, lazily loaded from `GET /api/history?range=6h|24h|7d` only when opened): summary KPIs, 0–100% box health line charts (CPU, memory and disk per box, breaking cleanly across sleep or offline gaps), landings and routine-job bar charts, and estimated spend over time and by model.
 
 Every request's `Host` header must be a loopback name or one of `[hub] allowed_hosts` (`403` otherwise).
 
 ### Metrics
 
-The hub serves `GET /metrics` (OpenMetrics text, no auth, behind the same `Host` check): `bmesh_box_cpu_percent`, `bmesh_box_memory_used_bytes`, `bmesh_box_memory_total_bytes`, `bmesh_box_disk_used_bytes`, `bmesh_box_disk_total_bytes`, `bmesh_box_online` and `bmesh_t3_token_seconds_remaining` by `box`; `bmesh_nodes_active` by `role`; `bmesh_landings_total`; `bmesh_routine_jobs_total` by `kind` and `status`; `bmesh_tokens_total` by `model` and `type`; `bmesh_cost_usd_total` by `model`. The CPU, memory and disk numbers come from the OS itself on Linux (`/proc`), macOS and Windows, no extra exporter. `contrib/grafana/` has an optional dashboard and a compose file running VictoriaMetrics and Grafana against it; bmesh never needs them.
+The hub retains `box_metrics` for seven days. When a box cannot reach the hub, its daemon buffers missed 30-second samples in `<state dir>/metrics-spool.jsonl` (capped at seven days) and backfills them in chunks over its heartbeat once connectivity returns. The hub serves `GET /metrics` (OpenMetrics text, no auth, behind the same `Host` check): `bmesh_box_cpu_percent`, `bmesh_box_memory_used_bytes`, `bmesh_box_memory_total_bytes`, `bmesh_box_disk_used_bytes`, `bmesh_box_disk_total_bytes`, `bmesh_box_online` and `bmesh_t3_token_seconds_remaining` by `box`; `bmesh_nodes_active` by `role`; `bmesh_landings_total`; `bmesh_routine_jobs_total` by `kind` and `status`; `bmesh_tokens_total` by `model` and `type`; `bmesh_cost_usd_total` by `model`. The CPU, memory and disk numbers come from the OS itself on Linux (`/proc`), macOS and Windows, no extra exporter. `contrib/grafana/` has an optional dashboard and a compose file running VictoriaMetrics and Grafana against it; bmesh never needs them.
 
 ## Config
 

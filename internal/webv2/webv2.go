@@ -48,8 +48,8 @@ type console struct {
 	opts Options
 }
 
-// Handler is the console: the page, /api/overview, /api/lead/{path} and
-// /api/stream, all GET, behind auth.HostAllowlistMiddleware.
+// Handler is the console: the page, /api/overview, /api/history, /api/lead/{path}
+// and /api/stream, all GET, behind auth.HostAllowlistMiddleware.
 func Handler(st *store.Store, opts Options) http.Handler {
 	if opts.PollEvery <= 0 {
 		opts.PollEvery = 2 * time.Second
@@ -66,6 +66,7 @@ func Handler(st *store.Store, opts Options) http.Handler {
 	mux.HandleFunc("GET /app.css", static(appCSS, "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /app.js", static(appJS, "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /api/overview", c.jsonRoute(c.overview))
+	mux.HandleFunc("GET /api/history", c.jsonRoute(c.history))
 	mux.HandleFunc("GET /api/lead/{path}", c.jsonRoute(c.lead))
 	if opts.Stream != nil {
 		mux.Handle("GET /api/stream", opts.Stream)
