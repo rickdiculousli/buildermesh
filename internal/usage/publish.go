@@ -111,8 +111,9 @@ func (p *pass) readNodes(ctx context.Context) error {
 
 // Pass reads what grew in this box's transcripts and adds it to the hub:
 // each file from its offset to its last newline, the files modified in the
-// last Keep on the first pass (oldest first), at most passBytes a pass. The
-// cursor moves only after the hub took a segment's rows.
+// last Keep on the first pass (newest first so live windows fill immediately),
+// at most passBytes a pass. The cursor moves only after the hub took a
+// segment's rows.
 func Pass(ctx context.Context, env Env) error {
 	if env.Hub == nil || env.Nodes == nil {
 		return nil // no hub: nothing to add to
@@ -207,13 +208,16 @@ func Pass(ctx context.Context, env Env) error {
 			}
 		}
 	}
-	for _, fs := range [][]harnessFile{mains, subs, extras} {
-		sort.Slice(fs, func(i, j int) bool { return fs[i].mod.Before(fs[j].mod) })
-	}
 	all := make([]harnessFile, 0, len(mains)+len(subs)+len(extras))
 	all = append(all, mains...)
 	all = append(all, subs...)
 	all = append(all, extras...)
+	sort.Slice(all, func(i, j int) bool {
+		if !all[i].mod.Equal(all[j].mod) {
+			return all[i].mod.After(all[j].mod)
+		}
+		return all[i].kind != "claude-sub" && all[j].kind == "claude-sub"
+	})
 	for _, f := range all {
 		if e := p.cur.Files[f.key]; e == nil || e.Agent == "" {
 			if err := p.readNodes(ctx); err != nil {
