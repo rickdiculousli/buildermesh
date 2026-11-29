@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/rickdiculousli/buildermesh/internal/store"
@@ -40,15 +41,17 @@ type Node struct {
 
 // Env is what a pass needs.
 type Env struct {
-	Hub       Sink
-	Nodes     func(ctx context.Context) ([]Node, error) // this box's sessions
-	Host      string
-	Claude    string            // the Claude Code config dir: CLAUDE_CONFIG_DIR, else ~/.claude
-	StateDir  string            // the cursor is <StateDir>/usage/cursor.json
-	Checkouts string            // routine instances' checkouts root ([runner] checkouts, expanded)
-	Repos     map[string]string // the registry's rows: name to checkout path
-	Log       *slog.Logger
-	Now       func() time.Time
+	Hub         Sink
+	Nodes       func(ctx context.Context) ([]Node, error) // this box's sessions
+	Host        string
+	Claude      string            // the Claude Code config dir: CLAUDE_CONFIG_DIR, else ~/.claude
+	Antigravity []string          // Antigravity provider/brain roots (~/.t3/userdata/providers/antigravity, ~/.gemini/antigravity)
+	Codex       string            // the Codex home dir: CODEX_HOME, else ~/.codex
+	StateDir    string            // the cursor is <StateDir>/usage/cursor.json
+	Checkouts   string            // routine instances' checkouts root ([runner] checkouts, expanded)
+	Repos       map[string]string // the registry's rows: name to checkout path
+	Log         *slog.Logger
+	Now         func() time.Time
 }
 
 // cursor is what the passes have read, per transcript file under
@@ -121,7 +124,27 @@ func Pass(ctx context.Context, env Env) error {
 		env.Log = slog.New(slog.DiscardHandler)
 	}
 	p := &pass{env: env, cur: &cursor{Files: map[string]*entry{}}}
-	if _, err := os.Stat(p.projects()); err != nil {
+	hasClaude := env.Claude != ""
+	if hasClaude {
+		_, err := os.Stat(p.projects())
+		hasClaude = err == nil
+	}
+	hasAgy := false
+	for _, r := range env.Antigravity {
+		if r != "" {
+			if _, err := os.Stat(r); err == nil {
+				hasAgy = true
+				break
+			}
+		}
+	}
+	hasCodex := false
+	if env.Codex != "" {
+		if _, err := os.Stat(filepath.Join(env.Codex, "sessions")); err == nil {
+			hasCodex = true
+		}
+	}
+	if !hasClaude && !hasAgy && !hasCodex {
 		return nil // no transcripts on this box: the cursor is left alone
 	}
 	if b, err := os.ReadFile(p.cursorPath()); err == nil {
@@ -134,45 +157,65 @@ func Pass(ctx context.Context, env Env) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	type file struct {
-		path string
-		size int64
-		mod  time.Time
-	}
 	now := env.Now()
-	var mains, subs []file
+	var mains, subs []harnessFile
 	seen := map[string]bool{}
-	for _, glob := range []string{"*/*.jsonl", "*/*/subagents/*.jsonl"} {
-		paths, _ := filepath.Glob(filepath.Join(p.projects(), glob))
-		for _, path := range paths {
-			st, err := os.Stat(path)
-			if err != nil || !st.Mode().IsRegular() {
-				continue
-			}
-			rel := p.rel(path)
-			seen[rel] = true
-			e := p.cur.Files[rel]
-			if e == nil && now.Sub(st.ModTime()) > Keep || e != nil && e.Off >= st.Size() {
-				continue
-			}
-			f := file{path, st.Size(), st.ModTime()}
-			if glob == "*/*.jsonl" {
-				mains = append(mains, f)
-			} else {
-				subs = append(subs, f)
+	if hasClaude {
+		for _, glob := range []string{"*/*.jsonl", "*/*/subagents/*.jsonl"} {
+			paths, _ := filepath.Glob(filepath.Join(p.projects(), glob))
+			for _, path := range paths {
+				st, err := os.Stat(path)
+				if err != nil || !st.Mode().IsRegular() {
+					continue
+				}
+				rel := p.rel(path)
+				seen[rel] = true
+				e := p.cur.Files[rel]
+				if e == nil && now.Sub(st.ModTime()) > Keep || e != nil && e.Off >= st.Size() {
+					continue
+				}
+				kind := "claude"
+				if glob != "*/*.jsonl" {
+					kind = "claude-sub"
+				}
+				f := harnessFile{path: path, key: rel, kind: kind, size: st.Size(), mod: st.ModTime()}
+				if kind == "claude" {
+					mains = append(mains, f)
+				} else {
+					subs = append(subs, f)
+				}
 			}
 		}
 	}
+	extras := p.discoverHarnesses(now, seen)
 	for rel := range p.cur.Files {
-		if !seen[rel] {
-			delete(p.cur.Files, rel)
+		if seen[rel] {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(rel, "agy:"):
+			if hasAgy {
+				delete(p.cur.Files, rel)
+			}
+		case strings.HasPrefix(rel, "codex:"):
+			if hasCodex {
+				delete(p.cur.Files, rel)
+			}
+		default:
+			if hasClaude {
+				delete(p.cur.Files, rel)
+			}
 		}
 	}
-	for _, fs := range [][]file{mains, subs} {
+	for _, fs := range [][]harnessFile{mains, subs, extras} {
 		sort.Slice(fs, func(i, j int) bool { return fs[i].mod.Before(fs[j].mod) })
 	}
-	for _, f := range append(mains, subs...) {
-		if e := p.cur.Files[p.rel(f.path)]; e == nil || e.Agent == "" {
+	all := make([]harnessFile, 0, len(mains)+len(subs)+len(extras))
+	all = append(all, mains...)
+	all = append(all, subs...)
+	all = append(all, extras...)
+	for _, f := range all {
+		if e := p.cur.Files[f.key]; e == nil || e.Agent == "" {
 			if err := p.readNodes(ctx); err != nil {
 				return err
 			}
@@ -180,28 +223,32 @@ func Pass(ctx context.Context, env Env) error {
 		}
 	}
 	budget := passBytes
-	for i, f := range append(mains, subs...) {
+	for _, f := range all {
 		if budget <= 0 || ctx.Err() != nil {
 			break
 		}
-		rel := p.rel(f.path)
-		e := p.cur.Files[rel]
+		e := p.cur.Files[f.key]
 		if e == nil {
 			e = &entry{}
-			p.cur.Files[rel] = e
+			p.cur.Files[f.key] = e
 		}
 		if e.Agent == "" {
-			ok := false
-			if i < len(mains) {
+			var ok bool
+			switch f.kind {
+			case "claude":
 				ok = p.assignMain(f.path, e)
-			} else {
+			case "claude-sub":
 				ok = p.assignSub(f.path, e)
+			case "agy":
+				ok = p.assignAgy(f.path, e)
+			case "codex":
+				ok = p.assignCodex(f.path, e)
 			}
 			if !ok {
 				continue
 			}
 		}
-		n, err := p.file(ctx, f.path, rel, e, f.size, now.Sub(f.mod) >= quiet, budget)
+		n, err := p.file(ctx, f, e, now.Sub(f.mod) >= quiet, budget)
 		budget -= n
 		if err != nil {
 			return err
@@ -213,53 +260,81 @@ func Pass(ctx context.Context, env Env) error {
 // file reads one file from its offset, at most budget bytes (more only to
 // end a line that began within them), and adds it in segments of at most
 // maxCalls calls; it returns the bytes read.
-func (p *pass) file(ctx context.Context, path, rel string, e *entry, size int64, quiet bool, budget int64) (int64, error) {
-	fh, err := os.Open(path)
+func (p *pass) file(ctx context.Context, f harnessFile, e *entry, quiet bool, budget int64) (int64, error) {
+	fh, err := os.Open(f.path)
 	if err != nil {
 		return 0, nil // gone since the glob
 	}
 	defer fh.Close()
-	want := min(size-e.Off, budget)
+	want := min(f.size-e.Off, budget)
 	buf := make([]byte, want)
 	n, err := fh.ReadAt(buf, e.Off)
 	if err != nil && err != io.EOF {
 		return int64(n), err
 	}
 	buf = buf[:n]
-	for bytes.LastIndexByte(buf, '\n') < 0 && e.Off+int64(len(buf)) < size {
+	for bytes.LastIndexByte(buf, '\n') < 0 && e.Off+int64(len(buf)) < f.size {
 		// One line longer than the budget: read on to its end.
-		more := make([]byte, min(size-e.Off-int64(len(buf)), 1<<20))
+		more := make([]byte, min(f.size-e.Off-int64(len(buf)), 1<<20))
 		m, err := fh.ReadAt(more, e.Off+int64(len(buf)))
 		buf = append(buf, more[:m]...)
 		if m == 0 || err != nil && err != io.EOF {
 			break
 		}
 	}
-	read := int64(len(buf))
+	readBytes := int64(len(buf))
 	i := bytes.LastIndexByte(buf, '\n')
 	if i < 0 {
-		return read, nil // a half-written line waits for the next pass
+		return readBytes, nil // a half-written line waits for the next pass
+	}
+	since := p.env.Now().Add(-Keep)
+	if f.kind == "agy" || f.kind == "codex" {
+		rem := buf[:i+1]
+		off := e.Off
+		for len(rem) > 0 {
+			st := e.State
+			var r read
+			var rest []byte
+			if f.kind == "agy" {
+				r, rest = st.segmentAgy(rem, off, since)
+			} else {
+				r, rest = st.segmentCodex(rem, off, since)
+			}
+			if r.skipped > 0 && !e.Logged {
+				p.env.Log.Warn(fmt.Sprintf("usage: %s: skipped %d lines it does not read", f.key, r.skipped))
+				e.Logged = true
+			}
+			if err := p.add(ctx, e, r.calls); err != nil {
+				return readBytes, err
+			}
+			e.Off, e.State = r.end, st
+			if err := p.save(); err != nil {
+				return readBytes, err
+			}
+			off, rem = r.end, rest
+		}
+		return readBytes, nil
 	}
 	ls := lines(buf[:i+1], e.Off)
 	ls = ls[:cut(ls, e.LastID, quiet)]
-	h := how{Sub: e.Sub, Since: p.env.Now().Add(-Keep)}
+	h := how{Sub: e.Sub, Since: since}
 	for len(ls) > 0 {
 		st := e.State
 		r, rest := st.segment(ls, h, ls[len(ls)-1].end)
 		if r.skipped > 0 && !e.Logged {
-			p.env.Log.Warn(fmt.Sprintf("usage: %s: skipped %d lines it does not read", rel, r.skipped))
+			p.env.Log.Warn(fmt.Sprintf("usage: %s: skipped %d lines it does not read", f.key, r.skipped))
 			e.Logged = true
 		}
 		if err := p.add(ctx, e, r.calls); err != nil {
-			return read, err
+			return readBytes, err
 		}
 		e.Off, e.State = r.end, st
 		if err := p.save(); err != nil {
-			return read, err
+			return readBytes, err
 		}
 		ls = rest
 	}
-	return read, nil
+	return readBytes, nil
 }
 
 // add records calls as one row per model, at the newest call's time.

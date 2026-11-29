@@ -30,7 +30,13 @@ type line struct {
 
 // State is what a file's reader carries from one pass to the next.
 type State struct {
-	LastID string `json:"last_id,omitempty"` // the newest call's message id: a later line of it is no new call
+	LastID   string `json:"last_id,omitempty"`   // newest Claude call's message id
+	LastStep int    `json:"last_step,omitempty"` // newest Antigravity step_index
+	Model    string `json:"model,omitempty"`     // latest Codex turn_context model
+	CodexIn  int64  `json:"codex_in,omitempty"`  // cumulative Codex uncached input tokens
+	CodexCR  int64  `json:"codex_cr,omitempty"`  // cumulative Codex cached input tokens
+	CodexCW  int64  `json:"codex_cw,omitempty"`  // cumulative Codex cache write tokens
+	CodexOut int64  `json:"codex_out,omitempty"` // cumulative Codex output tokens
 }
 
 // how is how a file is read: Sub is a subagent file's id, set on its

@@ -903,7 +903,7 @@ A session's context grows with every call. Past `[context] nudge_from` tokens (d
 
 ### Usage
 
-Each minute `serve` adds this box's sessions' token use (from their transcripts) to the hub, per node, model and turn: input, output and cache-read tokens and an estimated cost. [`bmesh node usage`](#bmesh-node-usage) reads it; `GET /metrics` carries the totals.
+Each minute `serve` adds this box's sessions' token use to the hub, per node, model and turn: input, output and cache-read tokens (and cost when recorded). It reads transcripts from `CLAUDE_CONFIG_DIR` (else `~/.claude`) under `projects/`, Antigravity under `~/.t3/userdata/providers/antigravity/*/antigravity-acp/brain/...` and `~/.gemini/antigravity/brain/...`, and `CODEX_HOME` (else `~/.codex`) under `sessions/YYYY/MM/DD/rollout-*.jsonl`. [`bmesh node usage`](#bmesh-node-usage) reads it; `GET /metrics` carries the totals.
 
 ### The daemon
 
@@ -931,7 +931,7 @@ The hub box serves a read-only page on `[serve] console_listen` (loopback only; 
 3. **Routines**: jobs queued and running, and recent results.
 4. **Specs**: every repo's specs, `proposed`, `building` (a live lead) and `done`, filterable.
 
-**History** (`#history`, lazily loaded from `GET /api/history?range=6h|24h|7d` only when opened): summary KPIs, 0–100% box health line charts (CPU, memory and disk per box, breaking cleanly across sleep or offline gaps), landings and routine-job bar charts, and estimated spend over time and by model.
+**History** (`#history`, lazily loaded from `GET /api/history?range=6h|24h|7d` only when opened): summary KPIs, 0–100% box health line charts (CPU, memory and disk per box, breaking cleanly across sleep or offline gaps), landings and routine-job bar charts, and token usage (or estimated spend when cost is recorded) over time and by model.
 
 Every request's `Host` header must be a loopback name or one of `[hub] allowed_hosts` (`403` otherwise).
 

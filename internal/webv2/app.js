@@ -582,10 +582,10 @@ function renderBarChart(title, h, cfg) {
     svg);
 }
 
-function renderModelSpend(h) {
+function renderModelUsage(h, hasCost) {
   const card = el('div', { class: 'chart-card' },
     el('div', { class: 'chart-head' },
-      el('span', { class: 'chart-title' }, 'Spend by model'),
+      el('span', { class: 'chart-title' }, hasCost ? 'Spend by model' : 'Usage by model'),
       el('span', { class: 'chart-readout' }, h.models.length ? `${h.models.length} models` : 'none')));
   if (!h.models.length) {
     card.append(empty('No model usage recorded in this window.'));
@@ -593,30 +593,53 @@ function renderModelSpend(h) {
   }
   const maxCost = Math.max(...h.models.map((m) => m.cost_usd), 0);
   const maxTok = Math.max(...h.models.map((m) => m.input_tokens + m.output_tokens + m.cache_tokens), 1);
-  card.append(el('div', { class: 'scroll' }, el('table', { class: 'tbl' },
-    el('thead', null, el('tr', null, [
+  const cols = hasCost
+    ? [
       el('th', { scope: 'col' }, 'Model'),
       el('th', { scope: 'col' }, 'Share'),
       el('th', { scope: 'col', class: 'num' }, 'Tokens'),
       el('th', { scope: 'col', class: 'num' }, 'Est. cost'),
-    ])),
+    ]
+    : [
+      el('th', { scope: 'col' }, 'Model'),
+      el('th', { scope: 'col' }, 'Share'),
+      el('th', { scope: 'col', class: 'num hide-sm' }, 'In'),
+      el('th', { scope: 'col', class: 'num hide-sm' }, 'Out'),
+      el('th', { scope: 'col', class: 'num hide-sm' }, 'Cache'),
+      el('th', { scope: 'col', class: 'num' }, 'Tokens'),
+    ];
+  card.append(el('div', { class: 'scroll' }, el('table', { class: 'tbl' },
+    el('thead', null, el('tr', null, cols)),
     el('tbody', null, h.models.map((m) => {
       const toks = m.input_tokens + m.output_tokens + m.cache_tokens;
-      const pctW = maxCost > 0 ? (m.cost_usd / maxCost) * 100 : (toks / maxTok) * 100;
+      const pctW = hasCost && maxCost > 0 ? (m.cost_usd / maxCost) * 100 : (toks / maxTok) * 100;
       const bar = svgEl('svg', { class: 'model-bar-svg', viewBox: '0 0 100 10', preserveAspectRatio: 'none', 'aria-hidden': 'true' },
         svgEl('rect', { class: 'model-bar-bg', x: 0, y: 1, width: 100, height: 8, rx: 3 }),
         svgEl('rect', { class: 'model-bar-fg', x: 0, y: 1, width: Math.max(2, pctW).toFixed(1), height: 8, rx: 3 }));
+      if (hasCost) {
+        return el('tr', null,
+          el('td', { class: 'mono' }, m.model),
+          el('td', null, bar),
+          el('td', { class: 'num mono', title: `in ${fmtTok(m.input_tokens)} · out ${fmtTok(m.output_tokens)} · cache ${fmtTok(m.cache_tokens)}` }, fmtTok(toks)),
+          el('td', { class: 'num mono' }, fmtUSD(m.cost_usd)));
+      }
       return el('tr', null,
         el('td', { class: 'mono' }, m.model),
         el('td', null, bar),
-        el('td', { class: 'num mono', title: `in ${fmtTok(m.input_tokens)} · out ${fmtTok(m.output_tokens)} · cache ${fmtTok(m.cache_tokens)}` }, fmtTok(toks)),
-        el('td', { class: 'num mono' }, fmtUSD(m.cost_usd)));
+        el('td', { class: 'num mono muted hide-sm' }, fmtTok(m.input_tokens)),
+        el('td', { class: 'num mono muted hide-sm' }, fmtTok(m.output_tokens)),
+        el('td', { class: 'num mono muted hide-sm' }, fmtTok(m.cache_tokens)),
+        el('td', { class: 'num mono' }, fmtTok(toks)));
     })))));
   return card;
 }
 
 function renderHistory(h) {
   const s = h.summary;
+  const hasCost = s.cost_usd > 0;
+  const totIn = h.models.reduce((a, m) => a + m.input_tokens, 0);
+  const totOut = h.models.reduce((a, m) => a + m.output_tokens, 0);
+  const totCache = h.models.reduce((a, m) => a + m.cache_tokens, 0);
   const passRate = s.routines_total ? Math.round((s.routines_ok / s.routines_total) * 100) + '% ok' : 'none finished';
   const kpis = el('div', { class: 'kpi-grid' },
     el('div', { class: 'kpi' },
@@ -632,9 +655,9 @@ function renderHistory(h) {
       el('div', { class: 'val' }, `${s.routines_ok} / ${s.routines_total}`),
       el('div', { class: 'sub' }, s.routines_fail ? `${passRate} · ${s.routines_fail} failed` : passRate)),
     el('div', { class: 'kpi' },
-      el('div', { class: 'label' }, 'Estimated spend'),
-      el('div', { class: 'val' }, fmtUSD(s.cost_usd)),
-      el('div', { class: 'sub' }, `${fmtTok(s.tokens)} tokens`)));
+      el('div', { class: 'label' }, hasCost ? 'Estimated spend' : 'Tokens used'),
+      el('div', { class: 'val' }, hasCost ? fmtUSD(s.cost_usd) : fmtTok(s.tokens)),
+      el('div', { class: 'sub' }, hasCost ? `${fmtTok(s.tokens)} tokens` : `${fmtTok(totIn)} in · ${fmtTok(totOut)} out · ${fmtTok(totCache)} cache`)));
 
   const legend = el('div', { class: 'legend' }, h.boxes.map((b, bi) => {
     const cls = `c${bi % 6}`;
@@ -651,8 +674,26 @@ function renderHistory(h) {
       renderPctChart('Memory', 'mem_pct', h),
       renderPctChart('Disk', 'disk_pct', h)));
 
+  const usageChart = hasCost
+    ? renderBarChart('Estimated spend', h, {
+      intAxis: false,
+      summary: `${fmtUSD(s.cost_usd)} total`,
+      total: (b) => b.cost_usd,
+      parts: (b) => [{ v: b.cost_usd, cls: 'bar-cost' }],
+      fmtY: (v) => v === 0 ? '$0' : '$' + (v >= 10 ? v.toFixed(0) : v.toFixed(2)),
+      hover: (b) => `${fmtUSD(b.cost_usd)} · ${fmtTok(b.tokens)} tok`,
+    })
+    : renderBarChart('Tokens', h, {
+      intAxis: false,
+      summary: `${fmtTok(s.tokens)} total`,
+      total: (b) => b.tokens,
+      parts: (b) => [{ v: b.tokens, cls: 'bar-cost' }],
+      fmtY: (v) => v === 0 ? '0' : fmtTok(Math.round(v)),
+      hover: (b) => `${fmtTok(b.tokens)} tokens`,
+    });
+
   const activity = el('div', { class: 'h-group' },
-    el('div', { class: 'h-group-head' }, el('h3', null, 'Throughput and spend')),
+    el('div', { class: 'h-group-head' }, el('h3', null, hasCost ? 'Throughput and spend' : 'Throughput and usage')),
     el('div', { class: 'chart-grid cols-2' },
       renderBarChart('Landings', h, {
         intAxis: true,
@@ -670,15 +711,8 @@ function renderHistory(h) {
         fmtY: (v) => String(Math.round(v)),
         hover: (b) => `${b.routines_ok} ok · ${b.routines_fail} fail`,
       }),
-      renderBarChart('Estimated spend', h, {
-        intAxis: false,
-        summary: `${fmtUSD(s.cost_usd)} total`,
-        total: (b) => b.cost_usd,
-        parts: (b) => [{ v: b.cost_usd, cls: 'bar-cost' }],
-        fmtY: (v) => v === 0 ? '$0' : '$' + (v >= 10 ? v.toFixed(0) : v.toFixed(2)),
-        hover: (b) => `${fmtUSD(b.cost_usd)} · ${fmtTok(b.tokens)} tok`,
-      }),
-      renderModelSpend(h)));
+      usageChart,
+      renderModelUsage(h, hasCost)));
 
   $('history-body').replaceChildren(kpis, health, activity);
 }

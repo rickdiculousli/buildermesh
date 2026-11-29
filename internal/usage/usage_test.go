@@ -324,3 +324,114 @@ func TestCallsSplitAcrossSegmentsAndPasses(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityAndCodexPass(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	ts := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+
+	// Antigravity transcript (including step 0 and a duplicate step_index).
+	agyRoot := filepath.Join(root, "agy")
+	agyFile := filepath.Join(agyRoot, "acct", "antigravity-acp", "brain", "conv-1234", ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(agyFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agyBody := `{"step_index":0,"created_at":"` + ts(-2*time.Minute) + `","model":"gemini-4-neon-high","input_tokens":1000,"output_tokens":100,"cache_read_tokens":0}` + "\n" +
+		`{"step_index":0,"created_at":"` + ts(-2*time.Minute) + `","model":"gemini-4-neon-high","input_tokens":1000,"output_tokens":100,"cache_read_tokens":0}` + "\n" +
+		`{"step_index":2,"created_at":"` + ts(-time.Minute) + `","model":"gemini-4-neon-high","input_tokens":500,"output_tokens":50,"cache_read_tokens":1000}` + "\n"
+	if err := os.WriteFile(agyFile, []byte(agyBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Codex rollout: input_tokens includes cached_input_tokens; duplicate token_count is ignored.
+	codexRoot := filepath.Join(root, "codex")
+	codexFile := filepath.Join(codexRoot, "sessions", "2026", "11", "28", "rollout-2026-11-28T11-58-00-sess-9999.jsonl")
+	if err := os.MkdirAll(filepath.Dir(codexFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	repoDir := filepath.Join(root, "repos", "app")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codexBody := `{"timestamp":"` + ts(-2*time.Minute) + `","type":"session_meta","payload":{"session_id":"sess-9999"}}` + "\n" +
+		`{"timestamp":"` + ts(-2*time.Minute) + `","type":"turn_context","payload":{"cwd":"` + filepath.ToSlash(repoDir) + `","model":"gpt-6.1-sol"}}` + "\n" +
+		`{"timestamp":"` + ts(-time.Minute) + `","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":0,"output_tokens":80}}}}` + "\n" +
+		`{"timestamp":"` + ts(-time.Minute) + `","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":0,"output_tokens":80}}}}` + "\n"
+	if err := os.WriteFile(codexFile, []byte(codexBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &sink{}
+	env := Env{
+		Hub: s, Nodes: func(context.Context) ([]Node, error) { return nil, nil },
+		Host: "mac", Antigravity: []string{agyRoot}, Codex: codexRoot,
+		StateDir: filepath.Join(root, "state"), Repos: map[string]string{"app": repoDir},
+		Now: func() time.Time { return now },
+	}
+	if err := Pass(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	// Repeat pass adds nothing.
+	if err := Pass(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	// Append one more Codex turn and verify only the delta is added.
+	more := `{"timestamp":"` + ts(-30*time.Second) + `","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1500,"cached_input_tokens":900,"cache_write_input_tokens":0,"output_tokens":120}}}}` + "\n"
+	f, err := os.OpenFile(codexFile, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(more)
+	f.Close()
+	if err := Pass(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+
+	byModel := map[string]store.Usage{}
+	for _, r := range s.rows {
+		u := byModel[r.Model]
+		u.Model = r.Model
+		u.Repo = r.Repo
+		u.InputTokens += r.InputTokens
+		u.CacheReadTokens += r.CacheReadTokens
+		u.OutputTokens += r.OutputTokens
+		byModel[r.Model] = u
+	}
+	gem := byModel["gemini-4-neon-high"]
+	if gem.InputTokens != 1500 || gem.CacheReadTokens != 1000 || gem.OutputTokens != 150 {
+		t.Fatalf("gemini totals = %+v, want in=1500 cr=1000 out=150", gem)
+	}
+	gpt := byModel["gpt-6.1-sol"]
+	if gpt.Repo != "app" || gpt.InputTokens != 600 || gpt.CacheReadTokens != 900 || gpt.OutputTokens != 120 {
+		t.Fatalf("codex totals = %+v, want repo=app in=600 cr=900 out=120", gpt)
+	}
+
+	// Missing Claude root on one pass must NOT prune existing Claude cursor entries.
+	claudeRoot := filepath.Join(root, "claude")
+	claudeFile := filepath.Join(claudeRoot, "projects", "-app", "cl-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(claudeFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claudeLine := `{"type":"assistant","timestamp":"` + ts(-time.Minute) + `","uuid":"u1","cwd":"` + filepath.ToSlash(repoDir) + `","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":50,"cache_read_input_tokens":10,"cache_creation_input_tokens":0,"output_tokens":5}}}` + "\n"
+	if err := os.WriteFile(claudeFile, []byte(claudeLine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.Claude = claudeRoot
+	if err := Pass(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	before := len(s.rows)
+	// Temporarily hide Claude while Antigravity/Codex still run.
+	env.Claude = filepath.Join(root, "missing-claude")
+	if err := Pass(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	// Claude returns: its file must NOT be re-ingested.
+	env.Claude = claudeRoot
+	if err := Pass(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.rows) != before {
+		t.Fatalf("Claude cursor was pruned when root was absent: rows grew %d -> %d", before, len(s.rows))
+	}
+}

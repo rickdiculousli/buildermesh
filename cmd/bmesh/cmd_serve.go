@@ -510,8 +510,21 @@ func claudeCommand(cfg *config.Config) string {
 
 // usageLoop adds this box's sessions' token use to the hub every minute.
 func (a *app) usageLoop(ctx context.Context, c *hubclient.Client, log *slog.Logger) {
-	claudeDir, ok := session.ClaudeDir(os.Getenv)
-	if !ok {
+	claudeDir, _ := session.ClaudeDir(os.Getenv)
+	home, _ := os.UserHomeDir()
+	var agyRoots []string
+	var codexDir string
+	if home != "" {
+		agyRoots = []string{
+			filepath.Join(home, ".t3", "userdata", "providers", "antigravity"),
+			filepath.Join(home, ".gemini", "antigravity"),
+		}
+		codexDir = filepath.Join(home, ".codex")
+	}
+	if v := strings.TrimSpace(os.Getenv("CODEX_HOME")); v != "" {
+		codexDir = v
+	}
+	if claudeDir == "" && len(agyRoots) == 0 && codexDir == "" {
 		return
 	}
 	nodes := func(context.Context) ([]usage.Node, error) {
@@ -531,7 +544,7 @@ func (a *app) usageLoop(ctx context.Context, c *hubclient.Client, log *slog.Logg
 				repos[r.Name] = repoDir(r)
 			}
 		}
-		if err := usage.Pass(ctx, usage.Env{Hub: c, Nodes: nodes, Host: a.cfg.BoxName(), Claude: claudeDir, StateDir: stateDir(),
+		if err := usage.Pass(ctx, usage.Env{Hub: c, Nodes: nodes, Host: a.cfg.BoxName(), Claude: claudeDir, Antigravity: agyRoots, Codex: codexDir, StateDir: stateDir(),
 			Checkouts: a.cfg.Expand(a.cfg.Runner.Checkouts), Repos: repos}); err != nil && ctx.Err() == nil {
 			log.Warn("usage: pass", "err", err)
 		}
