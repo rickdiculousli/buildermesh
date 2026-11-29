@@ -302,8 +302,8 @@ func TestLevelAndAdvice(t *testing.T) {
 		{config.ContextConfig{NudgeFrom: 250000}, 900000, 250000, ""},
 	} {
 		level := Level(tc.c, tc.tokens)
-		if level != tc.level || Advice(tc.c, level, false) != tc.advice {
-			t.Errorf("%+v at %d: level %d, %q; want %d, %q", tc.c, tc.tokens, level, Advice(tc.c, level, false), tc.level, tc.advice)
+		if level != tc.level || Advice(tc.c, level, false, "claude") != tc.advice {
+			t.Errorf("%+v at %d: level %d, %q; want %d, %q", tc.c, tc.tokens, level, Advice(tc.c, level, false, "claude"), tc.level, tc.advice)
 		}
 	}
 }
@@ -355,5 +355,212 @@ func TestALeadsMarkOutlivesCompactionAndLevels(t *testing.T) {
 	}
 	if err := MarkLead(dir, "../x"); err == nil {
 		t.Fatal("a path-unfit id was marked")
+	}
+}
+
+// agyPlanner is an Antigravity PLANNER_RESPONSE line whose context is
+// tokens (split into input_tokens + cache_read_tokens) with tool calls
+// (none: one run_command waiting on its GENERIC step).
+func agyPlanner(tokens int, tools ...string) string {
+	if tools == nil {
+		tools = []string{"run_command"}
+	}
+	var calls []string
+	for _, name := range tools {
+		calls = append(calls, fmt.Sprintf(`{"name":%q,"args":{}}`, name))
+	}
+	in := min(tokens, 2000)
+	cr := tokens - in
+	return fmt.Sprintf(`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-29T05:30:00Z","model":"gemini-4-neon-high","input_tokens":%d,"cache_read_tokens":%d,"output_tokens":500,"tool_calls":[%s]}`,
+		in, cr, strings.Join(calls, ","))
+}
+
+const (
+	agyUserInput  = `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"hi"}`
+	agyGeneric    = `{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","content":"ok"}`
+	agySubagent   = `{"step_index":1,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"[Message] timestamp=2026-11-29T05:32:39Z sender=parent-1234 priority=MESSAGE_PRIORITY_HIGH content=probe"}`
+	agyCheckpoint = `{"step_index":9,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE"}`
+)
+
+// agyTranscript writes lines as Antigravity conversation id's transcript
+// under a fake app data dir and returns a getenv naming both.
+func agyTranscript(t *testing.T, id string, lines ...string) func(string) string {
+	t.Helper()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "brain", id, ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return func(k string) string {
+		return map[string]string{"ANTIGRAVITY_CONVERSATION_ID": id, "ANTIGRAVITY_APP_DATA_DIR": dir}[k]
+	}
+}
+
+func TestMeasureAgyReadsNewestMainThreadUsage(t *testing.T) {
+	getenv := agyTranscript(t, "c1b8ea49-26d5",
+		agyUserInput,
+		agyPlanner(100000),
+		agyGeneric,
+		agyPlanner(312456, "read_file", "run_command"),
+		agyGeneric, // read_file finished; run_command still running
+	)
+	r, ok := Measure(getenv)
+	if !ok || r.Tokens != 312456 || r.Harness != "antigravity" || r.ID != "c1b8ea49-26d5" || r.Short() != "c1b8ea49" || !r.Main {
+		t.Fatalf("Measure = %+v, %v; want 312456 from antigravity session c1b8ea49-26d5", r, ok)
+	}
+}
+
+func TestMeasureAgySaysNothingItCantRead(t *testing.T) {
+	for name, getenv := range map[string]func(string) string{
+		"unknown session": func(k string) string {
+			return map[string]string{"ANTIGRAVITY_CONVERSATION_ID": "nope", "ANTIGRAVITY_APP_DATA_DIR": t.TempDir()}[k]
+		},
+		"path for id":     agyTranscript(t, "x", agyUserInput, agyPlanner(300000)),
+		"no planner":      agyTranscript(t, "a1", agyUserInput, agyGeneric),
+		"zero tokens":     agyTranscript(t, "a2", agyUserInput, `{"type":"PLANNER_RESPONSE","input_tokens":0,"cache_read_tokens":0}`),
+		"not json":        agyTranscript(t, "a3", `garbage "PLANNER_RESPONSE"`),
+		"empty":           agyTranscript(t, "a4"),
+		"checkpointed":    agyTranscript(t, "a5", agyUserInput, agyPlanner(380000), agyCheckpoint),
+		"compacted step":  agyTranscript(t, "a6", agyUserInput, agyPlanner(380000), `{"type":"CONTEXT_COMPACTION"}`),
+		"another session": agyTranscript(t, "a7", agyUserInput, agyPlanner(300000)),
+	} {
+		env := getenv
+		switch name {
+		case "path for id":
+			env = func(k string) string {
+				if k == "ANTIGRAVITY_CONVERSATION_ID" {
+					return "../x"
+				}
+				return getenv(k)
+			}
+		case "another session":
+			env = func(k string) string {
+				if k == "ANTIGRAVITY_CONVERSATION_ID" {
+					return "a8"
+				}
+				return getenv(k)
+			}
+		}
+		if r, ok := Measure(env); ok {
+			t.Errorf("%s: Measure = %+v; want nothing", name, r)
+		}
+	}
+}
+
+func TestMeasureAgyMainThread(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		main  bool
+	}{
+		{"run_command waiting", []string{agyUserInput, agyPlanner(300000)}, true},
+		{"parallel read_file done, run_command waiting", []string{agyUserInput, agyPlanner(300000, "read_file", "run_command"), agyGeneric}, true},
+		{"all tool calls answered: idle", []string{agyUserInput, agyPlanner(300000), agyGeneric}, false},
+		{"only read_file waiting: not run_command", []string{agyUserInput, agyPlanner(300000, "read_file")}, false},
+		{"plain reply: idle", []string{agyUserInput, agyPlanner(300000, []string{}...)}, false},
+		{"new user turn after planner", []string{agyUserInput, agyPlanner(300000), agyUserInput}, false},
+		{"invoked subagent conversation", []string{`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","content":"hook"}`, agySubagent, agyPlanner(300000)}, false},
+		{"invoked subagent with large brief", []string{`{"step_index":0,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","content":"hook"}`, `{"step_index":1,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"[Message] timestamp=2026-11-29T05:32:39Z sender=parent-1234 content=` + strings.Repeat("x", headMax+1024) + `"}`, agyPlanner(300000)}, false},
+	} {
+		r, ok := Measure(agyTranscript(t, "am", tc.lines...))
+		if !ok || r.Tokens != 300000 || r.Main != tc.main {
+			t.Errorf("%s: Measure = %+v, %v; want 300000, main %v", tc.name, r, ok, tc.main)
+		}
+	}
+}
+
+func TestMeasureAgyAfterCompactionReadsNewContext(t *testing.T) {
+	getenv := agyTranscript(t, "ac1", agyUserInput, agyPlanner(410000), agyCheckpoint, agyPlanner(42000))
+	if r, ok := Measure(getenv); !ok || r.Tokens != 42000 || !r.Main {
+		t.Fatalf("Measure = %+v, %v; want 42000 main", r, ok)
+	}
+}
+
+func TestMeasureAgyReadsLargeTranscriptsTail(t *testing.T) {
+	big := strings.Repeat("x", 3<<20)
+	lines := []string{agyUserInput, agyPlanner(111000)}
+	for range 6 {
+		lines = append(lines, `{"type":"GENERIC","content":"`+big+`"}`)
+	}
+	lines = append(lines, agyPlanner(333000, "read_file", "run_command"), `{"type":"GENERIC","content":"`+big+`"}`)
+	if r, ok := Measure(agyTranscript(t, "abig", lines...)); !ok || r.Tokens != 333000 || !r.Main {
+		t.Fatalf("Measure = %+v, %v; want 333000 main", r, ok)
+	}
+	lines = []string{agyUserInput, agyPlanner(111000)}
+	for range 7 {
+		lines = append(lines, `{"type":"GENERIC","content":"`+big+`"}`)
+	}
+	if r, ok := Measure(agyTranscript(t, "aold", lines...)); ok {
+		t.Fatalf("Measure = %+v; want nothing past %d bytes", r, tailMax)
+	}
+}
+
+func TestMeasureAgyFallbackToGeminiHome(t *testing.T) {
+	gHome := t.TempDir()
+	id := "fb-1234"
+	p := filepath.Join(gHome, "antigravity-acp", "brain", id, ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(agyUserInput+"\n"+agyPlanner(265000)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(k string) string {
+		return map[string]string{"ANTIGRAVITY_CONVERSATION_ID": id, "GEMINI_HOME": gHome}[k]
+	}
+	if r, ok := Measure(getenv); !ok || r.Harness != "antigravity" || r.Tokens != 265000 || !r.Main {
+		t.Fatalf("Measure = %+v, %v; want 265000 antigravity", r, ok)
+	}
+}
+
+func TestMeasurePrefersNewerWhenBothHarnessesSet(t *testing.T) {
+	cDir := t.TempDir()
+	cPath := filepath.Join(cDir, "projects", "-repo", "cid.jsonl")
+	if err := os.MkdirAll(filepath.Dir(cPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cPath, []byte(assistant(210000)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(cPath, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	aDir := t.TempDir()
+	aPath := filepath.Join(aDir, "brain", "aid", ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(aPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(aPath, []byte(agyUserInput+"\n"+agyPlanner(320000)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	getenv := func(k string) string {
+		return map[string]string{
+			"CLAUDE_CODE_SESSION_ID":      "cid",
+			"CLAUDE_CONFIG_DIR":           cDir,
+			"ANTIGRAVITY_CONVERSATION_ID": "aid",
+			"ANTIGRAVITY_APP_DATA_DIR":    aDir,
+		}[k]
+	}
+	r, ok := Measure(getenv)
+	if !ok || r.Harness != "antigravity" || r.ID != "aid" || r.Tokens != 320000 {
+		t.Fatalf("Measure = %+v, %v; want newer antigravity reading", r, ok)
+	}
+}
+
+func TestAdviceByHarness(t *testing.T) {
+	if got := Advice(defaults, 300000, false, "antigravity"); !strings.Contains(got, howToCompactAgy) || strings.Contains(got, "and `Resume:") {
+		t.Fatalf("antigravity advice = %q; want one-message compact-and-continue instruction", got)
+	}
+	if got := Advice(defaults, 400000, false, "claude"); !strings.Contains(got, howToCompact) || strings.Contains(got, "mesh-status") {
+		t.Fatalf("claude advice = %q; want claude two-message instruction using bmesh status", got)
+	}
+	if got := Advice(defaults, 400000, true, "antigravity"); got != leadAdvice {
+		t.Fatalf("antigravity lead advice = %q; want %q", got, leadAdvice)
 	}
 }

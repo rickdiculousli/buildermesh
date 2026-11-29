@@ -445,3 +445,44 @@ func TestAntigravityAndCodexPass(t *testing.T) {
 		t.Fatalf("Claude cursor was pruned when root was absent: rows grew %d -> %d", before, len(s.rows))
 	}
 }
+
+func TestPassAntigravityWaitsForLeadStarted(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	ts := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
+
+	agyRoot := filepath.Join(root, "agy")
+	agyFile := filepath.Join(agyRoot, "acct", "antigravity-acp", "brain", "lead-conv-1", ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(agyFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"step_index":0,"created_at":"` + ts(-time.Minute) + `","type":"USER_INPUT"}` + "\n" +
+		`{"step_index":1,"created_at":"` + ts(-30*time.Second) + `","model":"gemini-4-neon-high","input_tokens":500,"output_tokens":50,"cache_read_tokens":1000}` + "\n"
+	if err := os.WriteFile(agyFile, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var nodes []Node
+	s := &sink{}
+	env := Env{
+		Hub: s, Nodes: func(context.Context) ([]Node, error) { return nodes, nil },
+		Host: "k16", Antigravity: []string{agyRoot},
+		StateDir: filepath.Join(root, "state"),
+		Now:      func() time.Time { return now },
+	}
+	// First pass before `started` runs: file is younger than worktreeWait, so it stays undecided.
+	if err := Pass(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.rows) != 0 {
+		t.Fatalf("young Antigravity transcript was assigned before started: %+v", s.rows)
+	}
+	// Lead runs `started`, recording its session id; next pass attributes usage to the lead.
+	nodes = []Node{{Path: "app-001", Role: "lead", Repo: "app", Session: "lead-conv-1"}}
+	if err := Pass(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.rows) != 1 || s.rows[0].NodePath != "app-001" || s.rows[0].Role != "lead" || s.rows[0].Repo != "app" {
+		t.Fatalf("after started: rows = %+v; want app-001 lead on app", s.rows)
+	}
+}

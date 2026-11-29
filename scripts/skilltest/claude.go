@@ -123,7 +123,8 @@ func sessionEnv(base []string, dir string, h Host) []string {
 			}
 			continue
 		case keptEnv[k]:
-		case strings.HasPrefix(k, "CLAUDE"), strings.HasPrefix(k, "T3"), strings.HasPrefix(k, "BMESH_"),
+		case strings.HasPrefix(k, "CLAUDE"), strings.HasPrefix(k, "ANTIGRAVITY_"), strings.HasPrefix(k, "AGY_"),
+			strings.HasPrefix(k, "T3"), strings.HasPrefix(k, "BMESH_"),
 			strings.HasPrefix(k, "SKILLTEST_"), strings.HasPrefix(k, "GIT_"), strings.HasPrefix(k, "GO"), strings.HasPrefix(k, "TMUX"),
 			k == "XDG_CONFIG_HOME", k == "XDG_DATA_HOME", k == "XDG_CACHE_HOME", k == "XDG_STATE_HOME",
 			k == "AI_AGENT", k == "HOME", k == "SSH_AUTH_SOCK", k == "SSH_AGENT_PID", k == "TMPDIR", k == "BASH_ENV", k == "ENV", k == "ZDOTDIR":

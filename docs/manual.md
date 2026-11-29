@@ -670,7 +670,7 @@ Friction a node hit outside its own work, queued for its build family's fixer (s
 
 #### `bmesh node context`
 
-`bmesh node context [--json]`: how much context this session holds and what to do about it, from the session's own transcript (Claude Code's, named by `CLAUDE_CODE_SESSION_ID`): `context <N>k (<harness> session <id>)`, with advice past `[context] nudge_from` (`: <advice>`), `context: no session bmesh can measure (...)`, or `context: none for <path>, a node under another: its lead's session acts on the context`. Every other bmesh command a session runs ends with that line on stderr once the session passes `nudge_from`, and again every `nudge_every` (see [Session context](#session-context)).
+`bmesh node context [--json]`: how much context this session holds and what to do about it, from the session's own transcript (Claude Code's, named by `CLAUDE_CODE_SESSION_ID`, or Antigravity's, named by `ANTIGRAVITY_CONVERSATION_ID`): `context <N>k (<harness> session <id>)`, with advice past `[context] nudge_from` (`: <advice>`), `context: no session bmesh can measure (...)`, or `context: none for <path>, a node under another: its lead's session acts on the context`. Every other bmesh command a session runs ends with that line on stderr once the session passes `nudge_from`, and again every `nudge_every` (see [Session context](#session-context)).
 
 #### `bmesh node usage`
 
@@ -899,11 +899,11 @@ The runner starts and drives a node's session:
 
 ### Session context
 
-A session's context grows with every call. Past `[context] nudge_from` tokens (default 250k), the bmesh commands a session runs end with one stderr line, `context <N>k (<harness> session <id>): <advice>`, again every `nudge_every` (50k): from `compact_from` (300k) to compact at the next milestone, from `compact_soon` (400k) at the next safe point. An executor's session (a node under another) is its lead's to act on.
+A session's context grows with every call. `bmesh` reads the session's transcript for Claude Code (`CLAUDE_CODE_SESSION_ID` under `CLAUDE_CONFIG_DIR`, else `~/.claude`) and Antigravity (`ANTIGRAVITY_CONVERSATION_ID` under `ANTIGRAVITY_APP_DATA_DIR`, else `GEMINI_HOME` or `~/.gemini/antigravity-cli`, `~/.gemini/antigravity`, and `~/.t3/userdata/providers/antigravity/*/antigravity-acp`). Past `[context] nudge_from` tokens (default 250k), the bmesh commands a session runs end with one stderr line, `bmesh: this session's context is <N>k. <advice>`, again every `nudge_every` (50k): from `compact_from` (300k) to compact at the next milestone, from `compact_soon` (400k) at the next safe point (with `/compact` steps matching the harness: two queued messages in Claude Code, or one `/compact <instructions>` in Antigravity, which compacts and continues in one turn). A top-level lead's `bmesh node event started` marks its session so from `compact_from` it is told to hand off to an executor instead of compacting, and records the session id on its local node record. A drop in tokens below the last heard level prints one compaction line and resets the nudges. An executor's session (a node under another) and invoked subagents are their lead's or main thread's to act on.
 
 ### Usage
 
-Each minute `serve` adds this box's sessions' token use to the hub, per node, model and turn: input, output and cache-read tokens (and cost when recorded). It reads transcripts from `CLAUDE_CONFIG_DIR` (else `~/.claude`) under `projects/`, Antigravity under `~/.t3/userdata/providers/antigravity/*/antigravity-acp/brain/...` and `~/.gemini/antigravity/brain/...`, and `CODEX_HOME` (else `~/.codex`) under `sessions/YYYY/MM/DD/rollout-*.jsonl`. [`bmesh node usage`](#bmesh-node-usage) reads it; `GET /metrics` carries the totals.
+Each minute `serve` adds this box's sessions' token use to the hub, per node, model and turn: input, output and cache-read tokens (and cost when recorded). It reads transcripts from `CLAUDE_CONFIG_DIR` (else `~/.claude`) under `projects/`, Antigravity under `~/.t3/userdata/providers/antigravity/*/antigravity-acp/brain/...`, `~/.gemini/antigravity-cli/brain/...` and `~/.gemini/antigravity/brain/...`, and `CODEX_HOME` (else `~/.codex`) under `sessions/YYYY/MM/DD/rollout-*.jsonl`. [`bmesh node usage`](#bmesh-node-usage) reads it; `GET /metrics` carries the totals.
 
 ### The daemon
 

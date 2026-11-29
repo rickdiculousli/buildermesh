@@ -86,7 +86,7 @@ func (a *app) cmdContext(args []string) error {
 		if line, compacted := session.Heard(config.StateDir(), c, r, time.Now()); compacted {
 			fmt.Fprintln(a.stderr, line)
 		}
-		advice = contextAdvice(c, r.Tokens, session.IsLead(config.StateDir(), r.ID))
+		advice = contextAdvice(c, r.Tokens, session.IsLead(config.StateDir(), r.ID), r.Harness)
 	}
 	if a.json {
 		out := struct {
@@ -103,7 +103,7 @@ func (a *app) cmdContext(args []string) error {
 	case child != "":
 		fmt.Fprintf(a.stdout, "context: none for %s, a node under another: its lead's session acts on the context\n", child)
 	case !ok:
-		fmt.Fprintln(a.stdout, "context: no session bmesh can measure (Claude Code names its session in CLAUDE_CODE_SESSION_ID)")
+		fmt.Fprintln(a.stdout, "context: no session bmesh can measure (Claude Code names its session in CLAUDE_CODE_SESSION_ID, Antigravity in ANTIGRAVITY_CONVERSATION_ID)")
 	case !r.Main:
 		fmt.Fprintf(a.stdout, "context %s (%s session %s, not on its own thread: its main thread acts on it)\n", session.K(r.Tokens), r.Harness, r.Short())
 	case advice != "":
@@ -116,12 +116,12 @@ func (a *app) cmdContext(args []string) error {
 
 // contextAdvice is the advice at tokens, to a lead's session when lead, or
 // below nudge_from when the first nudge is still ahead; "" with nudges off.
-func contextAdvice(c config.ContextConfig, tokens int, lead bool) string {
+func contextAdvice(c config.ContextConfig, tokens int, lead bool, harness string) string {
 	if c.NudgeFrom <= 0 {
 		return ""
 	}
 	if level := session.Level(c, tokens); level > 0 {
-		return session.Advice(c, level, lead)
+		return session.Advice(c, level, lead, harness)
 	}
 	return "Nothing to do before " + session.K(c.NudgeFrom) + "."
 }

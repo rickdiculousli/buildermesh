@@ -70,8 +70,31 @@ func (p *pass) discoverHarnesses(now time.Time, seen map[string]bool) []harnessF
 	return out
 }
 
+// agyFirstAt returns the earliest created_at timestamp near the start of an
+// Antigravity transcript, or empty when unreadable.
+func agyFirstAt(path string) string {
+	fh, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer fh.Close()
+	sc := bufio.NewScanner(fh)
+	sc.Buffer(make([]byte, 0, 1<<16), 16<<20)
+	for n := 0; n < 20 && sc.Scan(); n++ {
+		var l struct {
+			CreatedAt string `json:"created_at"`
+		}
+		if json.Unmarshal(sc.Bytes(), &l) == nil && l.CreatedAt != "" {
+			return l.CreatedAt
+		}
+	}
+	return ""
+}
+
 // assignAgy matches an Antigravity brain/<uuid>/.system_generated/logs/transcript.jsonl
-// to a node if one claims its session id, else records it as a coordinator session.
+// to a node if one claims its session id, waiting worktreeWait on a young
+// transcript so a lead's `started` has time to record its session before
+// falling back to a coordinator session.
 func (p *pass) assignAgy(path string, e *entry) bool {
 	id := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path))))
 	if id == "" || id == "." || id == string(filepath.Separator) {
@@ -83,6 +106,9 @@ func (p *pass) assignAgy(path string, e *entry) bool {
 			e.Agent, e.Role, e.Repo = n.Path, n.Role, n.Repo
 			return true
 		}
+	}
+	if at, err := time.Parse(time.RFC3339Nano, agyFirstAt(path)); err == nil && p.env.Now().Sub(at) < worktreeWait {
+		return false
 	}
 	e.Agent, e.Role, e.Repo = SessionAgent(gitwork.RepoToken(p.env.Host), id), Coordinator, "other"
 	return true

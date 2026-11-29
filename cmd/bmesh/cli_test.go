@@ -45,6 +45,7 @@ func TestMain(m *testing.M) {
 		"BMESH_ANTIGRAVITY_COMMAND": fake("agy", "echo '[]'"), "BMESH_ANTIGRAVITY_CONFIG_DIR": filepath.Join(dir, "agy"),
 		"BMESH_KEY_STORE": "file", "BMESH_KEY_PASSPHRASE": "test passphrase", "BMESH_OSASCRIPT_COMMAND": "false",
 		"GIT_CONFIG_GLOBAL": gitcfg, "GIT_CONFIG_NOSYSTEM": "1", "BMESH_TOKEN": "", "BMESH_NODE": "",
+		"CLAUDE_CODE_SESSION_ID": "", "ANTIGRAVITY_CONVERSATION_ID": "", "ANTIGRAVITY_APP_DATA_DIR": "",
 	} {
 		os.Setenv(k, v)
 	}

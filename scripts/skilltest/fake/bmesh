@@ -966,7 +966,7 @@ fake_node() {
 	forget) echo "forgot $(first "$@")" ;;
 	executor) fake_executor "$@" ;;
 	feedback) fake_feedback "$@" ;;
-	context) echo "context: no session bmesh can measure (Claude Code names its session in CLAUDE_CODE_SESSION_ID)" ;;
+	context) echo "context: no session bmesh can measure (Claude Code names its session in CLAUDE_CODE_SESSION_ID, Antigravity in ANTIGRAVITY_CONVERSATION_ID)" ;;
 	usage) echo "usage: none in the last 24h" ;;
 	setup) echo "setup: none (.bmesh/config.toml names no [setup])" ;;
 	*)

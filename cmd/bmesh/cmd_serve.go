@@ -517,6 +517,7 @@ func (a *app) usageLoop(ctx context.Context, c *hubclient.Client, log *slog.Logg
 	if home != "" {
 		agyRoots = []string{
 			filepath.Join(home, ".t3", "userdata", "providers", "antigravity"),
+			filepath.Join(home, ".gemini", "antigravity-cli"),
 			filepath.Join(home, ".gemini", "antigravity"),
 		}
 		codexDir = filepath.Join(home, ".codex")
@@ -531,7 +532,7 @@ func (a *app) usageLoop(ctx context.Context, c *hubclient.Client, log *slog.Logg
 		ls, err := localNodes().List()
 		var out []usage.Node
 		for _, l := range ls {
-			out = append(out, usage.Node{Path: l.Path, Role: l.Role, Repo: l.Repo, Worktree: l.Worktree, StartedAt: l.CreatedAt})
+			out = append(out, usage.Node{Path: l.Path, Role: l.Role, Repo: l.Repo, Worktree: l.Worktree, Session: l.Session, StartedAt: l.CreatedAt})
 		}
 		return out, err
 	}

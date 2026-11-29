@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 	"github.com/rickdiculousli/buildermesh/internal/kind"
 	"github.com/rickdiculousli/buildermesh/internal/prune"
+	"github.com/rickdiculousli/buildermesh/internal/session"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 	"github.com/rickdiculousli/buildermesh/internal/usage"
@@ -118,6 +120,25 @@ func (a *app) nodeEvent(args []string) error {
 			return fail(exitRefused, "refused: %s is %s: %v", ln.Path, n.State, err)
 		}
 		return err
+	}
+	if ev == "started" && !strings.Contains(ln.Path, ".") {
+		if r, ok := session.Measure(os.Getenv); ok && r.Main {
+			if n.Role == auth.RoleLead {
+				if err := session.MarkLead(config.StateDir(), r.ID); err != nil {
+					return err
+				}
+			}
+			saved, found, err := localNodes().Load(ln.Path)
+			if err != nil {
+				return err
+			}
+			if found && saved.Session != r.ID {
+				saved.Session = r.ID
+				if err := localNodes().Save(saved); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if ev == "done" && *commit != "" {
 		fmt.Fprintf(a.stdout, "done %s %.8s\n", ln.Path, *commit)

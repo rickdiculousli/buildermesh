@@ -26,7 +26,7 @@ How bmesh works inside: the hub's SQLite tables and HTTP/SSE routes, how boxes a
 | `internal/sysmetrics` | the heartbeat's CPU, memory and disk numbers |
 | `internal/hosts` | box keys, the approval key store, the session line, notes |
 | `internal/usage` | the per-turn token usage pass (Claude Code, Antigravity, Codex) |
-| `internal/session` | measuring a session's context |
+| `internal/session` | measuring a session's context (Claude Code and Antigravity) |
 | `internal/prune` | judging and removing worktrees |
 | `internal/gitwork`, `checkout`, `gitfetch`, `setup`, `shell`, `config` | git plumbing, patch ids, fetches, worktree setup, shell commands, `config.toml` |
 | `addons/t3done` | the optional `t3-done` add-on |
