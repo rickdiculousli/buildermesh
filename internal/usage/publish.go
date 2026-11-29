@@ -337,32 +337,60 @@ func (p *pass) file(ctx context.Context, f harnessFile, e *entry, quiet bool, bu
 	return readBytes, nil
 }
 
-// add records calls as one row per model, at the newest call's time.
+// addBucket groups published usage rows by model and 5-minute window so a
+// multi-hour backfill spreads across the console's 5m/30m/1h/1d bars instead
+// of piling onto the session's newest call. Clock-aligned 5m buckets can sit
+// up to one bar from a sliding 1h window's edges, which matches the bar width.
+const addBucket = 5 * time.Minute
+
+// add records calls as one row per (model, 5-minute bucket), at the newest
+// call's time inside that bucket.
 // shortcut: a crash between the hub taking the rows and the cursor's write
 // adds them again on the next pass; key rows by file offset if that matters.
 func (p *pass) add(ctx context.Context, e *entry, calls []Call) error {
-	rows := map[string]*store.Usage{}
-	var models []string
+	type key struct {
+		model  string
+		bucket int64
+	}
+	rows := map[key]*store.Usage{}
+	var order []key
+	var lastBucket int64
 	for _, c := range calls {
-		u := rows[c.Model]
+		at, err := time.Parse(time.RFC3339Nano, c.At)
+		b := lastBucket
+		if err == nil {
+			b = at.UTC().Truncate(addBucket).Unix()
+			lastBucket = b
+		}
+		k := key{model: c.Model, bucket: b}
+		u := rows[k]
 		if u == nil {
 			u = &store.Usage{Repo: e.Repo, NodePath: e.Agent, Role: e.Role, Model: c.Model}
-			rows[c.Model] = u
-			models = append(models, c.Model)
+			rows[k] = u
+			order = append(order, k)
 		}
 		u.InputTokens += c.In + c.CW
 		u.CacheReadTokens += c.CR
 		u.OutputTokens += c.Out
-		if at, err := time.Parse(time.RFC3339Nano, c.At); err == nil && at.After(u.At) {
+		if err == nil && at.After(u.At) {
 			u.At = at
+		} else if u.At.IsZero() && b != 0 {
+			u.At = time.Unix(b, 0).UTC()
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	for _, m := range models {
-		if _, err := p.env.Hub.AddUsage(ctx, *rows[m]); err != nil {
-			return fmt.Errorf("usage: add %s: %w", e.Agent, err)
+	for _, k := range order {
+		if err := p.addRow(ctx, e.Agent, *rows[k]); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+func (p *pass) addRow(ctx context.Context, agent string, u store.Usage) error {
+	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := p.env.Hub.AddUsage(wctx, u); err != nil {
+		return fmt.Errorf("usage: add %s: %w", agent, err)
 	}
 	return nil
 }

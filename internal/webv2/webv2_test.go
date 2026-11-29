@@ -465,6 +465,16 @@ func TestHistory(t *testing.T) {
 		t.Fatalf("averaged cpu = %v, want 30", p)
 	}
 
+	var out1h historyJSON
+	if code := get(t, h, "localhost", "/api/history?range=1h", &out1h); code != http.StatusOK || out1h.Range != "1h" ||
+		len(out1h.Activity) != 12 || out1h.MetricStep != 60 || out1h.ActivityStep != 300 {
+		t.Fatalf("1h: code=%d range=%q len=%d mStep=%d aStep=%d", code, out1h.Range, len(out1h.Activity), out1h.MetricStep, out1h.ActivityStep)
+	}
+	lastAct := out1h.Activity[len(out1h.Activity)-1]
+	if lastAct.ByModel["opus"] != 350 || lastAct.ByModel["sonnet"] != 150 {
+		t.Fatalf("1h last bucket by_model = %+v, want opus=350 sonnet=150", lastAct.ByModel)
+	}
+
 	var out7d historyJSON
 	if code := get(t, h, "localhost", "/api/history?range=7d", &out7d); code != http.StatusOK || out7d.Range != "7d" || len(out7d.Activity) != 7 {
 		t.Fatalf("7d: code=%d range=%q len=%d", code, out7d.Range, len(out7d.Activity))

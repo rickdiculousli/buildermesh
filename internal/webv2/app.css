@@ -176,10 +176,13 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: var
 .c4 { stroke: var(--c4); fill: var(--c4); }
 .c5 { stroke: var(--c5); fill: var(--c5); }
 .ch-line { fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.ch-bar { stroke: none; }
 .bar-ok { fill: var(--good); }
 .bar-fail { fill: var(--crit); }
 .bar-acc { fill: var(--c0); }
 .bar-cost { fill: var(--c1); }
+.model-name { display: inline-flex; align-items: center; gap: 6px; }
+.model-dot { width: 8px; height: 8px; flex: none; }
 .model-bar-svg { display: block; width: 100%; height: 10px; }
 .model-bar-bg { fill: var(--s2); }
 .model-bar-fg { fill: var(--c1); }

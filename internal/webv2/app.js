@@ -288,7 +288,7 @@ async function loadDrawer() {
   body.scrollTop = keep;
 }
 function onHash() {
-  const hm = /^#history(?:=(6h|24h|7d))?$/.exec(location.hash);
+  const hm = /^#history(?:=(1h|6h|24h|7d))?$/.exec(location.hash);
   if (hm) {
     ui.range = hm[1] || '24h';
     setTab('history');
@@ -319,8 +319,14 @@ function onHash() {
 }
 
 // --- history tab (lazy loaded) ---
-const HIST_RANGES = ['6h', '24h', '7d'];
+const HIST_RANGES = ['1h', '6h', '24h', '7d'];
 const SERIES_DASH = ['', '6 3', '2 3', '8 3 2 3', '4 2', '10 3'];
+
+function fmtStep(sec) {
+  if (sec >= 86400) return `${Math.round(sec / 86400)}d`;
+  if (sec >= 3600) return `${Math.round(sec / 3600)}h`;
+  return `${Math.round(sec / 60)}m`;
+}
 
 function fmtClock(sec, range, full) {
   const d = new Date(sec * 1000);
@@ -569,7 +575,7 @@ function renderBarChart(title, h, cfg) {
     cursor.setAttribute('x1', cx);
     cursor.setAttribute('x2', cx);
     cursor.removeAttribute('hidden');
-    readout.textContent = `${fmtClock(b.at, h.range, true)} · ${cfg.hover(b)}`;
+    readout.textContent = `${fmtClock(b.at, h.range, true)} (${fmtStep(h.activity_step)}) · ${cfg.hover(b)}`;
   });
   hit.addEventListener('pointerleave', () => {
     cursor.setAttribute('hidden', '');
@@ -585,7 +591,7 @@ function renderBarChart(title, h, cfg) {
 function renderModelUsage(h, hasCost) {
   const card = el('div', { class: 'chart-card' },
     el('div', { class: 'chart-head' },
-      el('span', { class: 'chart-title' }, hasCost ? 'Spend by model' : 'Usage by model'),
+      el('span', { class: 'chart-title' }, `${hasCost ? 'Spend by model' : 'Usage by model'} · ${h.range}`),
       el('span', { class: 'chart-readout' }, h.models.length ? `${h.models.length} models` : 'none')));
   if (!h.models.length) {
     card.append(empty('No model usage recorded in this window.'));
@@ -610,12 +616,13 @@ function renderModelUsage(h, hasCost) {
     ];
   card.append(el('div', { class: 'scroll' }, el('table', { class: 'tbl' },
     el('thead', null, el('tr', null, cols)),
-    el('tbody', null, h.models.map((m) => {
+    el('tbody', null, h.models.map((m, mi) => {
       const toks = m.input_tokens + m.output_tokens + m.cache_tokens;
       const pctW = hasCost && maxCost > 0 ? (m.cost_usd / maxCost) * 100 : (toks / maxTok) * 100;
+      const barCls = hasCost ? 'model-bar-fg' : `ch-bar c${mi % 6}`;
       const bar = svgEl('svg', { class: 'model-bar-svg', viewBox: '0 0 100 10', preserveAspectRatio: 'none', 'aria-hidden': 'true' },
         svgEl('rect', { class: 'model-bar-bg', x: 0, y: 1, width: 100, height: 8, rx: 3 }),
-        svgEl('rect', { class: 'model-bar-fg', x: 0, y: 1, width: Math.max(2, pctW).toFixed(1), height: 8, rx: 3 }));
+        svgEl('rect', { class: barCls, x: 0, y: 1, width: Math.max(2, pctW).toFixed(1), height: 8, rx: 3 }));
       if (hasCost) {
         return el('tr', null,
           el('td', { class: 'mono' }, m.model),
@@ -623,8 +630,10 @@ function renderModelUsage(h, hasCost) {
           el('td', { class: 'num mono', title: `in ${fmtTok(m.input_tokens)} · out ${fmtTok(m.output_tokens)} · cache ${fmtTok(m.cache_tokens)}` }, fmtTok(toks)),
           el('td', { class: 'num mono' }, fmtUSD(m.cost_usd)));
       }
+      const dot = svgEl('svg', { class: 'model-dot', viewBox: '0 0 8 8', 'aria-hidden': 'true' },
+        svgEl('rect', { class: `ch-bar c${mi % 6}`, x: 0, y: 0, width: 8, height: 8, rx: 2 }));
       return el('tr', null,
-        el('td', { class: 'mono' }, m.model),
+        el('td', { class: 'mono' }, el('span', { class: 'model-name' }, dot, m.model)),
         el('td', null, bar),
         el('td', { class: 'num mono muted hide-sm' }, fmtTok(m.input_tokens)),
         el('td', { class: 'num mono muted hide-sm' }, fmtTok(m.output_tokens)),
@@ -657,7 +666,7 @@ function renderHistory(h) {
     el('div', { class: 'kpi' },
       el('div', { class: 'label' }, hasCost ? 'Estimated spend' : 'Tokens used'),
       el('div', { class: 'val' }, hasCost ? fmtUSD(s.cost_usd) : fmtTok(s.tokens)),
-      el('div', { class: 'sub' }, hasCost ? `${fmtTok(s.tokens)} tokens` : `${fmtTok(totIn)} in · ${fmtTok(totOut)} out · ${fmtTok(totCache)} cache`)));
+      el('div', { class: 'sub' }, hasCost ? `${fmtTok(s.tokens)} tokens · last ${h.range}` : `last ${h.range} · ${fmtTok(totIn)} in · ${fmtTok(totOut)} out · ${fmtTok(totCache)} cache`)));
 
   const legend = el('div', { class: 'legend' }, h.boxes.map((b, bi) => {
     const cls = `c${bi % 6}`;
@@ -668,7 +677,7 @@ function renderHistory(h) {
   }));
 
   const health = el('div', { class: 'h-group' },
-    el('div', { class: 'h-group-head' }, el('h3', null, 'Box health · 0–100% scale'), legend),
+    el('div', { class: 'h-group-head' }, el('h3', null, `Box health · 0–100% scale · ${fmtStep(h.metric_step)} avg`), legend),
     el('div', { class: 'chart-grid cols-3' },
       renderPctChart('CPU', 'cpu_pct', h),
       renderPctChart('Memory', 'mem_pct', h),
@@ -687,13 +696,20 @@ function renderHistory(h) {
       intAxis: false,
       summary: `${fmtTok(s.tokens)} total`,
       total: (b) => b.tokens,
-      parts: (b) => [{ v: b.tokens, cls: 'bar-cost' }],
+      parts: (b) => {
+        if (!b.by_model) return [{ v: b.tokens, cls: 'bar-cost' }];
+        return h.models.map((m, mi) => ({ v: b.by_model[m.model] || 0, cls: `ch-bar c${mi % 6}` }));
+      },
       fmtY: (v) => v === 0 ? '0' : fmtTok(Math.round(v)),
-      hover: (b) => `${fmtTok(b.tokens)} tokens`,
+      hover: (b) => {
+        if (!b.by_model || !b.tokens) return `${fmtTok(b.tokens)} tok`;
+        const parts = h.models.filter((m) => b.by_model[m.model] > 0).map((m) => `${m.model} ${fmtTok(b.by_model[m.model])}`);
+        return parts.length ? `${fmtTok(b.tokens)} tok · ${parts.join(' · ')}` : `${fmtTok(b.tokens)} tok`;
+      },
     });
 
   const activity = el('div', { class: 'h-group' },
-    el('div', { class: 'h-group-head' }, el('h3', null, hasCost ? 'Throughput and spend' : 'Throughput and usage')),
+    el('div', { class: 'h-group-head' }, el('h3', null, `${hasCost ? 'Throughput and spend' : 'Throughput and usage'} · ${fmtStep(h.activity_step)} bars · last ${h.range}`)),
     el('div', { class: 'chart-grid cols-2' },
       renderBarChart('Landings', h, {
         intAxis: true,

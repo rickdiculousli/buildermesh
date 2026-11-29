@@ -17,6 +17,7 @@ type historySpec struct {
 }
 
 var historyRanges = map[string]historySpec{
+	"1h":  {window: time.Hour, metricStep: time.Minute, activityStep: 5 * time.Minute},
 	"6h":  {window: 6 * time.Hour, metricStep: 5 * time.Minute, activityStep: 30 * time.Minute},
 	"24h": {window: 24 * time.Hour, metricStep: 15 * time.Minute, activityStep: time.Hour},
 	"7d":  {window: 7 * 24 * time.Hour, metricStep: time.Hour, activityStep: 24 * time.Hour},
@@ -60,12 +61,13 @@ type boxSeries struct {
 }
 
 type activityBucket struct {
-	At           int64   `json:"at"`
-	Landings     int     `json:"landings"`
-	RoutinesOK   int     `json:"routines_ok"`
-	RoutinesFail int     `json:"routines_fail"`
-	Tokens       int64   `json:"tokens"`
-	CostUSD      float64 `json:"cost_usd"`
+	At           int64            `json:"at"`
+	Landings     int              `json:"landings"`
+	RoutinesOK   int              `json:"routines_ok"`
+	RoutinesFail int              `json:"routines_fail"`
+	Tokens       int64            `json:"tokens"`
+	CostUSD      float64          `json:"cost_usd"`
+	ByModel      map[string]int64 `json:"by_model,omitempty"`
 }
 
 type modelSpend struct {
@@ -85,7 +87,7 @@ func (c *console) history(r *http.Request) (any, error) {
 	}
 	spec, ok := historyRanges[key]
 	if !ok {
-		return nil, httpError{http.StatusBadRequest, "bad range, want 6h, 24h or 7d"}
+		return nil, httpError{http.StatusBadRequest, "bad range, want 1h, 6h, 24h or 7d"}
 	}
 	ctx, now := r.Context(), c.now()
 	aStep := int64(spec.activityStep.Seconds())
@@ -186,16 +188,22 @@ func (c *console) history(r *http.Request) (any, error) {
 	byModel := map[string]*modelSpend{}
 	for _, u := range usage {
 		toks := u.InputTokens + u.OutputTokens + u.CacheReadTokens
-		if i := actIdx(u.At); i >= 0 {
-			out.Activity[i].Tokens += toks
-			out.Activity[i].CostUSD += u.CostUSD
-		}
-		out.Summary.Tokens += toks
-		out.Summary.CostUSD += u.CostUSD
 		name := u.Model
 		if name == "" {
 			name = "(unknown)"
 		}
+		if i := actIdx(u.At); i >= 0 {
+			out.Activity[i].Tokens += toks
+			out.Activity[i].CostUSD += u.CostUSD
+			if toks > 0 {
+				if out.Activity[i].ByModel == nil {
+					out.Activity[i].ByModel = map[string]int64{}
+				}
+				out.Activity[i].ByModel[name] += toks
+			}
+		}
+		out.Summary.Tokens += toks
+		out.Summary.CostUSD += u.CostUSD
 		ms, ok := byModel[name]
 		if !ok {
 			ms = &modelSpend{Model: name}

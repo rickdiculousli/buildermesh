@@ -931,7 +931,7 @@ The hub box serves a read-only page on `[serve] console_listen` (loopback only; 
 3. **Routines**: jobs queued and running, and recent results.
 4. **Specs**: every repo's specs, `proposed`, `building` (a live lead) and `done`, filterable.
 
-**History** (`#history`, lazily loaded from `GET /api/history?range=6h|24h|7d` only when opened): summary KPIs, 0–100% box health line charts (CPU, memory and disk per box, breaking cleanly across sleep or offline gaps), landings and routine-job bar charts, and token usage (or estimated spend when cost is recorded) over time and by model.
+**History** (`#history`, lazily loaded from `GET /api/history?range=1h|6h|24h|7d` only when opened): summary KPIs, 0–100% box health line charts (CPU, memory and disk per box, breaking cleanly across sleep or offline gaps), landings and routine-job bar charts, and token usage (stacked by model, or estimated spend when cost is recorded) over time and by model.
 
 Every request's `Host` header must be a loopback name or one of `[hub] allowed_hosts` (`403` otherwise).
 

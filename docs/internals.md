@@ -58,7 +58,7 @@ Thirteen tables, all hub state; times are unix seconds of the hub's clock.
 | `approvals` | `id` | a wait for the human: `box`, `kind` (`level`, `repo_edit`), `target`, `summary`, `payload_json`, `status` (`pending`, `approved`, `denied`, `expired`), `sig` (the approval key's signature of a level) |
 | `feedback` | `seq` | an issue: `family`, `repo`, `from_node`, `spec_id`, `commit_sha`, `location`, `fixed_sha`, `text`, `drained_at` |
 | `steps` | `repo, spec_id, step_num` | an operator step ticked: `note`, `done_at`, `done_by` |
-| `usage` | `id` | one turn's or job's tokens: `box`, `repo`, `node_path`, `role`, `model`, input, output and cache-read tokens, `cost_usd` |
+| `usage` | `id` | one model's tokens from one session within a 5-minute window (stamped at the newest call in that window): `box`, `repo`, `node_path`, `role`, `model`, input, output and cache-read tokens, `cost_usd` |
 | `box_metrics` | `box, at` | one heartbeat's CPU, memory and disk |
 
 **Migrations.** `schema_migrations` records each version applied. Each migration runs in its own transaction and is skipped when recorded, so a start that stopped part-way runs the rest; a database newer than the binary is refused. Version 1 is the schema above; 2 adds `boxes.approval_pubkey` and an index of events by kind; 3 `jobs.declined_json`; 4 `approvals.sig`.
@@ -184,7 +184,7 @@ The embedded plugin is stamped `<digest12> <version>` (a digest of its files and
 
 [Manual: The console](manual.md#the-console)
 
-`internal/webv2` serves `GET /` (one HTML page), `GET /app.css` and `GET /app.js` (its CSS and JS, embedded), `GET /api/overview` (the Live tab's four sections as JSON), `GET /api/history?range=6h|24h|7d` (the lazily loaded History tab: bucketed box metrics, landings, finished routine jobs and usage), `GET /api/lead/{path}` (a lead's drawer: its tree, spec, unread inbox, recent events) and `GET /api/stream`, all `GET`, read straight from the hub's store behind the `Host` allowlist, with headers that keep the page from framing or loading anything but its own files. The page builds its DOM with `textContent`, never `innerHTML`.
+`internal/webv2` serves `GET /` (one HTML page), `GET /app.css` and `GET /app.js` (its CSS and JS, embedded), `GET /api/overview` (the Live tab's four sections as JSON), `GET /api/history?range=1h|6h|24h|7d` (the lazily loaded History tab: bucketed box metrics, landings, finished routine jobs and per-model usage), `GET /api/lead/{path}` (a lead's drawer: its tree, spec, unread inbox, recent events) and `GET /api/stream`, all `GET`, read straight from the hub's store behind the `Host` allowlist, with headers that keep the page from framing or loading anything but its own files. The page builds its DOM with `textContent`, never `innerHTML`.
 
 `/api/stream` sends a `hello` frame, then one `change` frame per new event (its seq, kind and node, no text), with pings between; the page refetches what it shows on each. It starts at the log's tail, found without reading the log: it doubles `x` while an event after `x` exists, then bisects, each step one primary-key lookup.
 

@@ -330,14 +330,14 @@ func TestAntigravityAndCodexPass(t *testing.T) {
 	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	ts := func(d time.Duration) string { return now.Add(d).Format(time.RFC3339) }
 
-	// Antigravity transcript (including step 0 and a duplicate step_index).
+	// Antigravity transcript: step 0, duplicate step_index, and a call in a separate 5-minute bucket.
 	agyRoot := filepath.Join(root, "agy")
 	agyFile := filepath.Join(agyRoot, "acct", "antigravity-acp", "brain", "conv-1234", ".system_generated", "logs", "transcript.jsonl")
 	if err := os.MkdirAll(filepath.Dir(agyFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	agyBody := `{"step_index":0,"created_at":"` + ts(-2*time.Minute) + `","model":"gemini-4-neon-high","input_tokens":1000,"output_tokens":100,"cache_read_tokens":0}` + "\n" +
-		`{"step_index":0,"created_at":"` + ts(-2*time.Minute) + `","model":"gemini-4-neon-high","input_tokens":1000,"output_tokens":100,"cache_read_tokens":0}` + "\n" +
+	agyBody := `{"step_index":0,"created_at":"` + ts(-20*time.Minute) + `","model":"gemini-4-neon-high","input_tokens":1000,"output_tokens":100,"cache_read_tokens":0}` + "\n" +
+		`{"step_index":0,"created_at":"` + ts(-20*time.Minute) + `","model":"gemini-4-neon-high","input_tokens":1000,"output_tokens":100,"cache_read_tokens":0}` + "\n" +
 		`{"step_index":2,"created_at":"` + ts(-time.Minute) + `","model":"gemini-4-neon-high","input_tokens":500,"output_tokens":50,"cache_read_tokens":1000}` + "\n"
 	if err := os.WriteFile(agyFile, []byte(agyBody), 0o644); err != nil {
 		t.Fatal(err)
@@ -400,6 +400,16 @@ func TestAntigravityAndCodexPass(t *testing.T) {
 	gem := byModel["gemini-4-neon-high"]
 	if gem.InputTokens != 1500 || gem.CacheReadTokens != 1000 || gem.OutputTokens != 150 {
 		t.Fatalf("gemini totals = %+v, want in=1500 cr=1000 out=150", gem)
+	}
+	// Calls 19 minutes apart must land in separate 5-minute buckets, not collapse onto the newest call.
+	var gemRows []store.Usage
+	for _, r := range s.rows {
+		if r.Model == "gemini-4-neon-high" {
+			gemRows = append(gemRows, r)
+		}
+	}
+	if len(gemRows) != 2 || !gemRows[0].At.Equal(now.Add(-20*time.Minute)) || !gemRows[1].At.Equal(now.Add(-time.Minute)) {
+		t.Fatalf("gemini bucketed rows = %+v, want 2 rows at -20m and -1m", gemRows)
 	}
 	gpt := byModel["gpt-6.1-sol"]
 	if gpt.Repo != "app" || gpt.InputTokens != 600 || gpt.CacheReadTokens != 900 || gpt.OutputTokens != 120 {
