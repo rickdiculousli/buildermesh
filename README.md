@@ -124,13 +124,13 @@ A node's event, a box's heartbeat or an approval it files goes into the hub's lo
 <summary><b>Every box levels itself.</b> A landing reaches every checkout; a secure box asks you first.</summary>
 <br>
 
-When app-012 lands, hub-box's daemon pushes `main` and moves its own checkout, and the hub tells every box (`repo.landed`). Each daemon fast-forwards its clean checkout of the repo on `main` at once, never one that is dirty, on another branch or diverged; there is no sync command to run. The laptop, asleep, catches up when its stream reconnects. It is `secure`, so its `plugins` checkout, one its sessions load plugins from, waits for you: `bmesh box approve` there shows a `bmesh:` dialog naming the commits, then Keychain's own prompt, and the laptop checks the signature itself before it moves.
+When app-012 lands, hub-box's daemon pushes `main` and moves its own checkout, and the hub tells every box (`repo.landed`). Each daemon fast-forwards its clean checkout of the repo on `main` at once, never one that is dirty, on another branch or diverged; there is no sync command to run. The laptop, asleep while `app` and `plugins` both received commits, catches up when its stream reconnects: `app` fast-forwards at once, while `plugins` — a plugin-bearing checkout on a `secure` box — waits for you. Running `bmesh box approve` from a shell there (never a chat session) shows a `bmesh:` dialog naming the commits, then Keychain's own prompt, and the laptop checks the signature itself before it moves.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mesh-level-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/mesh-level-light.svg">
-    <img alt="app-012 lands on hub-box and moves its checkout; repo.landed goes through the hub to build-box, which levels at once; the laptop, asleep, catches up when it wakes, levels its app checkout and holds its plugins checkout until you approve it with bmesh box approve, which reads the approval key in the Keychain" src="docs/assets/mesh-level-light.svg" width="100%">
+    <img alt="app-012 lands on hub-box and moves its checkout; repo.landed goes through the hub to build-box, which levels at once; the laptop, asleep while app and plugins both receive commits, catches up when it wakes, levels its app checkout and holds its plugins checkout until you approve it in a shell with bmesh box approve, which reads the approval key in the Keychain" src="docs/assets/mesh-level-light.svg" width="100%">
   </picture>
 </p>
 </details>
@@ -169,7 +169,7 @@ Verified: review ok t:3f2a9c1e m:claude-opus-5-5 c:81d0b7a4; verify ok t:3f2a9c1
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lifecycle-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/lifecycle-light.svg">
-    <img alt="One spec's way to main: propose, pick, build, verify, land" src="docs/assets/lifecycle-light.svg" width="100%">
+    <img alt="One spec's way to main: propose, choose, build, verify, land" src="docs/assets/lifecycle-light.svg" width="100%">
   </picture>
 </p>
 

@@ -169,7 +169,7 @@ Every box's heartbeat carries its sign-in's expiry, so [`bmesh status`](#bmesh-s
 
 ### `bmesh version`, `help`
 
-`bmesh version` prints `bmesh <version>`: a release tag (`vX.Y.Z`), or a commit with its date and `-dirty` for a build from a dirty tree. `bmesh help` prints the usage; `bmesh help <command>` prints that command's lines (`spec`, `repo`, `box`, `node`, `routine` and `lease` list each subcommand).
+`bmesh version` prints `bmesh <version>`: a release tag (`vX.Y.Z`), or a commit with its date and `-dirty` for a build from a dirty tree. `bmesh help` prints the usage; `bmesh help <command>` (or `bmesh <command> --help` / `-h` / `help` on a grouped command) prints that command's lines (`spec`, `repo`, `box`, `node`, `routine` and `lease` list each subcommand).
 
 ## Visibility
 
@@ -186,11 +186,11 @@ The mesh as the hub holds it. Sections, each only when it has lines:
 - `boxes:`, one line each: `<box> (<role>) online|offline, <version>, cpu N%, mem N%, disk N%` (`no sample` before its first heartbeat).
 - `uncloned: <repo> on <box> (its host)`, a registry repo whose host's disk lacks its checkout.
 - `drift:`, what is out of step: `plugin on <box> is <label>, this binary <label>: bmesh update --write-plugin`; `<box> runs <version>, this box <version>`; `scaffold of <repo> failed on <box>: <why>`; `<repo>'s rules block is hand-customized, kept as it is (bmesh repo scaffold <repo> --check)`.
-- `steps: <repo> NNN <title>: N open (bmesh spec steps NNN --repo <repo>)`, a landed spec with operator steps not yet ticked (see [`bmesh spec steps`](#bmesh-spec-steps)).
+- `steps: <repo> NNN <title>: N open (bmesh spec steps NNN --repo <repo>)`, a landed spec with operator steps not yet ticked (see [`bmesh spec steps`](#bmesh-spec-steps)); more than three specs collapse to `steps: N specs with open steps (<repos>; bmesh status --all)` unless `--all`.
 
 With a path, one node: `<path>: <state> (<role>, <age> ago)[: <text>]`, then `repo <repo>, spec NNN, host <box>, branch <branch>, runner <kind> <thread>, model <model>`, its hold (`held at <gate>: <text>`) and landing (`landing <phase>[: <text>]`), `unread: N` with each unread message (`#N <kind> from <actor>: <body>`), `child <path>: <state>[: <text>]` per child, and `events:` with its last ten (`<time> <kind> by <actor>[: <text>]`). A node reads only its own tree's.
 
-`--json` prints `{needs_you, nodes, boxes, approvals, uncloned, drift, steps}`, or for a path `{node, unread, children, events}`.
+`--json` prints `{needs_you, nodes, boxes, approvals, uncloned, drift, steps}` (each box carries `name`, `role`, `os`, `version`, `online`, `last_seen`, `t3_expires_at` and parsed `repos`; notes stay on `bmesh box notes`), or for a path `{node, unread, children, events}`.
 
 ## Workflow
 

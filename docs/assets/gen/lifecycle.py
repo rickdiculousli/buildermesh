@@ -37,7 +37,7 @@ MONO = 'ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",m
 # Panels: (key, x, w, title, command, active window in beats)
 P = [
     ("p", 12, 176, "Propose", "ideate app", (0.0, 2.6)),
-    ("c", 200, 168, "Pick", "build app 012", (2.6, 5.2)),
+    ("c", 200, 168, "Choose", "build app 012", (2.6, 5.2)),
     ("b", 380, 176, "Build", "node executor", (5.2, 7.9)),
     ("v", 568, 208, "Verify", "routine", (7.9, 10.5)),
     ("l", 788, 160, "Land", "land", (10.5, 15.0)),
@@ -109,13 +109,13 @@ swap(1.9, slot(14, 212, 164, 26),
      '<text style="fill:var(--teal)" x="96" y="229.5" text-anchor="middle">app-round-4 pitched</text>')
 A('</g></g>')
 
-# ---------------- Pick ----------------
+# ---------------- Choose ----------------
 panel_open(*P[1])
 A('<g transform="translate(8 0)">')
 BUBBLE = "M214 76H338A10 10 0 0 1 348 86V112A10 10 0 0 1 338 122H336L340 131L326 122H214A10 10 0 0 1 204 112V86A10 10 0 0 1 214 76Z"
 swap(3.1, '<path class="qs" d="%s"/><text class="tx gh" x="216" y="96">1 yes, 2 no,</text><text class="tx gh" x="216" y="114">4 later</text>' % BUBBLE,
      '<path class="bb" d="%s"/><text class="tx" x="216" y="96">1 yes, 2 no,</text><text class="tx" x="216" y="114">4 later</text>' % BUBBLE)
-for i, (sid, word, col) in enumerate([("012", "started", "blue"), ("013", "rejected", "red"), ("017", "later", "slate")]):
+for i, (sid, word, col) in enumerate([("012", "started", "blue"), ("013", "rejected", "red"), ("015", "later", "slate")]):
     y = 140 + i * 24
     A('<text class="mo mu" x="220" y="%g">%s</text>' % (y + 14.5, sid))
     swap(3.7 + i * 0.22, slot(252, y, 84), pill(252, y, 84, word, col))
@@ -163,8 +163,8 @@ A('</g></g>')
 
 # ---------------- Land ----------------
 panel_open(*P[4])
-swap(11.2, '<rect class="qs" x="800" y="74" width="136" height="88" rx="6"/><text class="mo mu" x="812" y="94">verified:</text>',
-     '<rect class="ch" x="800" y="74" width="136" height="88" rx="6"/><text class="mo" x="812" y="94">verified:</text>')
+swap(11.2, '<rect class="qs" x="800" y="74" width="136" height="88" rx="6"/><text class="mo mu" x="812" y="94">Verified:</text>',
+     '<rect class="ch" x="800" y="74" width="136" height="88" rx="6"/><text class="mo" x="812" y="94">Verified:</text>')
 # entries sorted by kind, as bmesh spec verified writes them
 swap(11.5, slot(812, 104, 92), pill(812, 104, 92, "review ok", "green", mono=True))
 swap(11.8, slot(812, 132, 92), pill(812, 132, 92, "verify ok", "green", mono=True))
@@ -266,8 +266,8 @@ text{font-family:%s;font-size:13px;fill:var(--fg)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}}
 """ % (SANS, MONO, DUR)
 
-svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 %d" width="960" height="%d" class="dark" role="img" aria-label="How a change goes from idea to main in buildermesh: propose, pick, build, verify, land, and back again">' % (H, H),
-       '<title>The buildermesh lifecycle: propose, pick, build, verify, land</title>',
+svg = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 %d" width="960" height="%d" class="dark" role="img" aria-label="How a change goes from idea to main in buildermesh: propose, choose, build, verify, land, and back again">' % (H, H),
+       '<title>The buildermesh lifecycle: propose, choose, build, verify, land</title>',
        '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--b1)"/><stop offset="1" style="stop-color:var(--b2)"/></linearGradient></defs>',
        '<style>' + style.strip() + "\n" + "\n".join(css_kf) + '</style>']
 svg += out

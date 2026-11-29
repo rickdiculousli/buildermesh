@@ -227,8 +227,11 @@ func commands() map[string]func(a *app, args []string) error {
 }
 
 // needsNoSetup are the commands that run before or without a set-up box:
-// the session hook's (box here, update --notice) never refuse.
+// the session hook's (box here, update --notice) and help requests never refuse.
 func needsNoSetup(cmd string, rest []string) bool {
+	if slices.Contains(rest, "-h") || slices.Contains(rest, "--help") || (len(rest) > 0 && rest[0] == "help") {
+		return true
+	}
 	switch cmd {
 	case "init", "help", "version", "t3":
 		return true
@@ -342,6 +345,19 @@ func (a *app) cmdHelp(words []string) error {
 		return nil
 	}
 	if t, ok := helpTopics[words[0]]; ok {
+		if len(words) > 1 {
+			prefix := strings.Join(words, " ")
+			var filtered strings.Builder
+			for _, line := range strings.SplitAfter(t, "\n") {
+				if strings.HasPrefix(strings.TrimLeft(line, " "), prefix) {
+					filtered.WriteString(line)
+				}
+			}
+			if filtered.Len() > 0 {
+				fmt.Fprint(a.stdout, filtered.String())
+				return nil
+			}
+		}
 		fmt.Fprint(a.stdout, t)
 		return nil
 	}
@@ -399,6 +415,9 @@ func (a *app) printJSON(v any) error {
 func (a *app) sub(name string, args []string, subs map[string]func([]string) error) error {
 	if len(args) == 0 {
 		return fail(exitUsage, "usage: bmesh %s <%s> (see `bmesh help %s`)", name, strings.Join(sortedKeys(subs), "|"), name)
+	}
+	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		return a.cmdHelp(strings.Fields(name))
 	}
 	f, ok := subs[args[0]]
 	if !ok {

@@ -326,15 +326,18 @@ if (ONE) {
   const BEAT = 1.2; // on one box every wire is short and close together: a longer beat keeps messages apart
   const LONG = 2.2; // and a longer one still between the story's steps
   const POST = 2.6; // and after a lead lands and the console shows it, before the next action
-  // a lead lands: its box's daemon lands it, the checkout takes the new commit, and the console shows it
+  const oneCmd = (i) => [...up("h", 0), ...svIn("h"), W_.svTo("h", i)];
+  // a lead runs bmesh land -> hub -> serve -> app checkout moves, then serve notifies the console via hub
   const land = (i, t) => {
-    const e = route(MSG, t + 0.7, [...up("h", i), ...svIn("h"), W_.con]);
-    return { at: t, e };
+    const req = route(CMD, t, [...up("h", i), ...svIn("h"), W_.svTo("h", 5)]);
+    const e = route(MSG, req.land + 0.45, [...svOut("h"), ...svIn("h"), W_.con]);
+    return { req, at: req.land, e };
   };
-  OB.d = [0.8, 1.5];                                             // two leads: the box's cap
-  OB.go = OB.d.map((d) => d + 0.45);
-  OB.try3 = OB.go[1] + 0.7;                                      // you ask for app-014 too: refused, the box is at its cap
-  const toRoutine = [rev(W_.svUp("h")), "svH", W_.svTo("h", 4)];              // the hub to this box's serve, which runs it
+  OB.s1 = route(CMD, 0.8, oneCmd(1));                             // bmesh build app 012
+  OB.s2 = route(CMD, OB.s1.land + 0.5, oneCmd(2));                // bmesh build app 013 (box cap reached)
+  OB.go = [OB.s1.land, OB.s2.land];
+  OB.try3 = OB.go[1] + 0.7;                                       // you ask for app-014 too: refused, the box is at its cap
+  const toRoutine = [rev(W_.svUp("h")), "svH", W_.svTo("h", 4)];  // the hub to this box's serve, which runs it
   // app-012 queues xcode; the routine is free, so it runs straight away: one chain to it
   OB.take = route(CMD, OB.go[1] + LONG, [...up("h", 1), ...toRoutine]);
   OB.q = OB.take;
@@ -346,8 +349,8 @@ if (ONE) {
   OB.rep2 = route(MSG, OB.take2.land + 1.2 * BEAT, [...fromRoutine("h", 4), ...down("h", 2)]); // app-013's result
   OB.run2 = [OB.take2.land, OB.rep2.t0 - 0.1];
   OB.l2 = land(2, OB.rep2.land + BEAT);                                          // app-013 lands first
-  OB.d3 = OB.l2.e.land + POST;                                                   // a slot is free: start app-014
-  OB.go3 = OB.d3 + 0.45;
+  OB.s3 = route(CMD, OB.l2.e.land + POST, oneCmd(3));                            // a slot is free: start app-014
+  OB.go3 = OB.s3.land;
   // app-014 is quick but builds on app-012's change: you hold it until app-012 lands
   OB.hold = route(CMD, OB.go3 + LONG, [...up("h", 0), ...down("h", 3)]);
   OB.gate = OB.hold.land + 0.15;
@@ -381,19 +384,20 @@ if (DEMO) {
   ST.run[1] = ST.rep.t0 - 0.1;
   ST.hold = route(CMD, ST.rep.land + BEAT, [...up("l", 0), ...down("h", 0)]);       // hold app-012 until api-007 lands
   ST.gate = ST.hold.land + 0.15;
-  ST.lb = ST.gate + BEAT;                                                           // api-007 lands
-  ST.e1 = fork(MSG, ST.lb + 0.5, up("b", 0), down("l", 0), [...svIn("h"), W_.con]);
+  ST.lbReq = route(CMD, ST.gate + BEAT, [...up("b", 0), ...svIn("b")]);             // api-007 runs bmesh land; build-box's serve lands it
+  ST.lb = ST.lbReq.land;
+  ST.e1 = fork(MSG, ST.lb + 0.4, svOut("b"), down("l", 0), [...svIn("h"), W_.con]);
   ST.rel = route(CMD, ST.e1.land + POST, [...up("l", 0), ...svIn("h"), W_.svTo("h", 0)]); // release; serve wakes app-012
   ST.wake = ST.rel.land;
-  ST.lh = ST.wake + 0.9;                                                           // app-012 lands; hub-box's checkout moves
-  // repo.landed: from hub-box's serve through the hub to build-box and the laptop, which level at once
-  ST.e2 = fork(MSG, ST.lh + 0.5, svOut("h"), [...svIn("b"), W_.svTo("b", 3)], [...svIn("l"), W_.svTo("l", 2)]);
-  ST.c2 = route(MSG, ST.lh + 0.5, [W_.con]);                                       // and the console shows it
+  ST.lhReq = route(CMD, ST.wake + 0.9, [...up("h", 0), ...svIn("h"), W_.svTo("h", 3)]); // app-012 runs bmesh land; hub-box's serve moves app
+  ST.lh = ST.lhReq.land;
+  // repo.landed: from hub-box's serve through the hub to build-box, the laptop, and the console
+  ST.e2 = fork(MSG, ST.lh + 0.5, svOut("h"), [...svIn("b"), W_.svTo("b", 3)], [...svIn("l"), W_.svTo("l", 2)], [...svIn("h"), W_.con]);
   ST.end = ST.e2.land + 2.2;                                                       // the finished state holds, then fades
   ST.cards = [
     { who: "api-007", what: "asking", col: "--am", at: ST.ask.bs[1].land },
     { who: "api-007", what: "landed", col: "--ok", at: ST.e1.bs[1].land },
-    { who: "app-012", what: "landed", col: "--ok", at: ST.c2.land },
+    { who: "app-012", what: "landed", col: "--ok", at: ST.e2.bs[2].land },
   ];
   ORIGIN = 0;
   T = +(ST.end + 0.7).toFixed(2);
@@ -414,7 +418,7 @@ function dimFor(plays) {
   pts.push([1e9, { opacity: 1 }]);
   return anim(pts);
 }
-const part = (plays, inner) => `<g class="an" ${A(dimFor(plays))}>${inner}</g>`;
+const part = (plays, inner) => `<g class="an${ONLY && !plays.includes(ONLY) ? " rm-dim" : ""}" ${A(dimFor(plays))}>${inner}</g>`;
 
 // ---------- rows ----------
 const glows = [];
@@ -457,13 +461,19 @@ const MARK = {
 // and the state dot takes the mark's colour
 function mark(r, kind, ws) {
   const [c, g] = MARK[kind];
-  r.marks.push(`<g class="an hide" ${A(windows(ws, 0, 1, 0.2, 0.3))}><circle cx="${r.x + 14}" cy="${r.cy}" r="4.5" fill="var(--${c})"/><g transform="translate(${r.ix.toFixed(1)},${r.cy})" class="${c}">${g}</g>${r.role ? text(r.xe, r.cy + 4.5, r.role, `s13 ${c}`, 'text-anchor="end"') : ""}</g>`);
+  const ix = kind === "listen" ? r.ix - 5 : r.ix;
+  r.marks.push(`<g class="an hide" ${A(windows(ws, 0, 1, 0.15, 0.15))}><circle cx="${r.x + 14}" cy="${r.cy}" r="4.5" fill="var(--${c})"/><g transform="translate(${ix.toFixed(1)},${r.cy})" class="${c}">${g}</g>${r.role ? text(r.xe, r.cy + 4.5, r.role, `s13 ${c}`, 'text-anchor="end"') : ""}</g>`);
+}
+function rmMark(r, kind) {
+  const [c, g] = MARK[kind];
+  const ix = kind === "listen" ? r.ix - 5 : r.ix;
+  r.marks.push(`<g class="rm"><circle cx="${r.x + 14}" cy="${r.cy}" r="4.5" fill="var(--${c})"/><g transform="translate(${ix.toFixed(1)},${r.cy})" class="${c}">${g}</g>${r.role ? text(r.xe, r.cy + 4.5, r.role, `s13 ${c}`, 'text-anchor="end"') : ""}</g>`);
 }
 // the gaps between a node's working windows, within [a, b]
 const between = (work, a, b) => {
   const out = [];
   let t = a;
-  for (const [x, y] of [...work].sort((p, q) => p[0] - q[0])) { if (x - 0.3 > t + 1.0) out.push([t, x - 0.3]); t = Math.max(t, y + 0.3); }
+  for (const [x, y] of [...work].sort((p, q) => p[0] - q[0])) { if (x - 0.4 > t + 1.0) out.push([t, x - 0.4]); t = Math.max(t, y + 0.4); }
   if (b > t + 1.0) out.push([t, b]);
   return out;
 };
@@ -475,11 +485,16 @@ const closed = (work) => {
 };
 // the state dot in another colour
 const dotAs = (r, c, ws) => r.marks.push(`<circle class="an hide" ${A(windows(ws, 0, 1, 0.2))} cx="${r.x + 14}" cy="${r.cy}" r="4.5" fill="var(${c})"/>`);
+const rmDot = (r, c) => r.marks.push(`<circle class="rm" cx="${r.x + 14}" cy="${r.cy}" r="4.5" fill="var(${c})"/>`);
 const row = (r) => r.svg + r.marks.join("");
 // a small grey tag in a row, naming the command that just arrived
 function tag(r, label, t0, dur, x = r.x + 96) {
   const w = Math.round(label.length * 6.6 + 16);
   glows.push(`<g class="an hide" ${A(windows([[t0, t0 + dur]], 0, 1, 0.15, 0.3))}>${rect(x, r.cy - 9, w, 18, 9, "tg")}${text(x + w / 2, r.cy + 4.3, label, "s13 cm", 'text-anchor="middle"')}</g>`);
+}
+function rmTag(r, label, x = r.x + 96) {
+  const w = Math.round(label.length * 6.6 + 16);
+  glows.push(`<g class="rm">${rect(x, r.cy - 9, w, 18, 9, "tg")}${text(x + w / 2, r.cy + 4.3, label, "s13 cm", 'text-anchor="middle"')}</g>`);
 }
 // where a held lead stopped: a bar at the row's edge
 const heldBar = (r, a, b) => glows.push(`<rect x="${r.x + r.w - 5}" y="${r.y + 5}" width="3" height="${RH - 10}" rx="1.5" class="cm an hide" ${A(windows([[a, b]], 0, 1, 0.15, 0.25))}/>`);
@@ -497,8 +512,10 @@ function mkCheckout(b, i, repo, sha) {
 // states a checkout passes through, each [from, to, body]; the old commit shows before and after
 function states(r, list, end) {
   r.marks.length = 0;
-  r.marks.push(`<g class="an" ${A(windows([[list[0][0], end + 0.35]], 1, 0, 0.2, 0.3))}>${r.at(r.main(r.base))}</g>`);
-  list.forEach(([a, b, body], i) => r.marks.push(`<g class="an hide" ${A(windows([[a + 0.25, (i + 1 < list.length ? list[i + 1][0] - 0.15 : end)]], 0, 1, 0.2, 0.3))}>${r.at(body)}</g>`));
+  const rmFinal = ONE || DEMO || ONLY === 5;
+  r.marks.push(`<g class="an${rmFinal ? " rm-hide" : ""}" ${A(windows([[list[0][0], end + 0.35]], 1, 0, 0.08, 0.12))}>${r.at(r.main(r.base))}</g>`);
+  list.forEach(([a, b, body], i) => r.marks.push(`<g class="an hide" ${A(windows([[a + 0.08, (i + 1 < list.length ? list[i + 1][0] - 0.08 : end)]], 0, 1, 0.08, 0.08))}>${r.at(body)}</g>`));
+  if (rmFinal) r.marks.push(`<g class="rm">${r.at(list[list.length - 1][2])}</g>`);
 }
 const st = (word, cls) => `<tspan class="s13 ws ${cls}">${word}</tspan> `;
 // held for an approval: the words in slate, and a pause mark left of them while it holds
@@ -526,10 +543,10 @@ const bC = mkCheckout("b", 3, "app", "3f2a9c1e");
 // hub-box: runs the hub, and is the admin box
 const hL = mkRow("h", 0, "app-012", "lead", { size: 14 });
 const hX = mkRow("h", 1, "app-012.ui", "executor", { indent: 18 });
-const hV = mkRow("h", 2, "routine.verify", "routine");
+const hV = mkRow("h", 2, "routine.review", "routine");
 const hC = mkCheckout("h", 3, "app", "3f2a9c1e");
 // the laptop: secure, where you work; its sessions load plugins from the plugins checkout
-const lO = mkRow("l", 0, "you", "chat", { size: 14, cls: "s14 b" });
+const lO = mkRow("l", 0, "you", ONLY === 5 ? "shell" : "chat", { size: 14, cls: "s14 b" });
 const lK = mkRow("l", 1, "approval key", "Keychain", { cls: "s13" });
 const lC = mkCheckout("l", 2, "app", "3f2a9c1e");
 const lP = mkCheckout("l", 3, "plugins", "5c1e0a92");
@@ -548,35 +565,39 @@ const got = (r, c, rt) => rowGlow(r, c, [[rt.land, rt.done + 0.3]]);
 if (ONE) {
   const E = OB.end - 0.4, { co, t1, t2, t3, rx, ck } = O;
   // you: start two leads; start the third when a slot frees; hold it; release it; listen in between
-  const work = [[OB.d[0], OB.try3 + 0.3], [OB.d3, OB.go3 + 0.3]];
+  const work = [[OB.s1.t0, OB.try3 + 0.2], [OB.s3.t0, OB.s3.land]];
   const sendHold = [OB.hold.t0 - 0.5, OB.hold.land], sendGo = [OB.rel.t0 - 0.5, OB.rel.land];
   mark(co, "run", work); mark(co, "sendHold", [sendHold]); mark(co, "sendGo", [sendGo]);
   mark(co, "listen", between(closed([...work, sendHold, sendGo]), OB.try3 + 0.3, E));
-  rowGlow(co, "cm", [[OB.d[0], OB.try3 + 0.2], [OB.d3, OB.go3 + 0.2]]); // lit while it starts leads
+  sent(co, "cm", OB.s1); sent(co, "cm", OB.s2); sent(co, "cm", OB.s3);
   pulse(t3, "am", OB.try3); // the third start is refused: two leads already working on this box
   pulse(t1, "cm", OB.go[0]); pulse(t2, "cm", OB.go[1]); pulse(t3, "cm", OB.go3);
   // app-012: queues xcode, gets its result, keeps working, lands
-  mark(t1, "run", [[OB.go[0], OB.l1.at - 0.2]]); mark(t1, "done", [[OB.l1.at, E]]);
+  mark(t1, "run", [[OB.go[0], OB.l1.at - 0.35]]); mark(t1, "done", [[OB.l1.at, E]]);
   sent(t1, "cm", OB.q); got(t1, "tl", OB.rep);
   // app-013: queues xcode, waits while the routine is busy, runs once it's free, lands first
-  mark(t2, "run", [[OB.go[1], OB.q2.land - 0.05], [OB.take2.t0, OB.l2.at - 0.2]]); mark(t2, "frozen", [[OB.q2.land, OB.take2.t0 - 0.05]]); mark(t2, "done", [[OB.l2.at, E]]);
+  mark(t2, "run", [[OB.go[1], OB.q2.land - 0.35], [OB.take2.t0, OB.l2.at - 0.35]]); mark(t2, "frozen", [[OB.q2.land, OB.take2.t0 - 0.35]]); mark(t2, "done", [[OB.l2.at, E]]);
   tag(t2, "wait", OB.q2.land, OB.take2.t0 - OB.q2.land);
   sent(t2, "cm", OB.q2); got(t2, "tl", OB.rep2);
   // app-014: waits for a slot ([runner] max_leads = 2); starts; is held until app-012 lands; released, lands
-  tag(t3, "max 2 leads", OB.try3 + 0.5, OB.d3 - OB.try3 - 0.5);
-  mark(t3, "run", [[OB.go3, OB.gate - 0.05], [OB.wake, OB.l3.at - 0.2]]); mark(t3, "frozen", [[OB.gate, OB.wake - 0.05]]); mark(t3, "done", [[OB.l3.at, E]]);
+  tag(t3, "max 2 leads", OB.try3 + 0.5, OB.s3.t0 - OB.try3 - 0.5);
+  mark(t3, "run", [[OB.go3, OB.gate - 0.35], [OB.wake, OB.l3.at - 0.35]]); mark(t3, "frozen", [[OB.gate, OB.wake - 0.35]]); mark(t3, "done", [[OB.l3.at, E]]);
   heldBar(t3, OB.gate, OB.wake - 0.1);
   tag(t3, "hold", OB.hold.land, 1.6); tag(t3, "release", OB.rel.land, 1.6);
   sent(co, "cm", OB.hold); got(t3, "cm", OB.hold); sent(co, "cm", OB.rel); got(t3, "cm", OB.rel);
   // the xcode routine, run by this box's serve
   mark(rx, "run", [OB.run, OB.run2]); got(rx, "cm", OB.take); sent(rx, "tl", OB.rep); got(rx, "cm", OB.take2); sent(rx, "tl", OB.rep2);
-  // each land is reported, and moves the checkout
-  for (const [r, l] of [[t2, OB.l2], [t1, OB.l1], [t3, OB.l3]]) sent(r, "tl", l.e);
+  // each land runs through serve to move the checkout, then reports to the console
+  for (const [r, l] of [[t2, OB.l2], [t1, OB.l1], [t3, OB.l3]]) {
+    sent(r, "cm", l.req);
+    rowGlow(ck, "cm", [[l.at, l.at + 0.8]]);
+  }
   states(ck, [
     [OB.l2.at, 0, `${st("+1", "ok")}${ck.main("9b4e2c71", "ok")}`],
     [OB.l1.at, 0, `${st("+2", "ok")}${ck.main("c05a7d3e", "ok")}`],
     [OB.l3.at, 0, `${st("+3", "ok")}${ck.main("81d0b7a4", "ok")}`],
   ], E);
+  rmMark(co, "listen"); rmMark(t1, "done"); rmMark(t2, "done"); rmMark(t3, "done");
 } else if (!DEMO) {
 // scene 1: every box builds, each on its own
 mark(hL, "run", [RUN1.h]); mark(hX, "run", [RUN1.hx]);
@@ -590,8 +611,8 @@ mark(lO, "run", [work2]); mark(lO, "sendHold", [sendHold]); mark(lO, "sendGo", [
 mark(lO, "listen", between(closed([work2, sendHold, sendGo]), C.s1.t0, s2[1] - 0.3));
 sent(lO, "cm", C.s1); sent(lO, "cm", C.s2);
 pulse(bL, "cm", C.s1.land); pulse(hL, "cm", C.s2.land);
-mark(bL, "run", [[C.s1.land, C.bLand - 0.2]]); mark(bL, "done", [[C.bLand, s2[1] - 0.2]]);
-mark(hL, "run", [[C.s2.land, C.gate - 0.05], [C.wake, s2[1] - 0.3]]); mark(hL, "frozen", [[C.gate, C.wake - 0.05]]);
+mark(bL, "run", [[C.s1.land, C.bLand - 0.35]]); mark(bL, "done", [[C.bLand, s2[1] - 0.2]]);
+mark(hL, "run", [[C.s2.land, C.gate - 0.35], [C.wake, s2[1] - 0.3]]); mark(hL, "frozen", [[C.gate, C.wake - 0.35]]);
 heldBar(hL, C.gate, C.wake - 0.1);
 tag(hL, "hold", C.hold.land, 1.8); tag(hL, "release", C.rel.land, 1.8);
 sent(lO, "cm", C.hold); got(hL, "cm", C.hold);
@@ -612,13 +633,13 @@ rowGlow(lP, "hd", [[P[2].a.t0 - 0.6, P[2].a.done]]);
 
 // scene 5: levelling
 const e5 = s5[1] - 0.2;
-mark(hL, "run", [[s5[0] + 0.2, L.land - 0.2]]); mark(hL, "done", [[L.land, e5]]);
+mark(hL, "run", [[s5[0] + 0.2, L.land - 0.35]]); mark(hL, "done", [[L.land, e5]]);
 sent(hL, "cm", L.req);
 rowGlow(hC, "cm", [[L.land, L.land + 0.9]]);
 got(bC, "tl", L.ann); got(lC, "tl", L.take);
 rowGlow(lP, "tl", [[L.held, L.held + 0.9]]);
 mark(lO, "run", [[L.ap1.t0 - 0.3, L.ap2.t0 + 0.3]]);
-mark(lO, "listen", between([[L.ap1.t0 - 0.3, L.ap2.t0 + 0.3]], s5[0] + 0.4, e5));
+mark(lO, "listen", between([[L.ap1.t0 - 0.3, L.ap2.t0 + 0.3]], L.wake + 0.3, e5));
 tag(lO, "box approve", L.ap1.t0, L.ap2.t0 - L.ap1.t0 + 0.6, lO.x + 62);
 sent(lO, "cm", L.ap1);
 mark(lK, "key", [[L.ap1.land, L.ap2.t0 + 0.4]]);
@@ -630,6 +651,12 @@ states(bC, [[L.ann.land, 0, `${st("+3", "ok")}${bC.main(NEW, "ok")}`]], e5);
 states(lC, [[L.ff, 0, `${st("+3", "ok")}${lC.main(NEW, "ok")}`]], e5);
 states(lP, [[L.held, 0, heldAs("waits for you")], [L.moved, 0, `${st("+2", "ok")}${lP.main("7d3e9a10", "ok")}`]], e5);
 heldMark(lP, "waits for you", L.held, L.moved - 0.15);
+
+if (ONLY === 1) { rmMark(hL, "run"); rmMark(hX, "run"); rmMark(bL, "run"); rmMark(bX, "run"); }
+else if (ONLY === 2) { rmMark(lO, "listen"); rmMark(bL, "done"); rmMark(hL, "run"); rmTag(hL, "release"); }
+else if (ONLY === 3) { rmMark(hL, "run"); rmMark(bM, "run"); }
+else if (ONLY === 4) { rmDot(bL, "--am"); rmDot(hL, "--rd"); glows.push(rect(lP.x, lP.y, lP.w, lP.h, 6, "rg hd-s rm")); }
+else if (ONLY === 5) { rmMark(hL, "done"); rmMark(lO, "listen"); rmMark(lK, "key"); }
 } else // the demo's marks
 {
   const E = ST.end - 0.4, NEW = "81d0b7a4";
@@ -641,23 +668,25 @@ heldMark(lP, "waits for you", L.held, L.moved - 0.15);
   sent(lO, "cm", ST.s1); sent(lO, "cm", ST.s2);
   pulse(bL, "cm", ST.s1.land); pulse(hL, "cm", ST.s2.land);
   // app-012: runs, queues xcode, gets its result, is held, released, lands
-  mark(hL, "run", [[ST.s2.land, ST.gate - 0.05], [ST.wake, ST.lh - 0.2]]); mark(hL, "frozen", [[ST.gate, ST.wake - 0.05]]); mark(hL, "done", [[ST.lh, E]]);
-  mark(hX, "run", [[ST.s2.land + 0.2, ST.lh - 0.2]]);
+  mark(hL, "run", [[ST.s2.land, ST.gate - 0.35], [ST.wake, ST.lh - 0.35]]); mark(hL, "frozen", [[ST.gate, ST.wake - 0.35]]); mark(hL, "done", [[ST.lh, E]]);
+  mark(hX, "run", [[ST.s2.land + 0.2, ST.lh - 0.35]]);
   heldBar(hL, ST.gate, ST.wake - 0.1);
   tag(hL, "hold", ST.hold.land, 1.6); tag(hL, "release", ST.rel.land, 1.6);
   sent(hL, "cm", ST.q); got(hL, "tl", ST.rep); sent(lO, "cm", ST.hold); got(hL, "cm", ST.hold); sent(lO, "cm", ST.rel); got(hL, "cm", ST.rel);
-  // api-007 runs, asks, lands
-  mark(bL, "run", [[ST.s1.land, ST.lb - 0.2]]); mark(bL, "done", [[ST.lb, E]]); mark(bX, "run", [[ST.s1.land + 0.2, ST.lb - 0.2]]);
-  dotAs(bL, "--am", [[ST.ask.t0, ST.lb - 0.2]]); sent(bL, "tl", ST.ask.a); got(lO, "tl", ST.ask.bs[0]);
-  sent(bL, "tl", ST.e1.a); got(lO, "tl", ST.e1.bs[0]);
+  sent(hL, "cm", ST.lhReq);
+  // api-007 runs, asks, lands through build-box's serve
+  mark(bL, "run", [[ST.s1.land, ST.lb - 0.35]]); mark(bL, "done", [[ST.lb, E]]); mark(bX, "run", [[ST.s1.land + 0.2, ST.lb - 0.35]]);
+  dotAs(bL, "--am", [[ST.ask.t0, ST.lb - 0.35]]); sent(bL, "tl", ST.ask.a); got(lO, "tl", ST.ask.bs[0]);
+  sent(bL, "cm", ST.lbReq); got(lO, "tl", ST.e1.bs[0]);
   // the xcode routine on build-box
   mark(bM, "run", [ST.run]); got(bM, "cm", ST.take); sent(bM, "tl", ST.rep);
   // app-012's land moves hub-box's checkout; repo.landed levels build-box's and the laptop's
-  rowGlow(hC, "cm", [[ST.lh + 0.2, ST.lh + 1.1]]);
+  rowGlow(hC, "cm", [[ST.lh, ST.lh + 0.9]]);
   got(bC, "tl", ST.e2.bs[0]); got(lC, "tl", ST.e2.bs[1]);
-  states(hC, [[ST.lh + 0.2, 0, `${st("+3", "ok")}${hC.main(NEW, "ok")}`]], E);
+  states(hC, [[ST.lh, 0, `${st("+3", "ok")}${hC.main(NEW, "ok")}`]], E);
   states(bC, [[ST.e2.bs[0].land, 0, `${st("+3", "ok")}${bC.main(NEW, "ok")}`]], E);
   states(lC, [[ST.e2.bs[1].land, 0, `${st("+3", "ok")}${lC.main(NEW, "ok")}`]], E);
+  rmMark(lO, "listen"); rmMark(bL, "done"); rmMark(hL, "done");
 }
 
 // ---------- static wires ----------
@@ -669,7 +698,7 @@ const svWire = (b, rows) => `<path class="ln" d="${pd(upTo(W_.svUp(b), b))}${row
 const clWire = (b, rows) => `<path class="ln" d="${pd(upTo(W_.clUp(b), b))} ${lane(clLane(b), rows, ROWX(b) + ROWW)}"/>`;
 const wires = [];
 wires.push(part([2, 3, 5], svWire("b", [0, 2, 3])), part([2, 4], clWire("b", [0])));
-wires.push(part([2, 4, 5], svWire("h", [0, 3])), part([2, 3, 5], clWire("h", [0])));
+wires.push(part([2, 4, 5], svWire("h", [0, 3])), part([2, 3, 4, 5], clWire("h", [0])));
 const lpWires = [part([4, 5], svWire("l", [2, 3])), part([2, 5], clWire("l", [0, 1]))];
 // the hub <-> laptop link: solid; broken while the laptop sleeps
 const lk = `M${NH.x + NH.w} ${LINK} H${BX.l}`;
@@ -722,7 +751,7 @@ const bbIn = [
 const hb = [panel("h"), head("h", "hub-box", "hub · admin", "linux")];
 const hbIn = [
   part([2, 3, 4, 5], cmp(NH, "hub", 'SQLite + HTTP/SSE, in <tspan class="m13">bmesh serve</tspan>')),
-  serveOf("h", [2, 4, 5]), cmdsOf("h", [2, 3, 5]),
+  serveOf("h", [2, 4, 5]), cmdsOf("h", [2, 3, 4, 5]),
   part([1, 2, 3, 4, 5], row(hL)),
   part([1], `<path class="tr" d="M${hL.x + 14} ${hL.y + RH} V${RY[1]} H${hX.x}"/>` + row(hX)),
   part([], row(hV)),
@@ -739,9 +768,12 @@ else {
   parks.push(waits(MAC.park, "xcode · needs macOS"));
   if (!DEMO) parks.push(waits([atHub(L.ann) + 0.2, L.take.t0], "laptop catches up on wake"));
   // build-box's macOS answers the job's need, just before it takes it
-  parks.push(`<g class="an hide" ${A(windows([[MAC.park[0] + 0.4, MAC.take.land]], 0, 1, 0.2, 0.4))}>${rect(BX.b + BOX.w - 74, BOX.y + 14, 62, 22, 11, "tg")}${text(BX.b + BOX.w - 16, BOX.y + 29.5, "macOS", "s13 cm b", 'text-anchor="end"')}</g>`);
+  const macPill = `${rect(BX.b + BOX.w - 67, BOX.y + 14, 58, 22, 11, "tg")}${text(BX.b + BOX.w - 38, BOX.y + 29.5, "macOS", "s13 cm b", 'text-anchor="middle"')}`;
+  parks.push(`<g class="an hide" ${A(windows([[MAC.park[0] + 0.4, MAC.take.land]], 0, 1, 0.2, 0.4))}>${macPill}</g>`);
   // the job meets its routine: the kind in routine.xcode lights
-  parks.push(`<g class="an hide" ${A(windows([[MAC.take.land, MAC.run[1]]], 0, 1, 0.2, 0.4))}>${rect(bM.x + 27 + 8 * 7.8 - 2, bM.cy - 9, 5 * 7.8 + 4, 18, 4, "hl")}</g>`);
+  const xcodeHl = rect(bM.x + 27 + 8 * 7.8 - 2, bM.cy - 9, 5 * 7.8 + 4, 18, 4, "hl");
+  parks.push(`<g class="an hide" ${A(windows([[MAC.take.land, MAC.run[1]]], 0, 1, 0.2, 0.4))}>${xcodeHl}</g>`);
+  if (ONLY === 3) parks.push(`<g class="rm">${macPill}${xcodeHl}</g>`);
 }
 
 const lpPill = BX.l + 31 + "laptop".length * 9.2 + 10;
@@ -819,7 +851,7 @@ text{fill:var(--fg)}
 .arc{fill:none;stroke:var(--tl);stroke-width:1.8;stroke-linecap:round}.a2{animation:pg 1.8s ease-in-out infinite}
 @keyframes pg{0%,100%{opacity:.45}50%{opacity:1}}
 .rm{display:none}
-@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm{display:inline}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.rm{display:inline}.rm-hide{display:none!important}.rm-dim{opacity:.28!important}}
 ${css.join("\n")}
 `;
 
@@ -830,7 +862,7 @@ const LABEL = {
   coordinate: "From the laptop you start a lead on build-box, then one on hub-box, each a job on that box's queue in the hub, run by its bmesh serve; you hold app-012, which stops where it is, until api-007 has landed, then release it, and hub-box's bmesh serve wakes app-012",
   route: "app-012 on hub-box queues an xcode job that needs macOS; it waits on the hub until build-box, the Mac, takes it with its bmesh serve and runs routine.xcode, and the result comes back to app-012",
   push: "Every event goes into the hub and out over its one live stream: api-007 asking, app-012 blocked and an approval the laptop filed each reach the console that hub-box's bmesh serve serves",
-  level: "app-012 lands on hub-box and moves its checkout; repo.landed goes through the hub to build-box, which levels at once; the laptop, asleep, catches up when it wakes, levels its app checkout and holds its plugins checkout until you approve it with bmesh box approve, which reads the approval key in the Keychain",
+  level: "app-012 lands on hub-box and moves its checkout; repo.landed goes through the hub to build-box, which levels at once; the laptop, asleep while app and plugins both receive commits, catches up when it wakes, levels its app checkout and holds its plugins checkout until you approve it in a shell with bmesh box approve, which reads the approval key in the Keychain",
 };
 const body = [
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HT}" width="${WIDTH}" height="${HT}" class="dark" role="img" aria-label="${esc(LABEL[VARIANT]).replace(/"/g, "&quot;")}">`,

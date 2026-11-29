@@ -33,6 +33,14 @@ func TestHelpVersionAndUsage(t *testing.T) {
 	if out, _, code := runCLI(t, nil, "help", "node"); code != 0 || !strings.Contains(out, "node executor new") {
 		t.Fatalf("help node: %d %q", code, out)
 	}
+	for _, args := range [][]string{{"repo", "--help"}, {"repo", "-h"}, {"repo", "help"}, {"node", "executor", "--help"}} {
+		if out, errs, code := runCLI(t, nil, args...); code != 0 || out == "" || errs != "" {
+			t.Fatalf("%v: %d out=%q err=%q", args, code, out, errs)
+		}
+	}
+	if out, _, code := runCLI(t, nil, "node", "executor", "--help"); code != 0 || !strings.Contains(out, "node executor new") || strings.Contains(out, "node feedback") {
+		t.Fatalf("node executor --help: %d %q", code, out)
+	}
 	if _, errs, code := runCLI(t, nil, "mesh-status"); code != exitUsage || !strings.Contains(errs, `unknown command "mesh-status"`) {
 		t.Fatalf("a v1 command: %d %q", code, errs)
 	}
@@ -50,9 +58,12 @@ func TestNotSetUpIsRefused(t *testing.T) {
 	if _, errs, code := runCLI(t, nil, "status"); code != exitRefused || !strings.Contains(errs, "run bmesh init") {
 		t.Fatalf("%d %q", code, errs)
 	}
-	// The session hook's commands never refuse.
+	// The session hook's commands and help never refuse.
 	if _, _, code := runCLI(t, nil, "box", "here"); code != 0 {
 		t.Fatalf("box here: %d", code)
+	}
+	if out, _, code := runCLI(t, nil, "repo", "--help"); code != 0 || !strings.Contains(out, "repo list") {
+		t.Fatalf("repo --help before init: %d %q", code, out)
 	}
 }
 

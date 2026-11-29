@@ -19,11 +19,28 @@ import (
 // keepDone is how long a done lead stays in status without --all.
 const keepDone = 24 * time.Hour
 
+// maxShownSteps is how many open-step specs status prints inline before
+// collapsing them to one summary line unless --all.
+const maxShownSteps = 3
+
+// statusBox is one box as status --json prints it: notes stay on box notes
+// and repos is parsed rather than double-encoded JSON.
+type statusBox struct {
+	Name        string                     `json:"name"`
+	Role        string                     `json:"role"`
+	OS          string                     `json:"os"`
+	Version     string                     `json:"version,omitempty"`
+	Online      bool                       `json:"online"`
+	LastSeen    time.Time                  `json:"last_seen"`
+	T3ExpiresAt *time.Time                 `json:"t3_expires_at,omitempty"`
+	Repos       map[string]boxd.RepoStatus `json:"repos,omitempty"`
+}
+
 // statusOut is status as --json prints it.
 type statusOut struct {
 	NeedsYou  []string         `json:"needs_you"`
 	Nodes     []store.Node     `json:"nodes"`
-	Boxes     []store.Box      `json:"boxes"`
+	Boxes     []statusBox      `json:"boxes"`
 	Approvals []store.Approval `json:"approvals"`
 	Uncloned  []string         `json:"uncloned"`
 	Drift     []string         `json:"drift"`
@@ -32,7 +49,7 @@ type statusOut struct {
 
 func (a *app) cmdStatus(args []string) error {
 	fs := a.flags("status")
-	all := fs.Bool("all", false, "list done nodes of any age")
+	all := fs.Bool("all", false, "list done nodes of any age and every open step")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -57,7 +74,8 @@ func (a *app) cmdStatus(args []string) error {
 	if out.Nodes, err = c.ListNodes(ctx, store.NodeFilter{}); err != nil {
 		return err
 	}
-	if out.Boxes, err = c.ListBoxes(ctx); err != nil {
+	boxes, err := c.ListBoxes(ctx)
+	if err != nil {
 		return err
 	}
 	if out.Approvals, err = c.ListApprovals(ctx, "", store.ApprovalPending); err != nil {
@@ -81,12 +99,19 @@ func (a *app) cmdStatus(args []string) error {
 	for _, ap := range out.Approvals {
 		out.NeedsYou = append(out.NeedsYou, fmt.Sprintf("approval %s on %s: %s (bmesh box approve %s there)", ap.ID, ap.Box, ap.Summary, ap.ID))
 	}
-	for _, b := range out.Boxes {
+	out.Boxes = make([]statusBox, 0, len(boxes))
+	for _, b := range boxes {
 		if t := t3Line(b, now); t != "" {
 			out.NeedsYou = append(out.NeedsYou, t)
 		}
 		var st map[string]boxd.RepoStatus
 		json.Unmarshal([]byte(b.ReposJSON), &st)
+		sb := statusBox{Name: b.Name, Role: b.Role, OS: b.OS, Version: b.Version, Online: b.Online, LastSeen: b.LastSeen, Repos: st}
+		if !b.T3ExpiresAt.IsZero() {
+			t := b.T3ExpiresAt
+			sb.T3ExpiresAt = &t
+		}
+		out.Boxes = append(out.Boxes, sb)
 		for _, r := range repos {
 			if r.Host == b.Name && r.Mode != "dormant" && st != nil {
 				if s, ok := st[r.Name]; ok && !s.Cloned {
@@ -98,7 +123,7 @@ func (a *app) cmdStatus(args []string) error {
 	if _, label, ok := plugin.Written(plugin.Dir(stateDir())); ok && label != buildVersion().String() {
 		out.Drift = append(out.Drift, fmt.Sprintf("plugin on %s is %s, this binary %s: bmesh update --write-plugin", a.cfg.BoxName(), label, buildVersion()))
 	}
-	for _, b := range out.Boxes {
+	for _, b := range boxes {
 		if b.Version != "" && b.Name != a.cfg.BoxName() && b.Version != buildVersion().String() && b.Online {
 			out.Drift = append(out.Drift, fmt.Sprintf("%s runs %s, this box %s", b.Name, b.Version, buildVersion()))
 		}
@@ -112,7 +137,7 @@ func (a *app) cmdStatus(args []string) error {
 			out.Drift = append(out.Drift, fmt.Sprintf("%s's rules block is hand-customized, kept as it is (bmesh repo scaffold %s --check)", name, name))
 		}
 	}
-	out.Steps = a.openSteps(ctx, c, repos, out.Boxes)
+	out.Steps = a.openSteps(ctx, c, repos, boxes)
 	if !*all {
 		out.Nodes = recent(out.Nodes, now)
 	}
@@ -130,7 +155,7 @@ func (a *app) cmdStatus(args []string) error {
 	printTrees(w, out.Nodes)
 	fmt.Fprintln(w, "boxes:")
 	ms := a.readMetrics(ctx)
-	for _, b := range out.Boxes {
+	for _, b := range boxes {
 		state := "offline"
 		if b.Online {
 			state = "online"
@@ -143,8 +168,20 @@ func (a *app) cmdStatus(args []string) error {
 	for _, l := range out.Drift {
 		fmt.Fprintf(w, "drift: %s\n", l)
 	}
-	for _, l := range out.Steps {
-		fmt.Fprintf(w, "steps: %s\n", l)
+	if len(out.Steps) <= maxShownSteps || *all {
+		for _, l := range out.Steps {
+			fmt.Fprintf(w, "steps: %s\n", l)
+		}
+	} else {
+		var stepRepos []string
+		seen := map[string]bool{}
+		for _, l := range out.Steps {
+			if repo, _, ok := strings.Cut(l, " "); ok && !seen[repo] {
+				seen[repo] = true
+				stepRepos = append(stepRepos, repo)
+			}
+		}
+		fmt.Fprintf(w, "steps: %d specs with open steps (%s; bmesh status --all)\n", len(out.Steps), strings.Join(stepRepos, ", "))
 	}
 	return nil
 }

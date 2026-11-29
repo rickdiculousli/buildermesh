@@ -364,6 +364,37 @@ func TestStatusStepsDriftEventsAndNotes(t *testing.T) {
 	if out := e.ok("status", "demo-002"); !strings.Contains(out, "events:") || !strings.Contains(out, "started by demo-002: reading the spec") {
 		t.Fatalf("no events:\n%s", out)
 	}
+
+	// More than 3 specs with open steps collapse to one summary line unless --all.
+	notes := "long operator notes"
+	must(t, e.st.HeartbeatBox(bg, store.Heartbeat{Box: testHost, Notes: &notes, ReposJSON: `{"demo":{"cloned":true,"branch":"main"}}`}))
+	more := map[string]string{}
+	for _, id := range []string{"003", "004", "005"} {
+		more["docs/proposals/"+id+"-s.md"] = strings.ReplaceAll(done, "001", id)
+	}
+	testutil.CommitFiles(t, filepath.Join(e.home, "repos", "demo"), more)
+	if out := e.ok("status"); !strings.Contains(out, "steps: 4 specs with open steps (demo; bmesh status --all)") || strings.Contains(out, "001 one: 1 open") {
+		t.Fatalf("expected collapsed steps:\n%s", out)
+	}
+	if out := e.ok("status", "--all"); !strings.Contains(out, "steps: demo 001 one: 1 open") || !strings.Contains(out, "steps: demo 005") {
+		t.Fatalf("expected all steps with --all:\n%s", out)
+	}
+
+	// status --json omits box notes and parses repos as an object.
+	raw := e.ok("status", "--json")
+	if strings.Contains(raw, notes) || strings.Contains(raw, "ReposJSON") {
+		t.Fatalf("status --json leaked notes or ReposJSON:\n%s", raw)
+	}
+	var got struct {
+		Boxes []struct {
+			Name  string                           `json:"name"`
+			Repos map[string]struct{ Cloned bool } `json:"repos"`
+		} `json:"boxes"`
+	}
+	must(t, json.Unmarshal([]byte(raw), &got))
+	if len(got.Boxes) != 1 || got.Boxes[0].Name != testHost || !got.Boxes[0].Repos["demo"].Cloned {
+		t.Fatalf("unexpected status --json boxes: %+v", got.Boxes)
+	}
 }
 
 // box notes reads another box's notes as its heartbeat left them on the
