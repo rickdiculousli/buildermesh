@@ -46,7 +46,9 @@ func scanApproval(r scanner) (Approval, error) {
 }
 
 // CreateApproval stores a pending approval (a random ID when unset),
-// appending evs in the same transaction.
+// appending evs in the same transaction. A level approval supersedes its
+// box's pending level approvals of the same repo, which it expires: only
+// the newest move is worth approving.
 func (s *Store) CreateApproval(ctx context.Context, a Approval, evs ...Event) (Approval, error) {
 	if a.Box == "" || a.Kind == "" || a.Target == "" {
 		return Approval{}, fmt.Errorf("create approval: box, kind and target are required: %w", ErrInvalid)
@@ -64,6 +66,13 @@ func (s *Store) CreateApproval(ctx context.Context, a Approval, evs ...Event) (A
 		}
 		if err != nil {
 			return err
+		}
+		if a.Kind == "level" {
+			if _, err := tx.ExecContext(ctx, `UPDATE approvals SET status = ?, resolved_at = ?
+				WHERE box = ? AND kind = 'level' AND target = ? AND status = ? AND id != ?`,
+				ApprovalExpired, a.CreatedAt.Unix(), a.Box, a.Target, ApprovalPending, a.ID); err != nil {
+				return err
+			}
 		}
 		return insertEvents(ctx, tx, a.CreatedAt, evs)
 	})

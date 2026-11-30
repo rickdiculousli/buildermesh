@@ -121,7 +121,7 @@ The hub authenticates each request as one principal, tried in order:
 
 **Admin is secure.** `auth.IsSecure` holds for a `secure` and an `admin` box alike: the leveler holds either one's plugin-bearing checkouts for a signed `level` approval, the plugin sync waits for the HEAD it approved, and the session line reads `secure: yes`. A fixer never runs on a secure box, nor on an admin box of a multi-box mesh.
 
-A `level` approval names the box, its id, the repo and the commit. `bmesh box approve` signs exactly `(box, id, repo, sha)` under the tag of level approvals with the box's approval key; the secure box's leveler verifies that signature against its own `approval.pub` before it moves, so neither the hub nor another box can forge the human's say-so.
+A `level` approval names the box, its id, the repo and the commit. `bmesh box approve` signs exactly `(box, id, repo, sha)` under the tag of level approvals with the box's approval key; the secure box's leveler verifies that signature against its own `approval.pub` before it moves, so neither the hub nor another box can forge the human's say-so. Creating a level approval expires the box's pending level approvals of the same repo in the same transaction, so a series of pushes leaves one approval, for the newest commit.
 
 ### Network
 

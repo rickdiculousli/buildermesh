@@ -719,6 +719,26 @@ func TestApprovals(t *testing.T) {
 	if len(all) != 2 {
 		t.Fatalf("all: %+v", all)
 	}
+
+	// a newer level of the same repo on the same box supersedes a pending one
+	old, _ := s.CreateApproval(ctx, Approval{Box: "mac", Kind: "level", Target: "tools", Summary: "ff tools to def"})
+	other, _ := s.CreateApproval(ctx, Approval{Box: "mac", Kind: "level", Target: "web", Summary: "ff web to 123"})
+	elsewhere, _ := s.CreateApproval(ctx, Approval{Box: "k16", Kind: "level", Target: "tools", Summary: "ff tools to def"})
+	newest, _ := s.CreateApproval(ctx, Approval{Box: "mac", Kind: "level", Target: "tools", Summary: "ff tools to fed"})
+	levels := map[string]bool{}
+	pend, _ := s.ListApprovals(ctx, "", ApprovalPending)
+	for _, p := range pend {
+		levels[p.ID] = p.Kind == "level"
+	}
+	if len(levels) != 4 || !levels[other.ID] || !levels[elsewhere.ID] || !levels[newest.ID] {
+		t.Fatalf("pending after supersede: %+v", pend)
+	}
+	if got, _ := s.GetApproval(ctx, old.ID); got.Status != ApprovalExpired {
+		t.Fatalf("superseded: %+v", got)
+	}
+	if got, _ := s.GetApproval(ctx, a.ID); got.Status != ApprovalApproved {
+		t.Fatalf("approved one touched: %+v", got)
+	}
 }
 
 func TestFeedbackAndSteps(t *testing.T) {
