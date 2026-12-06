@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
 	"github.com/rickdiculousli/buildermesh/internal/hub"
 	"github.com/rickdiculousli/buildermesh/internal/runner"
+	"github.com/rickdiculousli/buildermesh/internal/session"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
@@ -58,6 +60,9 @@ func (d *Daemon) pollNode(ctx context.Context, ln LocalNode) {
 	if d.wake(ctx, ln) {
 		return
 	}
+	if d.nudgeContext(ctx, ln, n) {
+		return
+	}
 	if n.State == store.Working && d.cfg.Now().Sub(n.StateAt) > d.cfg.Grace {
 		text := fmt.Sprintf("no turn running for %s", d.cfg.Grace)
 		if _, err := d.hub.Emit(ctx, n.Path, hub.EventRequest{State: store.Silent, Kind: "silent", Text: text}); err != nil {
@@ -98,6 +103,69 @@ func (d *Daemon) wake(ctx context.Context, ln LocalNode) bool {
 // time keeps a recreated hub's reused ids apart from the old ones.
 func wakeKey(path string, m store.InboxMsg) string {
 	return fmt.Sprintf("wake:%s:%d:%d", path, m.ID, m.CreatedAt.Unix())
+}
+
+// nudgeContext checks a top-level idle working session's transcript at most
+// once per ContextEvery and sends any newly crossed context threshold into
+// its thread, sharing the CLI's <state dir>/context/<session> record so
+// neither repeats what the other delivered. A failed send is not recorded
+// and retries on the next interval.
+func (d *Daemon) nudgeContext(ctx context.Context, ln LocalNode, n store.Node) bool {
+	if d.cfg.Context.NudgeFrom <= 0 || ln.Session == "" || strings.Contains(ln.Path, ".") {
+		return false
+	}
+	if n.State != store.Working || n.HoldGate != "" || n.ReadyPhase == "queued" {
+		return false
+	}
+	now := d.cfg.Now()
+	d.mu.Lock()
+	lastAt := d.ctxAt[ln.Path]
+	prevSig := d.ctxSig[ln.Path]
+	if !lastAt.IsZero() && now.Sub(lastAt) < d.cfg.ContextEvery {
+		d.mu.Unlock()
+		return false
+	}
+	d.ctxAt[ln.Path] = now
+	d.mu.Unlock()
+
+	r, sig, ok := d.cfg.MeasureSession(ln.Harness, ln.Session, prevSig)
+	if !ok {
+		return false
+	}
+	p := session.Check(d.cfg.StateDir, d.cfg.Context, r, false)
+	if !p.Changed() {
+		d.setCtxSig(ln.Path, sig)
+		return false
+	}
+	if p.Line == "" {
+		// Silent compaction drop or token update within the same level.
+		if err := p.Commit(d.cfg.StateDir, now); err == nil {
+			d.setCtxSig(ln.Path, sig)
+		}
+		return false
+	}
+	key := fmt.Sprintf("ctx:%s:%d:%d", ln.Session, p.Level, sig.Size)
+	if err := runner.SendKeyed(ctx, d.cfg.Runner, ln.RunnerThread, p.Line, key); err != nil {
+		if !errors.Is(err, runner.ErrRunning) {
+			d.log.Warn("sessions: context nudge", "node", ln.Path, "err", err)
+		}
+		return false
+	}
+	if err := p.Commit(d.cfg.StateDir, now); err != nil {
+		d.log.Warn("sessions: commit context", "node", ln.Path, "err", err)
+	}
+	d.setCtxSig(ln.Path, sig)
+	d.log.Info("sessions: context nudge", "node", ln.Path, "tokens", r.Tokens, "level", p.Level)
+	return true
+}
+
+func (d *Daemon) setCtxSig(path string, sig session.FileSig) {
+	if sig == (session.FileSig{}) {
+		return
+	}
+	d.mu.Lock()
+	d.ctxSig[path] = sig
+	d.mu.Unlock()
 }
 
 // settle drops a done node's T3 thread from T3's active list, once.

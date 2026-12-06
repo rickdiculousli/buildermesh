@@ -56,6 +56,8 @@ A node that resolves from none of these is `no node for this directory; pass --n
 | `BMESH_AGY_COMMAND` | the `agy` command, over `[runner] agy` (also honored by Antigravity plugin sync alongside `BMESH_ANTIGRAVITY_COMMAND`) |
 | `XDG_STATE_HOME` | the state dir's parent (`$XDG_STATE_HOME/bmesh`) on any OS |
 | `CLAUDE_CODE_SESSION_ID` | the Claude Code session [`node context`](#bmesh-node-context) measures |
+| `CODEX_THREAD_ID` | the Codex session [`node context`](#bmesh-node-context) measures |
+| `ANTIGRAVITY_CONVERSATION_ID` | the Antigravity session [`node context`](#bmesh-node-context) measures |
 
 ## Setup and running
 
@@ -671,7 +673,14 @@ Friction a node hit outside its own work, queued for its build family's fixer (s
 
 #### `bmesh node context`
 
-`bmesh node context [--json]`: how much context this session holds and what to do about it, from the session's own transcript (Claude Code's, named by `CLAUDE_CODE_SESSION_ID`, or Antigravity's, named by `ANTIGRAVITY_CONVERSATION_ID`): `context <N>k (<harness> session <id>)`, with advice past `[context] nudge_from` (`: <advice>`), `context: no session bmesh can measure (...)`, or `context: none for <path>, a node under another: its lead's session acts on the context`. Every other bmesh command a session runs ends with that line on stderr once the session passes `nudge_from`, and again every `nudge_every` (see [Session context](#session-context)).
+```
+bmesh node context [--json]
+bmesh node context compact [--state-file P] [--keep T] [--pause]
+```
+
+How much context this session holds and what to do about it, from the session's own transcript (Claude Code's `CLAUDE_CODE_SESSION_ID`, Codex's `CODEX_THREAD_ID`, or Antigravity's `ANTIGRAVITY_CONVERSATION_ID`): `context <N>k (<harness> session <id>)` (or `<N>k/<W>k` when the harness reports the model's context window), with advice past `[context] nudge_from` (`: <advice>`), `context: no session bmesh can measure (...)`, or `context: none for <path>, a node under another: its lead's session acts on the context`. Every other bmesh command a session runs ends with that line on stderr once the session passes `nudge_from`, and the daemon checks idle working sessions between turns (see [Session context](#session-context)).
+
+`compact` queues the harness-appropriate compaction (and resume) into this session's T3 thread (one combined `/compact` turn for Antigravity, two messages for Claude Code and Codex; `--pause` queues `/compact` alone without resuming): `Queued the compaction and the resume message into T3 thread <id>; they run after this turn.`, `Queued the compaction into T3 thread <id>; it runs after this turn.`, or outside T3 prints the messages for the operator (`No thread to send into; ask the operator to send, in order:`). Refused for a child node.
 
 #### `bmesh node usage`
 
@@ -900,7 +909,7 @@ The runner starts and drives a node's session:
 
 ### Session context
 
-A session's context grows with every call. `bmesh` reads the session's transcript for Claude Code (`CLAUDE_CODE_SESSION_ID` under `CLAUDE_CONFIG_DIR`, else `~/.claude`) and Antigravity (`ANTIGRAVITY_CONVERSATION_ID` under `ANTIGRAVITY_APP_DATA_DIR`, else `GEMINI_HOME` or `~/.gemini/antigravity-cli`, `~/.gemini/antigravity`, and `~/.t3/userdata/providers/antigravity/*/antigravity-acp`). Past `[context] nudge_from` tokens (default 250k), the bmesh commands a session runs end with one stderr line, `bmesh: this session's context is <N>k. <advice>`, again every `nudge_every` (50k): from `compact_from` (300k) to compact at the next milestone, from `compact_soon` (400k) at the next safe point (with `/compact` steps matching the harness: two queued messages in Claude Code, or one `/compact <instructions>` in Antigravity, which compacts and continues in one turn). A top-level lead's `bmesh node event started` marks its session so from `compact_from` it is told to hand off to an executor instead of compacting, and records the session id on its local node record. A drop in tokens below the last heard level prints one compaction line and resets the nudges. An executor's session (a node under another) and invoked subagents are their lead's or main thread's to act on.
+A session's context grows with every call. `bmesh` reads the session's transcript for Claude Code (`CLAUDE_CODE_SESSION_ID` under `CLAUDE_CONFIG_DIR`, else `~/.claude`), Codex (`CODEX_THREAD_ID` under `CODEX_HOME`, else `~/.codex/sessions/*/*/*/rollout-*-<id>.jsonl`) and Antigravity (`ANTIGRAVITY_CONVERSATION_ID` under `ANTIGRAVITY_APP_DATA_DIR`, else `GEMINI_HOME` or `~/.gemini/antigravity-cli`, `~/.gemini/antigravity`, and `~/.t3/userdata/providers/antigravity/*/antigravity-acp`). Thresholds in `[context]` default to a 1M-token window (`nudge_from` 250k, `compact_from` 350k, `compact_soon` 450k, one nudge per threshold with `nudge_every` 0) and scale proportionally when a harness reports another `model_context_window` (Codex). Past `nudge_from`, the bmesh commands a session runs end with one stderr line, `bmesh: this session's context is <N>k. <advice>` (or `<N>k/<W>k`), and `bmesh serve` checks idle working top-level sessions between turns every 15 minutes using the same state record so neither repeats the other. At `nudge_from`, the advice is to compact only if earlier context is detached from the work ahead; at `compact_from`, to compact at the next milestone (leads may also hand the next run of settled work to an executor); at `compact_soon`, to compact at the next safe point—via `bmesh node context compact --state-file <path>`, which handles each harness's `/compact` protocol. A top-level node's `bmesh node event started` records its session id and harness on its local node record and marks a lead's session. A drop in tokens below the last heard level prints one compaction line on CLI commands and resets the nudges. An executor's session (a node under another) and invoked subagents are their lead's or main thread's to act on.
 
 ### Usage
 
@@ -979,7 +988,7 @@ The hub retains `box_metrics` for seven days. When a box cannot reach the hub, i
 | `[update] check_every` | `6h` | how often it looks for a newer bmesh |
 | `[update] upstream` | `false` | with no `repo`, install from the module's upstream too |
 | `[update] track` | `release` | `release` (the newest tag) or `latest` (the code head) |
-| `[context] nudge_from`, `nudge_every`, `compact_from`, `compact_soon` | `250000`, `50000`, `300000`, `400000` | the context line's thresholds, in tokens (0 turns one off) |
+| `[context] nudge_from`, `nudge_every`, `compact_from`, `compact_soon` | `250000`, `0`, `350000`, `450000` | the context line's thresholds on a 1M window, scaled when a harness reports another (0 turns one off) |
 | `[addons] enable` | `[]` | the add-ons `serve` runs |
 
 ### repos.toml

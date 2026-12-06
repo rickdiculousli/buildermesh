@@ -26,6 +26,8 @@ Every call re-reads your whole context: the session's setup, what you read to un
 
 `bmesh node executor new --name <name> --model <m>` makes its worktree and branch from your HEAD and prints its brief, and how to start and when to resume it. Hydrogen (`gemini-4-hydrogen`) for a piece a careful junior could do from the brief; Neon (`gemini-4-neon`) where it needs judgment. When its task ends, `bmesh status <its path>` shows what it reported. On a done, `git merge` its branch into yours (its conflicts are yours), then `bmesh node executor remove <name>`; a done that ends `Verified: none` is a piece you check yourself before merging. An `asking` or `blocked` executor waits for you: answer by resuming it.
 
+When `bmesh` warns your context is high and the next work stays yours, write your plan, in-flight state and next step to a gitignored scratch file (never a temp dir or commit) and run `bmesh node context compact --state-file <path>` at a milestone (never mid-investigation); delete the state file once landed.
+
 ## Checkpoints
 
 `bmesh node inbox` at every checkpoint: each milestone, each harness notice that a subagent finished, before any question, and before `land`, as its own command, never chained into it. Landing is a one-way door, and the operator's messages (a review bar, a scope cut) are what most often change it. The harness's notice isn't a mesh message; the inbox is the record.

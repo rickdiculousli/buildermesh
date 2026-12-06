@@ -121,7 +121,7 @@ var helpTopics = map[string]string{
   node forget <path>
   node executor new --name N [--base REF] [--model M] | executor list | executor remove <name> [--force]
   node feedback add "<text>" [--where W] [--fixed SHA] | feedback list [<family>] | feedback drain <family>
-  node context [--json]
+  node context [--json] | context compact [--state-file P] [--keep T] [--pause]
   node usage [<path>] [--since D] [--repo R] [--json]
   node setup [--check] [--force]
 `,

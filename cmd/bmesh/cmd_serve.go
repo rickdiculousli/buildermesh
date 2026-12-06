@@ -472,7 +472,7 @@ func (a *app) daemon(c *hubclient.Client, key ed25519.PrivateKey, approvalPub ed
 		ExePath: exe, VersionLabel: v.String(), Revision: v.Revision, T3TokenPath: t3Token, ConfigDir: cfg.ConfigDir(),
 		Runner: r, RoutinesEnabled: cfg.RoutinesOn(), AutoCloneBox: cfg.Box.AutoClone,
 		Grace: cfg.Liveness.Grace, PollEvery: cfg.Liveness.PollEvery, PruneAfter: cfg.Prune.After,
-		UpdateEvery: cfg.Update.CheckEvery, Logger: log, ClaudeBin: claudeCommand(cfg), AgyBin: agyCommand(cfg),
+		UpdateEvery: cfg.Update.CheckEvery, Context: cfg.Context, Logger: log, ClaudeBin: claudeCommand(cfg), AgyBin: agyCommand(cfg),
 		Land: a.landFunc, RPC: boxd.RPCFunc(a.execRPC),
 	}
 	if cfg.Update.Repo != "" && exe != "" {
@@ -520,19 +520,15 @@ func agyCommand(cfg *config.Config) string {
 // usageLoop adds this box's sessions' token use to the hub every minute.
 func (a *app) usageLoop(ctx context.Context, c *hubclient.Client, log *slog.Logger) {
 	claudeDir, _ := session.ClaudeDir(os.Getenv)
+	codexDir, _ := session.CodexDir(os.Getenv)
 	home, _ := os.UserHomeDir()
 	var agyRoots []string
-	var codexDir string
 	if home != "" {
 		agyRoots = []string{
 			filepath.Join(home, ".t3", "userdata", "providers", "antigravity"),
 			filepath.Join(home, ".gemini", "antigravity-cli"),
 			filepath.Join(home, ".gemini", "antigravity"),
 		}
-		codexDir = filepath.Join(home, ".codex")
-	}
-	if v := strings.TrimSpace(os.Getenv("CODEX_HOME")); v != "" {
-		codexDir = v
 	}
 	if claudeDir == "" && len(agyRoots) == 0 && codexDir == "" {
 		return

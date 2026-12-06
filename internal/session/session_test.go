@@ -11,7 +11,7 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/config"
 )
 
-var defaults = config.ContextConfig{NudgeFrom: 250000, NudgeEvery: 50000, CompactFrom: 300000, CompactSoon: 400000}
+var defaults = config.ContextConfig{NudgeFrom: 250000, NudgeEvery: 0, CompactFrom: 350000, CompactSoon: 450000}
 
 // assistant is a transcript line of an assistant message whose context is
 // tokens, split as Claude Code records it, its id msg_<tokens>, holding
@@ -174,18 +174,16 @@ func TestHeardSaysEachCrossingOnceInOrder(t *testing.T) {
 	now := time.Now()
 	r := Reading{Harness: "claude", ID: "s", Main: true}
 	var said []string
-	for _, n := range []int{100000, 249999, 250000, 260000, 299000, 304000, 310000, 351000, 352000, 404000, 420000, 455000} {
+	for _, n := range []int{100000, 249999, 250000, 260000, 349000, 354000, 410000, 455000, 520000} {
 		r.Tokens = n
 		if l, _ := Heard(dir, defaults, r, now); l != "" {
 			said = append(said, l)
 		}
 	}
 	want := []string{
-		"bmesh: this session's context is 250k. You'll hear again every 50k.",
-		"bmesh: this session's context is 304k. Compact at your next milestone, never while exploring or investigating; about to finish the work in hand, finish it first. " + howToCompact,
-		"bmesh: this session's context is 351k. Compact at your next milestone, never while exploring or investigating; about to finish the work in hand, finish it first. " + howToCompact,
-		"bmesh: this session's context is 404k. Compact at the next safe point. " + howToCompact,
-		"bmesh: this session's context is 455k. Compact at the next safe point. " + howToCompact,
+		"bmesh: this session's context is 250k. Worth compacting only if earlier context is detached from the work ahead. Next: 350k. " + howToCompact,
+		"bmesh: this session's context is 354k. Best to compact at next milestone, not mid-investigation; finish work about to end first. " + howToCompact,
+		"bmesh: this session's context is 455k. Best to compact at next safe point. " + howToCompact,
 	}
 	if strings.Join(said, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("said:\n%s\nwant:\n%s", strings.Join(said, "\n"), strings.Join(want, "\n"))
@@ -194,8 +192,8 @@ func TestHeardSaysEachCrossingOnceInOrder(t *testing.T) {
 
 func TestHeardJumpSaysTheHighestOnce(t *testing.T) {
 	dir := t.TempDir()
-	r := Reading{Harness: "claude", ID: "s", Tokens: 420000, Main: true}
-	if l, _ := Heard(dir, defaults, r, time.Now()); !strings.Contains(l, "420k. Compact at the next safe point") {
+	r := Reading{Harness: "claude", ID: "s", Tokens: 460000, Main: true}
+	if l, _ := Heard(dir, defaults, r, time.Now()); !strings.Contains(l, "460k. Best to compact at next safe point") {
 		t.Fatalf("Heard = %q", l)
 	}
 	if l, _ := Heard(dir, defaults, r, time.Now()); l != "" {
@@ -205,14 +203,14 @@ func TestHeardJumpSaysTheHighestOnce(t *testing.T) {
 
 func TestHeardDropSaysCompactedOnceAndResets(t *testing.T) {
 	dir := t.TempDir()
-	r := Reading{Harness: "claude", ID: "s", Tokens: 405000, Main: true}
+	r := Reading{Harness: "claude", ID: "s", Tokens: 455000, Main: true}
 	Heard(dir, defaults, r, time.Now())
-	r.Tokens = 412345 // the last context bmesh read before the compaction
+	r.Tokens = 462345 // the last context bmesh read before the compaction
 	if l, _ := Heard(dir, defaults, r, time.Now()); l != "" {
-		t.Fatalf("412k: %q; want nothing", l)
+		t.Fatalf("462k: %q; want nothing", l)
 	}
 	r.Tokens = 38000
-	if l, compacted := Heard(dir, defaults, r, time.Now()); !compacted || l != "bmesh: this session compacted (412k -> 38k); "+afterCompact {
+	if l, compacted := Heard(dir, defaults, r, time.Now()); !compacted || l != "bmesh: this session compacted (462k -> 38k); "+afterCompact {
 		t.Fatalf("drop: %q, %v", l, compacted)
 	}
 	if l, _ := Heard(dir, defaults, r, time.Now()); l != "" {
@@ -224,15 +222,15 @@ func TestHeardDropSaysCompactedOnceAndResets(t *testing.T) {
 	}
 	// A drop to a lower nudge says it compacted, and the crossings past it
 	// are said again.
-	r.Tokens = 405000
+	r.Tokens = 455000
 	Heard(dir, defaults, r, time.Now())
-	r.Tokens = 310000
-	if l, compacted := Heard(dir, defaults, r, time.Now()); !compacted || !strings.Contains(l, "(405k -> 310k)") {
-		t.Fatalf("drop to 310k: %q", l)
+	r.Tokens = 355000
+	if l, compacted := Heard(dir, defaults, r, time.Now()); !compacted || !strings.Contains(l, "(455k -> 355k)") {
+		t.Fatalf("drop to 355k: %q", l)
 	}
-	r.Tokens = 352000
-	if l, _ := Heard(dir, defaults, r, time.Now()); !strings.Contains(l, "352k") {
-		t.Fatalf("after the drop to 310k: %q; want 350k said again", l)
+	r.Tokens = 460000
+	if l, _ := Heard(dir, defaults, r, time.Now()); !strings.Contains(l, "460k") {
+		t.Fatalf("after the drop to 355k: %q; want 450k said again", l)
 	}
 }
 
@@ -286,24 +284,30 @@ func TestHeardPrunesWeekOldSessions(t *testing.T) {
 }
 
 func TestLevelAndAdvice(t *testing.T) {
+	every := config.ContextConfig{NudgeFrom: 250000, NudgeEvery: 50000, CompactFrom: 350000, CompactSoon: 450000}
 	for _, tc := range []struct {
 		c      config.ContextConfig
 		tokens int
+		lead   bool
 		level  int
 		advice string
 	}{
-		{defaults, 249999, 0, ""},
-		{defaults, 299999, 250000, "You'll hear again every 50k."},
-		{defaults, 300000, 300000, "Compact at your next milestone, never while exploring or investigating; about to finish the work in hand, finish it first. " + howToCompact},
-		{defaults, 999999, 950000, "Compact at the next safe point. " + howToCompact},
-		{config.ContextConfig{NudgeFrom: 250000, CompactFrom: 320000}, 330000, 320000, "Compact at your next milestone, never while exploring or investigating; about to finish the work in hand, finish it first. " + howToCompact},
-		{config.ContextConfig{NudgeFrom: 250000, CompactFrom: 320000}, 300000, 250000, "You'll hear again at 320k."},
-		{config.ContextConfig{NudgeFrom: 250000, NudgeEvery: 50000, CompactFrom: 320000}, 325000, 320000, "Compact at your next milestone, never while exploring or investigating; about to finish the work in hand, finish it first. " + howToCompact},
-		{config.ContextConfig{NudgeFrom: 250000}, 900000, 250000, ""},
+		{defaults, 249999, false, 0, ""},
+		{defaults, 299999, false, 250000, "Worth compacting only if earlier context is detached from the work ahead. Next: 350k. " + howToCompact},
+		{defaults, 350000, false, 350000, "Best to compact at next milestone, not mid-investigation; finish work about to end first. " + howToCompact},
+		{defaults, 999999, false, 450000, "Best to compact at next safe point. " + howToCompact},
+		{every, 299999, false, 250000, "Worth compacting only if earlier context is detached from the work ahead. Next every 50k. " + howToCompact},
+		{every, 999999, false, 950000, "Best to compact at next safe point. " + howToCompact},
+		{config.ContextConfig{NudgeFrom: 250000, CompactFrom: 320000}, 330000, false, 320000, "Best to compact at next milestone, not mid-investigation; finish work about to end first. " + howToCompact},
+		{config.ContextConfig{NudgeFrom: 250000, CompactFrom: 320000}, 300000, false, 250000, "Worth compacting only if earlier context is detached from the work ahead. Next: 320k. " + howToCompact},
+		{config.ContextConfig{NudgeFrom: 250000}, 900000, false, 250000, "Worth compacting only if earlier context is detached from the work ahead. " + howToCompact},
+		{defaults, 260000, true, 250000, "Worth compacting only if earlier context is detached from the work ahead, or hand settled runs to an executor. Next: 350k. " + howToCompact},
+		{defaults, 360000, true, 350000, "Best to compact at next milestone (not mid-investigation), or hand the next run of settled work to an executor. " + howToCompact},
+		{defaults, 460000, true, 450000, "Best to compact at next safe point. " + howToCompact},
 	} {
 		level := Level(tc.c, tc.tokens)
-		if level != tc.level || Advice(tc.c, level, false, "claude") != tc.advice {
-			t.Errorf("%+v at %d: level %d, %q; want %d, %q", tc.c, tc.tokens, level, Advice(tc.c, level, false, "claude"), tc.level, tc.advice)
+		if level != tc.level || Advice(tc.c, level, tc.lead) != tc.advice {
+			t.Errorf("%+v at %d (lead=%v): level %d, %q; want %d, %q", tc.c, tc.tokens, tc.lead, level, Advice(tc.c, level, tc.lead), tc.level, tc.advice)
 		}
 	}
 }
@@ -335,22 +339,22 @@ func TestALeadsMarkOutlivesCompactionAndLevels(t *testing.T) {
 		}
 	}
 	r := Reading{Harness: "claude", ID: "l", Tokens: 260000, Main: true}
-	if l, _ := Heard(dir, defaults, r, time.Now()); l != "bmesh: this session's context is 260k. You'll hear again every 50k." {
+	if l, _ := Heard(dir, defaults, r, time.Now()); !strings.Contains(l, "260k.") || !strings.Contains(l, "hand settled runs to an executor") {
 		t.Fatalf("below compact_from: %q", l)
 	}
-	r.Tokens = 304000
-	if l, _ := Heard(dir, defaults, r, time.Now()); l != "bmesh: this session's context is 304k. "+leadAdvice {
+	r.Tokens = 354000
+	if l, _ := Heard(dir, defaults, r, time.Now()); !strings.Contains(l, "354k.") || !strings.Contains(l, "Best to compact at next milestone") || !strings.Contains(l, "hand the next run of settled work to an executor") {
 		t.Fatalf("from compact_from: %q", l)
 	}
 	r.Tokens = 38000
 	if _, compacted := Heard(dir, defaults, r, time.Now()); !compacted || !IsLead(dir, "l") {
 		t.Fatalf("compaction: compacted %v, lead %v", compacted, IsLead(dir, "l"))
 	}
-	r.Tokens = 412000
-	if l, _ := Heard(dir, defaults, r, time.Now()); l != "bmesh: this session's context is 412k. "+leadAdvice {
+	r.Tokens = 462000
+	if l, _ := Heard(dir, defaults, r, time.Now()); !strings.Contains(l, "462k.") || !strings.Contains(l, "Best to compact at next safe point.") {
 		t.Fatalf("from compact_soon after a compaction: %q", l)
 	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "context", "l")); string(b) != "400000 412000 lead\n" {
+	if b, _ := os.ReadFile(filepath.Join(dir, "context", "l")); string(b) != "450000 462000 lead\n" {
 		t.Fatalf("state file = %q", b)
 	}
 	if err := MarkLead(dir, "../x"); err == nil {
@@ -553,14 +557,173 @@ func TestMeasurePrefersNewerWhenBothHarnessesSet(t *testing.T) {
 	}
 }
 
-func TestAdviceByHarness(t *testing.T) {
-	if got := Advice(defaults, 300000, false, "antigravity"); !strings.Contains(got, howToCompactAgy) || strings.Contains(got, "and `Resume:") {
-		t.Fatalf("antigravity advice = %q; want one-message compact-and-continue instruction", got)
+func codexMeta(id, sessionID, sourceJSON string) string {
+	return fmt.Sprintf(`{"timestamp":"2026-12-06T01:00:00Z","type":"session_meta","payload":{"id":%q,"session_id":%q,"source":%s}}`, id, sessionID, sourceJSON)
+}
+
+func codexTokenCount(tokens, window int) string {
+	return fmt.Sprintf(`{"timestamp":"2026-12-06T01:01:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d,"cached_input_tokens":%d,"output_tokens":200},"model_context_window":%d}}}`,
+		tokens, tokens/2, window)
+}
+
+func codexTranscript(t *testing.T, id string, lines ...string) func(string) string {
+	t.Helper()
+	dir := t.TempDir()
+	p := filepath.Join(dir, "sessions", "2026", "12", "06", "rollout-2026-12-06T01-00-00-"+id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if got := Advice(defaults, 400000, false, "claude"); !strings.Contains(got, howToCompact) || strings.Contains(got, "mesh-status") {
-		t.Fatalf("claude advice = %q; want claude two-message instruction using bmesh status", got)
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if got := Advice(defaults, 400000, true, "antigravity"); got != leadAdvice {
-		t.Fatalf("antigravity lead advice = %q; want %q", got, leadAdvice)
+	return func(k string) string {
+		return map[string]string{"CODEX_THREAD_ID": id, "CODEX_HOME": dir}[k]
+	}
+}
+
+func TestMeasureCodexReadsTokensWindowAndSubagents(t *testing.T) {
+	id := "01a12e2e-4fbc-7691"
+	getenv := codexTranscript(t, id,
+		codexMeta(id, id, `"vscode"`),
+		codexTokenCount(40000, 475000),
+		codexTokenCount(125000, 475000),
+	)
+	r, ok := Measure(getenv)
+	if !ok || r.Harness != "codex" || r.ID != id || r.Tokens != 125000 || r.Window != 475000 || !r.Main {
+		t.Fatalf("Measure codex = %+v, %v", r, ok)
+	}
+
+	// Compacted since last token_count measures nothing until a newer token_count arrives.
+	compacted := codexTranscript(t, "c-comp",
+		codexMeta("c-comp", "c-comp", `"cli"`),
+		codexTokenCount(200000, 475000),
+		`{"type":"compacted","payload":{}}`,
+	)
+	if r, ok := Measure(compacted); ok {
+		t.Fatalf("compacted codex = %+v; want nothing", r)
+	}
+
+	// Subagent rollout (both by source object and by id != session_id) has Main = false.
+	sub := codexTranscript(t, "c-sub",
+		codexMeta("c-sub", id, `{"subagent":{"thread_spawn":{"parent_thread_id":"`+id+`"}}}`),
+		codexTokenCount(125000, 475000),
+	)
+	if r, ok := Measure(sub); !ok || r.Main {
+		t.Fatalf("codex subagent = %+v, %v; want main=false", r, ok)
+	}
+
+	// Large session_meta (> 32KB base_instructions) still detects subagent.
+	bigMeta := fmt.Sprintf(`{"type":"session_meta","payload":{"id":"big-sub","session_id":"root","source":{"subagent":{}},"base_instructions":{"text":"%s"}}}`, strings.Repeat("x", 40000))
+	if r, ok := Measure(codexTranscript(t, "big-sub", bigMeta, codexTokenCount(125000, 475000))); !ok || r.Main {
+		t.Fatalf("large session_meta subagent = %+v, %v; want main=false", r, ok)
+	}
+}
+
+func TestWindowScalingAndFormat(t *testing.T) {
+	scaled := Thresholds(defaults, 475000)
+	if scaled.NudgeFrom != 118750 || scaled.CompactFrom != 166250 || scaled.CompactSoon != 213750 {
+		t.Fatalf("Thresholds(475k) = %+v", scaled)
+	}
+	dir := t.TempDir()
+	r := Reading{Harness: "codex", ID: "cx", Tokens: 120000, Window: 475000, Main: true}
+	l, _ := Heard(dir, defaults, r, time.Now())
+	if !strings.Contains(l, "120k/475k.") || !strings.Contains(l, "Next: 166k.") {
+		t.Fatalf("codex 120k/475k nudge = %q", l)
+	}
+	r.Tokens = 170000
+	l, _ = Heard(dir, defaults, r, time.Now())
+	if !strings.Contains(l, "170k/475k.") || !strings.Contains(l, "Best to compact at next milestone") {
+		t.Fatalf("codex 170k/475k nudge = %q", l)
+	}
+}
+
+func TestCompactMessagesByHarness(t *testing.T) {
+	// Antigravity: one message combining keep + resume; bare /compact on pause.
+	got := CompactMessages("antigravity", "cache/state.md", "keep bug #3", false, true)
+	if len(got) != 1 || got[0] != "/compact keep bug #3 Then: Read cache/state.md, run bmesh node inbox, and continue from its Next." {
+		t.Fatalf("antigravity compact = %#v", got)
+	}
+	if got := CompactMessages("antigravity", "cache/state.md", "keep bug #3", true, true); len(got) != 1 || got[0] != "/compact" {
+		t.Fatalf("antigravity pause = %#v; want bare /compact", got)
+	}
+	// Claude: two messages, keep on first; non-node resumes with bmesh status.
+	got = CompactMessages("claude", "cache/state.md", "keep bug #3", false, false)
+	if len(got) != 2 || got[0] != "/compact keep bug #3" || got[1] != "Read cache/state.md, run bmesh status, and continue from its Next." {
+		t.Fatalf("claude compact = %#v", got)
+	}
+	if got := CompactMessages("claude", "cache/state.md", "keep bug #3", true, false); len(got) != 1 || got[0] != "/compact keep bug #3" {
+		t.Fatalf("claude pause = %#v", got)
+	}
+	// Codex: two messages, bare /compact first (no keep arg).
+	got = CompactMessages("codex", "cache/state.md", "ignored", false, true)
+	if len(got) != 2 || got[0] != "/compact" || got[1] != "Read cache/state.md, run bmesh node inbox, and continue from its Next." {
+		t.Fatalf("codex compact = %#v", got)
+	}
+}
+
+func TestMeasureSessionAndCheckCommit(t *testing.T) {
+	// Idle Claude transcript (all tool calls answered, so Measure has Main=false)
+	// is still readable by MeasureSession for daemon between-turn checks.
+	getenv := transcript(t, "idle-1", assistant(360000), result(360000))
+	if r, ok := Measure(getenv); !ok || r.Main {
+		t.Fatalf("Measure idle = %+v, %v; want Main=false", r, ok)
+	}
+	r, sig, ok := MeasureSession(getenv, "claude", "idle-1", FileSig{})
+	if !ok || !r.Main || r.Tokens != 360000 || sig.Size == 0 {
+		t.Fatalf("MeasureSession = %+v, %+v, %v", r, sig, ok)
+	}
+	// Passing the same FileSig skips re-reading the unchanged file.
+	if _, _, ok := MeasureSession(getenv, "claude", "idle-1", sig); ok {
+		t.Fatal("MeasureSession re-read unchanged file")
+	}
+
+	// Check without Commit does not mutate state; sayCompaction=false resets silently.
+	dir := t.TempDir()
+	p := Check(dir, defaults, r, false)
+	if !p.Changed() || !strings.Contains(p.Line, "360k.") || p.Level != 350000 {
+		t.Fatalf("Check before commit = %+v", p)
+	}
+	// Concurrent MarkLead while send is in flight is preserved by Commit.
+	if err := MarkLead(dir, "idle-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Commit(dir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !IsLead(dir, "idle-1") {
+		t.Fatal("Commit clobbered concurrent MarkLead")
+	}
+	if p3 := Check(dir, defaults, r, false); p3.Line != "" {
+		t.Fatalf("after commit = %+v; want no repeat", p3)
+	}
+
+	// Concurrent compaction reset while send is in flight is not overwritten backward by Commit.
+	r460 := Reading{Harness: "claude", ID: "idle-1", Tokens: 460000, Main: true}
+	p460 := Check(dir, defaults, r460, false)
+	if !strings.Contains(p460.Line, "460k.") {
+		t.Fatalf("p460 = %+v", p460)
+	}
+	// Meanwhile CLI sees compaction down to 40k.
+	r40 := Reading{Harness: "claude", ID: "idle-1", Tokens: 40000, Main: true}
+	if _, compacted := Heard(dir, defaults, r40, time.Now()); !compacted {
+		t.Fatal("expected CLI compaction drop")
+	}
+	// Stale p460.Commit must NOT overwrite the 40k compaction reset back to 450k.
+	if err := p460.Commit(dir, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	r260 := Reading{Harness: "claude", ID: "idle-1", Tokens: 260000, Main: true}
+	if again := Check(dir, defaults, r260, false); !strings.Contains(again.Line, "260k.") {
+		t.Fatalf("stale Commit overwrote compaction reset: %+v", again)
+	}
+
+	// DetectMainSession finds a Codex rollout before its first token_count, and rejects subagents.
+	codexNoUsage := codexTranscript(t, "cx-new", codexMeta("cx-new", "cx-new", `"vscode"`))
+	if h, id, ok := DetectMainSession(codexNoUsage); !ok || h != "codex" || id != "cx-new" {
+		t.Fatalf("DetectMainSession(codex no usage) = %q, %q, %v", h, id, ok)
+	}
+	codexSub := codexTranscript(t, "cx-sub", codexMeta("cx-sub", "cx-root", `{"subagent":{}}`))
+	if h, id, ok := DetectMainSession(codexSub); ok {
+		t.Fatalf("DetectMainSession(codex subagent) = %q, %q, %v; want false", h, id, ok)
 	}
 }

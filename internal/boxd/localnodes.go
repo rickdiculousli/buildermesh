@@ -29,6 +29,7 @@ type LocalNode struct {
 	RunnerKind   string    `json:"runner_kind"`
 	RunnerThread string    `json:"runner_thread"`
 	Session      string    `json:"session,omitempty"`    // the harness session id `started` ran from
+	Harness      string    `json:"harness,omitempty"`    // "claude", "antigravity" or "codex"
 	TokenPath    string    `json:"token_path,omitempty"` // the session's BMESH_TOKEN file
 	CreatedAt    time.Time `json:"created_at"`
 }

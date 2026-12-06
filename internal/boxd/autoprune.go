@@ -107,6 +107,8 @@ func (d *Daemon) sessionLive(ctx context.Context, ln LocalNode) bool {
 func (d *Daemon) forgetSession(ln LocalNode) {
 	d.mu.Lock()
 	delete(d.woken, ln.Path)
+	delete(d.ctxAt, ln.Path)
+	delete(d.ctxSig, ln.Path)
 	d.mu.Unlock()
 	if f, ok := d.cfg.Runner.(runner.Forgetter); ok && ln.RunnerThread != "" {
 		f.Forget(ln.RunnerThread)

@@ -1,7 +1,8 @@
 // Package session measures the context of the agent session a bmesh
-// command runs in, from what its harness records, and keeps which nudge
-// the session last heard (094). A harness bmesh can't read, or a record it
-// doesn't recognise, measures nothing: the reader is silent, never wrong.
+// command runs in (or a local node's session in the daemon), from what its
+// harness records, and keeps which nudge the session last heard (094).
+// A harness bmesh can't read, or a record it doesn't recognise, measures
+// nothing: the reader is silent, never wrong.
 package session
 
 import (
@@ -19,20 +20,33 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/config"
 )
 
+// ReferenceWindow is the context window (1M tokens) that [context] thresholds
+// are written for. When a harness reports a different window, thresholds scale
+// proportionally.
+const ReferenceWindow = 1_000_000
+
 // Reading is a session's context as its harness last recorded it.
 type Reading struct {
-	Harness string // "claude" or "antigravity"
+	Harness string // "claude", "antigravity" or "codex"
 	ID      string // the harness's session id
 	Tokens  int    // the newest model call's input: the context it read
+	Window  int    // the model's context window when reported by the harness (0 = unknown)
 	// Main is that the command runs on the session's own thread, not a
 	// subagent's: only then is the session told anything or its state
 	// changed.
 	Main bool
 }
 
-// Short is the session id's first eight characters, as `bmesh context`
+// Short is the session id's first eight characters, as `bmesh node context`
 // prints it.
 func (r Reading) Short() string { return r.ID[:min(8, len(r.ID))] }
+
+// FileSig identifies a transcript's last-seen size and mtime so a daemon poll
+// skips re-reading an unchanged file.
+type FileSig struct {
+	Size    int64
+	ModTime time.Time
+}
 
 // sessionID is what a session id may be before it goes into a path.
 var sessionID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -44,6 +58,11 @@ func claudeID(getenv func(string) string) (string, bool) {
 
 func agyID(getenv func(string) string) (string, bool) {
 	id := getenv("ANTIGRAVITY_CONVERSATION_ID")
+	return id, sessionID.MatchString(id)
+}
+
+func codexID(getenv func(string) string) (string, bool) {
+	id := getenv("CODEX_THREAD_ID")
 	return id, sessionID.MatchString(id)
 }
 
@@ -60,10 +79,23 @@ func ClaudeDir(getenv func(string) string) (string, bool) {
 	return filepath.Join(home, ".claude"), true
 }
 
+// CodexDir is Codex's home dir, whose sessions/ hold its rollouts:
+// CODEX_HOME, else ~/.codex; false with no home.
+func CodexDir(getenv func(string) string) (string, bool) {
+	if dir := getenv("CODEX_HOME"); dir != "" {
+		return dir, true
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", false
+	}
+	return filepath.Join(home, ".codex"), true
+}
+
 // Measure reads the context of the session this process runs in: Claude
-// Code's (CLAUDE_CODE_SESSION_ID) or Antigravity's
-// (ANTIGRAVITY_CONVERSATION_ID). getenv is os.Getenv. False when no
-// harness names a session it can read.
+// Code's (CLAUDE_CODE_SESSION_ID), Antigravity's
+// (ANTIGRAVITY_CONVERSATION_ID), or Codex's (CODEX_THREAD_ID). getenv is
+// os.Getenv. False when no harness names a session it can read.
 func Measure(getenv func(string) string) (Reading, bool) {
 	var best Reading
 	var bestMod time.Time
@@ -74,39 +106,172 @@ func Measure(getenv func(string) string) (Reading, bool) {
 		}
 	}
 	if id, ok := claudeID(getenv); ok {
-		if path, mod, ok := claudeTranscriptMod(getenv, id); ok {
+		if path, mod, _, ok := claudeTranscriptMod(getenv, id); ok {
 			if t, ok := claudeTail(path); ok {
-				consider(Reading{Harness: "claude", ID: id, Tokens: t.tokens, Main: t.main}, mod)
+				consider(Reading{Harness: "claude", ID: id, Tokens: t.tokens, Window: t.window, Main: t.main}, mod)
 			}
 		}
 	}
 	if id, ok := agyID(getenv); ok {
-		if path, mod, ok := agyTranscriptMod(getenv, id); ok {
+		if path, mod, _, ok := agyTranscriptMod(getenv, id); ok {
 			if t, ok := agyTail(path); ok {
-				consider(Reading{Harness: "antigravity", ID: id, Tokens: t.tokens, Main: t.main}, mod)
+				consider(Reading{Harness: "antigravity", ID: id, Tokens: t.tokens, Window: t.window, Main: t.main}, mod)
+			}
+		}
+	}
+	if id, ok := codexID(getenv); ok {
+		if path, mod, _, ok := codexTranscriptMod(getenv, id); ok {
+			if t, ok := codexTail(path); ok {
+				consider(Reading{Harness: "codex", ID: id, Tokens: t.tokens, Window: t.window, Main: t.main}, mod)
 			}
 		}
 	}
 	return best, found
 }
 
-// claudeTranscriptMod is <dir>/projects/*/<id>.jsonl and its ModTime,
+// DetectMainSession identifies the active top-level session's harness and
+// session id from the environment, preferring the newest transcript when
+// several harness vars are set and rejecting any transcript marked as a
+// subagent (or off-main). Works even before a transcript has its first usage
+// record (e.g. a Codex lead's initial `bmesh node event started`).
+func DetectMainSession(getenv func(string) string) (harness, id string, ok bool) {
+	type cand struct {
+		harness, id, path string
+		mod               time.Time
+		hasFile           bool
+	}
+	var cands []cand
+	check := func(h string, idFn func(func(string) string) (string, bool), modFn func(func(string) string, string) (string, time.Time, int64, bool)) {
+		if sid, valid := idFn(getenv); valid {
+			p, mod, _, found := modFn(getenv, sid)
+			if found {
+				switch h {
+				case "antigravity":
+					if agyIsSubagent(p) {
+						return
+					}
+				case "codex":
+					if codexIsSubagent(p) {
+						return
+					}
+				case "claude":
+					if t, ok := claudeTail(p); ok && !t.main {
+						return
+					}
+				}
+			}
+			cands = append(cands, cand{harness: h, id: sid, path: p, mod: mod, hasFile: found})
+		}
+	}
+	check("antigravity", agyID, agyTranscriptMod)
+	check("codex", codexID, codexTranscriptMod)
+	check("claude", claudeID, claudeTranscriptMod)
+	if len(cands) == 0 {
+		return "", "", false
+	}
+	best := cands[0]
+	for _, c := range cands[1:] {
+		if c.hasFile && (!best.hasFile || c.mod.After(best.mod)) {
+			best = c
+		}
+	}
+	return best.harness, best.id, true
+}
+
+// transcriptSig locates the transcript for (harness, id) — searching all
+// harnesses when harness is "" — and returns its resolved harness, path, and
+// FileSig so callers can skip re-reading unchanged files.
+func transcriptSig(getenv func(string) string, harness, id string) (resolvedHarness, path string, sig FileSig, ok bool) {
+	if !sessionID.MatchString(id) {
+		return "", "", FileSig{}, false
+	}
+	type finder struct {
+		name string
+		fn   func(func(string) string, string) (string, time.Time, int64, bool)
+	}
+	all := []finder{
+		{"claude", claudeTranscriptMod},
+		{"antigravity", agyTranscriptMod},
+		{"codex", codexTranscriptMod},
+	}
+	for _, f := range all {
+		if harness != "" && harness != f.name {
+			continue
+		}
+		if p, mod, sz, found := f.fn(getenv, id); found {
+			if !ok || mod.After(sig.ModTime) {
+				resolvedHarness, path, sig, ok = f.name, p, FileSig{Size: sz, ModTime: mod}, true
+			}
+		}
+	}
+	return resolvedHarness, path, sig, ok
+}
+
+// MeasureSession reads the newest context of a recorded top-level session
+// (used by the daemon between turns, when no tool call is in flight). When
+// prev is non-zero and matches the transcript's current FileSig, it returns
+// ok == false without opening or reading the file. Main is true because
+// recorded node sessions come from top-level main threads, and each scanner
+// skips sidechain/subagent records.
+func MeasureSession(getenv func(string) string, harness, id string, prev FileSig) (Reading, FileSig, bool) {
+	h, path, sig, ok := transcriptSig(getenv, harness, id)
+	if !ok {
+		return Reading{}, FileSig{}, false
+	}
+	if prev != (FileSig{}) && sig == prev {
+		return Reading{}, sig, false
+	}
+	var t tail
+	switch h {
+	case "claude":
+		t, ok = claudeTail(path)
+	case "antigravity":
+		t, ok = readTail(path, scanAgy)
+		if ok && agyIsSubagent(path) {
+			return Reading{}, sig, false
+		}
+	case "codex":
+		t, ok = codexTail(path)
+		if ok && !t.main {
+			return Reading{}, sig, false
+		}
+	default:
+		return Reading{}, FileSig{}, false
+	}
+	if !ok {
+		return Reading{}, sig, false
+	}
+	return Reading{Harness: h, ID: id, Tokens: t.tokens, Window: t.window, Main: true}, sig, true
+}
+
+// claudeTranscriptMod is <dir>/projects/*/<id>.jsonl and its ModTime and size,
 // the newest when two project dirs hold one.
-func claudeTranscriptMod(getenv func(string) string, id string) (string, time.Time, bool) {
+func claudeTranscriptMod(getenv func(string) string, id string) (string, time.Time, int64, bool) {
 	dir, ok := ClaudeDir(getenv)
 	if !sessionID.MatchString(id) || !ok {
-		return "", time.Time{}, false
+		return "", time.Time{}, 0, false
 	}
 	matches, _ := filepath.Glob(filepath.Join(dir, "projects", "*", id+".jsonl"))
 	return newestFile(matches)
 }
 
+// codexTranscriptMod is <dir>/sessions/*/*/*/rollout-*-<id>.jsonl and its
+// ModTime and size, the newest when several exist.
+func codexTranscriptMod(getenv func(string) string, id string) (string, time.Time, int64, bool) {
+	dir, ok := CodexDir(getenv)
+	if !sessionID.MatchString(id) || !ok {
+		return "", time.Time{}, 0, false
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "sessions", "*", "*", "*", "rollout-*-"+id+".jsonl"))
+	return newestFile(matches)
+}
+
 // agyTranscriptMod is Antigravity conversation id's transcript.jsonl and
-// its ModTime, under ANTIGRAVITY_APP_DATA_DIR when set, else GEMINI_HOME
-// or the default Antigravity locations under $HOME.
-func agyTranscriptMod(getenv func(string) string, id string) (string, time.Time, bool) {
+// its ModTime and size, under ANTIGRAVITY_APP_DATA_DIR when set, else
+// GEMINI_HOME or the default Antigravity locations under $HOME.
+func agyTranscriptMod(getenv func(string) string, id string) (string, time.Time, int64, bool) {
 	if !sessionID.MatchString(id) {
-		return "", time.Time{}, false
+		return "", time.Time{}, 0, false
 	}
 	sub := filepath.Join("brain", id, ".system_generated", "logs", "transcript.jsonl")
 	if dir := getenv("ANTIGRAVITY_APP_DATA_DIR"); dir != "" {
@@ -131,30 +296,33 @@ func agyTranscriptMod(getenv func(string) string, id string) (string, time.Time,
 	return newestFile(paths)
 }
 
-func newestFile(paths []string) (string, time.Time, bool) {
+func newestFile(paths []string) (string, time.Time, int64, bool) {
 	var best string
 	var at time.Time
+	var size int64
 	for _, m := range paths {
 		if st, err := os.Stat(m); err == nil && st.Mode().IsRegular() && (best == "" || st.ModTime().After(at)) {
-			best, at = m, st.ModTime()
+			best, at, size = m, st.ModTime(), st.Size()
 		}
 	}
-	return best, at, best != ""
+	return best, at, size, best != ""
 }
 
 // Tail windows: the reader starts with the last tailFirst bytes and widens
 // fourfold while it finds nothing, up to tailMax; never the whole of a
 // long transcript.
 const (
-	tailFirst = 64 << 10
-	tailMax   = 16 << 20
-	headMax   = 32 << 10
+	tailFirst    = 64 << 10
+	tailMax      = 16 << 20
+	headMax      = 32 << 10
+	codexHeadMax = 128 << 10
 )
 
 // tail is what the end of a transcript says.
 type tail struct {
 	tokens int  // the newest assistant message's context
-	main   bool // the session's own thread is in a tool call
+	window int  // model context window when reported by the harness
+	main   bool // the session's own thread is in a tool call (or is a top-level Codex thread)
 }
 
 // readTail reads the end of path in widening windows up to tailMax until
@@ -209,6 +377,124 @@ func agyTail(path string) (tail, bool) {
 		t.main = false
 	}
 	return t, true
+}
+
+// codexTail reads the end of a Codex rollout (see scanCodex) and clears main
+// when session_meta marks the rollout as a subagent.
+func codexTail(path string) (tail, bool) {
+	t, ok := readTail(path, scanCodex)
+	if !ok {
+		return tail{}, false
+	}
+	if t.main && codexIsSubagent(path) {
+		t.main = false
+	}
+	return t, true
+}
+
+type codexRecord struct {
+	Type    string          `json:"type"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+// scanCodex reads buf's lines from the last. It is found at the newest
+// token_count event_msg whose last_token_usage.input_tokens > 0 (which
+// includes cached input tokens in OpenAI/Codex), also capturing
+// model_context_window when present. A compacted record newer than that is
+// found, not ok.
+func scanCodex(buf []byte) (t tail, found, ok bool) {
+	for len(buf) > 0 {
+		var line []byte
+		if i := bytes.LastIndexByte(bytes.TrimRight(buf, "\n"), '\n'); i >= 0 {
+			line, buf = buf[i+1:], buf[:i]
+		} else {
+			line, buf = buf, nil
+		}
+		if !bytes.Contains(line, []byte(`"type"`)) {
+			continue
+		}
+		var r codexRecord
+		if json.Unmarshal(line, &r) != nil {
+			continue
+		}
+		switch r.Type {
+		case "compacted":
+			return tail{}, true, false
+		case "event_msg":
+			var ev struct {
+				Type string `json:"type"`
+				Info *struct {
+					ModelContextWindow int `json:"model_context_window"`
+					Last               *struct {
+						InputTokens int `json:"input_tokens"`
+					} `json:"last_token_usage"`
+				} `json:"info"`
+			}
+			if json.Unmarshal(r.Payload, &ev) != nil || ev.Type != "token_count" || ev.Info == nil || ev.Info.Last == nil {
+				continue
+			}
+			if ev.Info.Last.InputTokens > 0 {
+				return tail{
+					tokens: ev.Info.Last.InputTokens,
+					window: ev.Info.ModelContextWindow,
+					main:   true,
+				}, true, true
+			}
+		}
+	}
+	return tail{}, false, false
+}
+
+// codexIsSubagent reports whether a Codex rollout's session_meta marks it as
+// a subagent (its source is a subagent object or its id differs from the root
+// session_id). Each Codex subagent gets its own CODEX_THREAD_ID and rollout.
+func codexIsSubagent(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, codexHeadMax)
+	n, err := f.Read(buf)
+	if err != nil && err != io.EOF {
+		return false
+	}
+	buf = buf[:n]
+	for len(buf) > 0 {
+		var line []byte
+		truncated := false
+		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
+			line, buf = buf[:i], buf[i+1:]
+		} else {
+			line, buf, truncated = buf, nil, n == codexHeadMax
+		}
+		if !bytes.Contains(line, []byte(`"session_meta"`)) {
+			continue
+		}
+		var meta struct {
+			Type    string `json:"type"`
+			Payload struct {
+				ID        string          `json:"id"`
+				SessionID string          `json:"session_id"`
+				Source    json.RawMessage `json:"source"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(line, &meta) != nil {
+			if truncated && bytes.Contains(line, []byte(`"source":{"subagent"`)) {
+				return true
+			}
+			continue
+		}
+		if meta.Type != "session_meta" {
+			continue
+		}
+		if meta.Payload.SessionID != "" && meta.Payload.ID != "" && meta.Payload.SessionID != meta.Payload.ID {
+			return true
+		}
+		src := bytes.TrimSpace(meta.Payload.Source)
+		return len(src) > 0 && src[0] == '{' && bytes.Contains(src, []byte(`"subagent"`))
+	}
+	return false
 }
 
 type agyRecord struct {
@@ -436,6 +722,26 @@ func scan(buf []byte) (t tail, found, ok bool) {
 	return t, true, true
 }
 
+// Thresholds returns c scaled proportionally to window when window > 0 and
+// differs from ReferenceWindow (1M tokens).
+func Thresholds(c config.ContextConfig, window int) config.ContextConfig {
+	if window <= 0 || window == ReferenceWindow {
+		return c
+	}
+	scale := func(n int) int {
+		if n <= 0 {
+			return 0
+		}
+		return int(int64(n) * int64(window) / ReferenceWindow)
+	}
+	return config.ContextConfig{
+		NudgeFrom:   scale(c.NudgeFrom),
+		NudgeEvery:  scale(c.NudgeEvery),
+		CompactFrom: scale(c.CompactFrom),
+		CompactSoon: scale(c.CompactSoon),
+	}
+}
+
 // Level is the highest nudge at or below tokens: nudge_from, every
 // nudge_every past it, compact_from and compact_soon; 0 below nudge_from
 // or with nudge_from 0.
@@ -455,59 +761,104 @@ func Level(c config.ContextConfig, tokens int) int {
 	return level
 }
 
-// howToCompact is how a Claude Code session compacts, said with the advice
-// to (100): the state file, then the two queued messages (the /compact alone
-// when the operator asked for a pause), and its effort left alone until the
-// compaction has run, since a change before it rereads the whole long
-// context with a cache miss.
-const howToCompact = "To compact: update your state file (the plan, the order, the ids in flight, what's next, open questions, lessons; in the repo's gitignored scratch dir or elsewhere that outlives the session, never a temp dir or a commit); then, where your harness lets a session queue into its own thread (T3 Code's t3_thread_send, mode queue), queue in one step `/compact <what to keep, naming the state file>` and `Resume: read <state file>, run bmesh status, and carry on from its Next.`, or the /compact alone when the operator asked you to pause; elsewhere ask the operator to type /compact, then to resume you. Leave your effort as it is until the compaction has run."
-
-// howToCompactAgy is how an Antigravity session compacts: Antigravity's
-// `/compact <message>` summarizes and continues in the same turn, while bare
-// `/compact` compacts and stops.
-const howToCompactAgy = "To compact: update your state file (the plan, the order, the ids in flight, what's next, open questions, lessons; in the repo's gitignored scratch dir or elsewhere that outlives the session, never a temp dir or a commit); then, where your harness lets a session queue into its own thread (T3 Code's t3_thread_send, mode queue), queue `/compact <what to keep, naming the state file>. Read <state file>, run bmesh status, and carry on from its Next.` (which compacts and continues in one turn), or bare `/compact` when the operator asked you to pause; elsewhere ask the operator to run `/compact` with that resume instruction. Leave your effort as it is until the compaction has run."
-
-func compactHow(harness string) string {
-	if harness == "antigravity" {
-		return howToCompactAgy
-	}
-	return howToCompact
-}
+// howToCompact tells any session (across Claude Code, Antigravity and Codex)
+// how to run a compaction through bmesh, which formats the harness-specific
+// messages itself.
+const howToCompact = "To compact: update your state file (outside git/temp), then run `bmesh node context compact --state-file <path>`."
 
 // afterCompact is what a session does first once it compacted: read its
-// state file, then set its effort for what is next.
-const afterCompact = "read your state file before going on, and set your effort for the work ahead now, where your harness lets a session set its own (T3 Code's t3_thread_configure): high to design, medium to run settled work."
-
-// leadAdvice is what a lead's session is told from compact_from (111): its
-// skill hands work off rather than compacting.
-const leadAdvice = "A lead never compacts: hand your next run of settled work to an executor, and retire at done."
+// state file, then adjust its effort or thought level for what is next.
+const afterCompact = "read your state file before going on, and adjust your effort or thought level if your harness supports it (high to design, medium for settled work)."
 
 // Advice is what a session at level is told to do; "" below nudge_from.
-// lead is that the session is a lead's (MarkLead); harness selects
-// harness-specific compact instructions ("antigravity" vs default Claude).
-func Advice(c config.ContextConfig, level int, lead bool, harness string) string {
+// lead is that the session is a lead's (MarkLead): leads can compact at
+// milestones or hand settled runs off to an executor.
+func Advice(c config.ContextConfig, level int, lead bool) string {
 	switch {
 	case level <= 0:
 		return ""
-	case lead && (c.CompactFrom > 0 && level >= c.CompactFrom || c.CompactSoon > 0 && level >= c.CompactSoon):
-		return leadAdvice
 	case c.CompactSoon > 0 && level >= c.CompactSoon:
-		return "Compact at the next safe point. " + compactHow(harness)
+		return "Best to compact at next safe point. " + howToCompact
 	case c.CompactFrom > 0 && level >= c.CompactFrom:
-		return "Compact at your next milestone, never while exploring or investigating; about to finish the work in hand, finish it first. " + compactHow(harness)
-	case c.NudgeEvery > 0:
-		return "You'll hear again every " + K(c.NudgeEvery) + "."
+		if lead {
+			return "Best to compact at next milestone (not mid-investigation), or hand the next run of settled work to an executor. " + howToCompact
+		}
+		return "Best to compact at next milestone, not mid-investigation; finish work about to end first. " + howToCompact
 	}
-	for _, t := range []int{c.CompactFrom, c.CompactSoon} {
-		if t > level {
-			return "You'll hear again at " + K(t) + "."
+	next := ""
+	if c.NudgeEvery > 0 {
+		next = " Next every " + K(c.NudgeEvery) + "."
+	} else {
+		ahead := 0
+		for _, t := range []int{c.CompactFrom, c.CompactSoon} {
+			if t > level && (ahead == 0 || t < ahead) {
+				ahead = t
+			}
+		}
+		if ahead > 0 {
+			next = " Next: " + K(ahead) + "."
 		}
 	}
-	return ""
+	if lead {
+		return "Worth compacting only if earlier context is detached from the work ahead, or hand settled runs to an executor." + next + " " + howToCompact
+	}
+	return "Worth compacting only if earlier context is detached from the work ahead." + next + " " + howToCompact
+}
+
+// CompactMessages returns the message(s) a harness needs to compact and (when
+// !pause) resume. Antigravity's `/compact <text>` compacts and continues in
+// one turn while bare `/compact` stops; Codex's `/compact` takes no keep
+// text and needs a second resume message; Claude Code takes `/compact [keep]`
+// followed by a second resume message.
+func CompactMessages(harness, stateFile, keep string, pause, isNode bool) []string {
+	keep = strings.TrimSpace(keep)
+	stateFile = strings.TrimSpace(stateFile)
+	resume := "Continue the work in hand."
+	if stateFile != "" {
+		checkCmd := "bmesh status"
+		if isNode {
+			checkCmd = "bmesh node inbox"
+		}
+		resume = fmt.Sprintf("Read %s, run %s, and continue from its Next.", stateFile, checkCmd)
+	}
+	switch harness {
+	case "antigravity":
+		if pause {
+			return []string{"/compact"}
+		}
+		parts := []string{"/compact"}
+		if keep != "" {
+			parts = append(parts, keep)
+		}
+		parts = append(parts, "Then: "+resume)
+		return []string{strings.Join(parts, " ")}
+	case "codex":
+		if pause {
+			return []string{"/compact"}
+		}
+		return []string{"/compact", resume}
+	default:
+		first := "/compact"
+		if keep != "" {
+			first += " " + keep
+		}
+		if pause {
+			return []string{first}
+		}
+		return []string{first, resume}
+	}
 }
 
 // K writes tokens in whole thousands, rounded down: 312456 is 312k.
 func K(tokens int) string { return strconv.Itoa(tokens/1000) + "k" }
+
+// FormatTokens writes tokens as `<N>k/<W>k` when window > 0, else `<N>k`.
+func FormatTokens(tokens, window int) string {
+	if window > 0 {
+		return K(tokens) + "/" + K(window)
+	}
+	return K(tokens)
+}
 
 // keep is how long a session's nudge state outlives its last change.
 const keep = 7 * 24 * time.Hour
@@ -546,12 +897,25 @@ func writeState(p string, s state) error {
 	return writeAtomic(p, []byte(line+"\n"))
 }
 
-// MarkLead marks session id's state, under state dir dir, as a lead's, so
-// its advice from compact_from is to hand off (111); a no-op when marked.
+func lockContextDir(dir string) (func(), error) {
+	d := filepath.Join(dir, "context")
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		return nil, err
+	}
+	return lockFile(filepath.Join(d, ".lock"))
+}
+
+// MarkLead marks session id's state, under state dir dir, as a lead's; a
+// no-op when already marked.
 func MarkLead(dir, id string) error {
 	if !sessionID.MatchString(id) {
 		return fmt.Errorf("session id %q isn't fit for a path", id)
 	}
+	unlock, err := lockContextDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	p := filepath.Join(dir, "context", id)
 	s := readState(p)
 	if s.lead {
@@ -567,37 +931,118 @@ func IsLead(dir, id string) bool {
 	return sessionID.MatchString(id) && readState(filepath.Join(dir, "context", id)).lead
 }
 
-// Heard records r for its session and returns the line the session is
-// owed, "" for none. A level above the one it last heard is a nudge. A
-// level below it on fewer tokens is a compaction (the harness's own
-// included): the line says so, once, and the levels are said again as the
-// context grows back. A level below it on as many tokens or more is a
-// [context] changed since, recorded silently.
-// Nothing is said or recorded for a reading off the session's own thread,
-// or with nudge_from 0; a line bmesh can't record is never said, so a
-// failing disk can't repeat it. dir is the state dir.
-func Heard(dir string, c config.ContextConfig, r Reading, now time.Time) (line string, compacted bool) {
-	if c.NudgeFrom <= 0 || !r.Main {
-		return "", false
+// Pending is the result of checking a Reading against saved state without
+// mutating it yet. Call Commit once any delivery succeeds.
+type Pending struct {
+	Line      string // nudge or compaction line owed, "" for none
+	Compacted bool   // true when Line reports a compaction drop
+	Level     int    // threshold level of this reading
+	changed   bool
+	id        string
+	base      state // state seen when Check ran
+	next      state
+}
+
+// Changed reports whether Commit would update the session's saved state.
+func (p Pending) Changed() bool { return p.changed }
+
+// Commit writes p's updated state to dir under the context lock and prunes
+// stale session files. It re-reads the file under the lock so a concurrent
+// MarkLead is never lost and a state that already moved past p.base (e.g. a
+// CLI Heard or compaction reset while a daemon send was in flight) is never
+// overwritten backward.
+func (p Pending) Commit(dir string, now time.Time) error {
+	if !p.changed {
+		return nil
 	}
+	unlock, err := lockContextDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return p.commitLocked(dir, now)
+}
+
+func (p Pending) commitLocked(dir string, now time.Time) error {
 	d := filepath.Join(dir, "context")
-	p := filepath.Join(d, r.ID)
-	last := readState(p)
-	cur := state{Level(c, r.Tokens), r.Tokens, last.lead}
-	if cur.level == 0 && last.level == 0 || cur == last {
-		return "", false
+	path := filepath.Join(d, p.id)
+	cur := readState(path)
+	mergedLead := cur.lead || p.next.lead
+	var dst state
+	if cur.level != p.base.level || cur.tokens != p.base.tokens {
+		if mergedLead == cur.lead {
+			return nil
+		}
+		dst = state{cur.level, cur.tokens, mergedLead}
+	} else {
+		dst = state{p.next.level, p.next.tokens, mergedLead}
 	}
-	if writeState(p, cur) != nil {
-		return "", false
+	if err := writeState(path, dst); err != nil {
+		return err
 	}
 	prune(d, now)
+	return nil
+}
+
+// checkState evaluates r against saved state last.
+func checkState(c config.ContextConfig, r Reading, last state, sayCompaction bool) Pending {
+	eff := Thresholds(c, r.Window)
+	if eff.NudgeFrom <= 0 || !r.Main || !sessionID.MatchString(r.ID) {
+		return Pending{}
+	}
+	cur := state{Level(eff, r.Tokens), r.Tokens, last.lead}
+	if cur.level == 0 && last.level == 0 || cur == last {
+		return Pending{}
+	}
+	out := Pending{Level: cur.level, changed: true, id: r.ID, base: last, next: cur}
 	switch {
 	case cur.level > last.level:
-		return strings.TrimSpace("bmesh: this session's context is " + K(r.Tokens) + ". " + Advice(c, cur.level, cur.lead, r.Harness)), false
-	case cur.level < last.level && r.Tokens < last.tokens:
-		return "bmesh: this session compacted (" + K(last.tokens) + " -> " + K(r.Tokens) + "); " + afterCompact, true
+		out.Line = strings.TrimSpace("bmesh: this session's context is " + FormatTokens(r.Tokens, r.Window) + ". " + Advice(eff, cur.level, cur.lead))
+	case cur.level < last.level && r.Tokens < last.tokens && sayCompaction:
+		out.Line = "bmesh: this session compacted (" + K(last.tokens) + " -> " + K(r.Tokens) + "); " + afterCompact
+		out.Compacted = true
 	}
-	return "", false
+	return out
+}
+
+// Check evaluates r against dir's saved state without writing it. A level
+// above the one it last heard is a nudge. A level below it on fewer tokens
+// is a compaction (the harness's own included): when sayCompaction is true,
+// Line says so once; when false (daemon delivery), state resets silently.
+// A level below it on as many tokens or more is a [context] change, recorded
+// silently. Nothing is said or recorded off the main thread or with
+// nudge_from 0.
+func Check(dir string, c config.ContextConfig, r Reading, sayCompaction bool) Pending {
+	eff := Thresholds(c, r.Window)
+	if eff.NudgeFrom <= 0 || !r.Main || !sessionID.MatchString(r.ID) {
+		return Pending{}
+	}
+	last := readState(filepath.Join(dir, "context", r.ID))
+	return checkState(c, r, last, sayCompaction)
+}
+
+// Heard records r for its session under the context lock and returns the line
+// the session is owed, "" for none. A line bmesh can't record is never said,
+// so a failing disk can't repeat it. dir is the state dir.
+func Heard(dir string, c config.ContextConfig, r Reading, now time.Time) (line string, compacted bool) {
+	eff := Thresholds(c, r.Window)
+	if eff.NudgeFrom <= 0 || !r.Main || !sessionID.MatchString(r.ID) {
+		return "", false
+	}
+	unlock, err := lockContextDir(dir)
+	if err != nil {
+		return "", false
+	}
+	defer unlock()
+	last := readState(filepath.Join(dir, "context", r.ID))
+	p := checkState(c, r, last, true)
+	if !p.changed {
+		return "", false
+	}
+	if p.commitLocked(dir, now) != nil {
+		return "", false
+	}
+	return p.Line, p.Compacted
 }
 
 func writeAtomic(p string, b []byte) error {
@@ -617,10 +1062,14 @@ func writeAtomic(p string, b []byte) error {
 	return os.Rename(tmp.Name(), p)
 }
 
-// prune removes the sessions in d unchanged for keep.
+// prune removes the sessions in d unchanged for keep, leaving dotfiles
+// (.lock and atomic-write temps) alone.
 func prune(d string, now time.Time) {
 	entries, _ := os.ReadDir(d)
 	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
 		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > keep {
 			os.Remove(filepath.Join(d, e.Name()))
 		}

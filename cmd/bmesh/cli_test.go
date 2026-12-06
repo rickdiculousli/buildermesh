@@ -47,6 +47,8 @@ func TestMain(m *testing.M) {
 		"BMESH_KEY_STORE": "file", "BMESH_KEY_PASSPHRASE": "test passphrase", "BMESH_OSASCRIPT_COMMAND": "false",
 		"GIT_CONFIG_GLOBAL": gitcfg, "GIT_CONFIG_NOSYSTEM": "1", "BMESH_TOKEN": "", "BMESH_NODE": "",
 		"CLAUDE_CODE_SESSION_ID": "", "ANTIGRAVITY_CONVERSATION_ID": "", "ANTIGRAVITY_APP_DATA_DIR": "",
+		"CODEX_THREAD_ID": "", "CODEX_HOME": "", "T3CODE_THREAD_ID": "", "T3_ACP_MCP_ENDPOINT": "",
+		"T3_ACP_MCP_AUTHORIZATION": "", "BMESH_T3_COMMAND": "",
 	} {
 		os.Setenv(k, v)
 	}

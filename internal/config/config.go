@@ -294,7 +294,7 @@ func defaults() *Config {
 		Prune:    PruneConfig{After: 7 * 24 * time.Hour},
 		Update:   UpdateConfig{CheckEvery: 6 * time.Hour, Track: "release"},
 		Addons:   AddonsConfig{T3Done: T3DoneConfig{Every: 5 * time.Second, MinBusy: 5 * time.Minute}},
-		Context:  ContextConfig{NudgeFrom: 250000, NudgeEvery: 50000, CompactFrom: 300000, CompactSoon: 400000},
+		Context:  ContextConfig{NudgeFrom: 250000, NudgeEvery: 0, CompactFrom: 350000, CompactSoon: 450000},
 	}
 }
 

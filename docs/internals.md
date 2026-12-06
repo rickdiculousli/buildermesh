@@ -26,7 +26,7 @@ How bmesh works inside: the hub's SQLite tables and HTTP/SSE routes, how boxes a
 | `internal/sysmetrics` | the heartbeat's CPU, memory and disk numbers |
 | `internal/hosts` | box keys, the approval key store, the session line, notes |
 | `internal/usage` | the per-turn token usage pass (Claude Code, Antigravity, Codex) |
-| `internal/session` | measuring a session's context (Claude Code and Antigravity) |
+| `internal/session` | measuring a session's context and formatting compactions (Claude Code, Codex and Antigravity) |
 | `internal/prune` | judging and removing worktrees |
 | `internal/gitwork`, `checkout`, `gitfetch`, `setup`, `shell`, `config` | git plumbing, patch ids, fetches, worktree setup, shell commands, `config.toml` |
 | `addons/t3done` | the optional `t3-done` add-on |
@@ -139,12 +139,12 @@ Without TLS the hub binds only a loopback or Tailscale address (`100.64.0.0/10`,
 | Leveler | 15 min, `repo.landed`, reconnect | clone (when `auto_clone`), fast-forward, push `publish`, or on a secure box hold for a level approval |
 | Plugins and self-update | at start; `[update] check_every` | write and wire the embedded plugin; sync declared plugins; check, build, gate, swap, restart |
 | Scaffolder | 15 min, row or version change | scaffold each `ship` repo this box hosts in a detached worktree, verify, push under `land.<repo>` |
-| Sessions | `[liveness] poll_every` | poll each local session: settle a done one, wake one with unread mail, mark a quiet one `silent`; land queued landings; run box commands; start fixers; prune |
+| Sessions | `[liveness] poll_every` | poll each local session: settle a done one, wake one with unread mail, nudge an idle working one past a context threshold, mark a quiet one `silent`; land queued landings; run box commands; start fixers; prune |
 | Routines | 1 min, a job queued | claim and run `routine.<kind>` jobs for the registry's kinds, kinds in parallel |
 
 ### Local ground truth
 
-Every session this box starts is recorded in `<state dir>/local-nodes/<path>.json`: its role, parent, family, repo, repo path, worktree, branch, runner kind and thread, token file and start time. Landing, waking, stopping and pruning load paths and thread ids only from there, checked against the registry's checkouts and `[runner] worktrees` (git is called with `--` before paths, and a landing checks the branch is the lead's), never from the hub.
+Every session this box starts is recorded in `<state dir>/local-nodes/<path>.json`: its role, parent, family, repo, repo path, worktree, branch, runner kind and thread, session id and harness, token file and start time. Landing, waking, stopping and pruning load paths and thread ids only from there, checked against the registry's checkouts and `[runner] worktrees` (git is called with `--` before paths, and a landing checks the branch is the lead's), never from the hub.
 
 **Local pushes.** `local-pushes.json`, written under `local-pushes.lock` by the daemon's lander, the scaffolder and `land --sync`, lists each push this box made to a repo's `main` (from base to commit). A secure box's leveler moves a plugin-bearing checkout without an approval only when every step from its HEAD (or the HEAD last approved, in `level-approvals.json`) to the target is one of these.
 

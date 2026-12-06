@@ -315,7 +315,7 @@ One always-on box runs the hub; the other boxes reach it over a tailnet such as 
 | [`bmesh node feedback add "<text>"`](docs/manual.md#bmesh-node-feedback) | `[--where W] [--fixed SHA]` |
 | [`bmesh node feedback list [<family>]`](docs/manual.md#bmesh-node-feedback) | `[--json]` |
 | [`bmesh node feedback drain <family>`](docs/manual.md#bmesh-node-feedback) | |
-| [`bmesh node context`](docs/manual.md#bmesh-node-context) | `[--json]` |
+| [`bmesh node context`](docs/manual.md#bmesh-node-context) | `[--json] \| compact [--state-file P] [--keep T] [--pause]` |
 | [`bmesh node usage [<path>]`](docs/manual.md#bmesh-node-usage) | `[--since D] [--repo R] [--json]` |
 | [`bmesh node setup`](docs/manual.md#bmesh-node-setup) | `[--check] [--force]` |
 | [`bmesh routine list`](docs/manual.md#bmesh-routine-list) | `[--json]` |

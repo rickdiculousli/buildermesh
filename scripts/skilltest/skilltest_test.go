@@ -970,7 +970,7 @@ func TestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := append(os.Environ(), "FAKE_CLAUDE_DIR="+tools, "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=parent", "CLAUDE_CONFIG_DIR=/keep/me",
-		"ANTIGRAVITY_CONVERSATION_ID=parent-agy", "AGY_CLI_DISABLE_AUTO_UPDATE=1",
+		"ANTIGRAVITY_CONVERSATION_ID=parent-agy", "AGY_CLI_DISABLE_AUTO_UPDATE=1", "CODEX_THREAD_ID=parent-codex",
 		"T3_SERVICE_LAUNCHER_CONTEXT={}", "BMESH_NODE=shop-012", "GIT_DIR=/nowhere", "SSH_AUTH_SOCK=/agent", "AI_AGENT=x",
 		"TMUX=/tmp/tmux-1000/default,1,0", "TMUX_PANE=%1")
 	host := findHost()
@@ -1006,7 +1006,7 @@ func TestRun(t *testing.T) {
 	}
 	env, _ := os.ReadFile(filepath.Join(tools, "env.1"))
 	cell := filepath.Join(out, "cells", "bug__cand__1")
-	for _, bad := range []string{"CLAUDECODE=", "CLAUDE_CODE_SESSION_ID=", "ANTIGRAVITY_CONVERSATION_ID=", "AGY_CLI_DISABLE_AUTO_UPDATE=", "T3_SERVICE_LAUNCHER_CONTEXT=", "BMESH_NODE=", "GIT_DIR=", "SSH_AUTH_SOCK=", "AI_AGENT=", "TMUX=", "TMUX_PANE="} {
+	for _, bad := range []string{"CLAUDECODE=", "CLAUDE_CODE_SESSION_ID=", "ANTIGRAVITY_CONVERSATION_ID=", "AGY_CLI_DISABLE_AUTO_UPDATE=", "CODEX_THREAD_ID=", "T3_SERVICE_LAUNCHER_CONTEXT=", "BMESH_NODE=", "GIT_DIR=", "SSH_AUTH_SOCK=", "AI_AGENT=", "TMUX=", "TMUX_PANE="} {
 		if regexp.MustCompile(`(?m)^` + bad).Match(env) {
 			t.Errorf("the session's environment kept %s", bad)
 		}

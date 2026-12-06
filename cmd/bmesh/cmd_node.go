@@ -122,9 +122,18 @@ func (a *app) nodeEvent(args []string) error {
 		return err
 	}
 	if ev == "started" && !strings.Contains(ln.Path, ".") {
-		if r, ok := session.Measure(os.Getenv); ok && r.Main {
+		var harness, sid string
+		if r, ok := session.Measure(os.Getenv); ok {
+			if r.Main {
+				harness, sid = r.Harness, r.ID
+			}
+		} else if h, id, ok := session.DetectMainSession(os.Getenv); ok {
+			// A new session (e.g. Codex) may run `started` before writing its first usage record.
+			harness, sid = h, id
+		}
+		if sid != "" {
 			if n.Role == auth.RoleLead {
-				if err := session.MarkLead(config.StateDir(), r.ID); err != nil {
+				if err := session.MarkLead(config.StateDir(), sid); err != nil {
 					return err
 				}
 			}
@@ -132,8 +141,9 @@ func (a *app) nodeEvent(args []string) error {
 			if err != nil {
 				return err
 			}
-			if found && saved.Session != r.ID {
-				saved.Session = r.ID
+			if found && (saved.Session != sid || saved.Harness != harness) {
+				saved.Session = sid
+				saved.Harness = harness
 				if err := localNodes().Save(saved); err != nil {
 					return err
 				}

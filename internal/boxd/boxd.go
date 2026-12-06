@@ -29,10 +29,12 @@ import (
 	"time"
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
+	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 	"github.com/rickdiculousli/buildermesh/internal/level"
 	"github.com/rickdiculousli/buildermesh/internal/plugin"
 	"github.com/rickdiculousli/buildermesh/internal/runner"
+	"github.com/rickdiculousli/buildermesh/internal/session"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 	"github.com/rickdiculousli/buildermesh/internal/sysmetrics"
 )
@@ -72,17 +74,19 @@ type Config struct {
 	AutoCloneBox    bool // clone every absent ship repo with a remote
 	AutoUpdate      bool
 
-	HeartbeatEvery time.Duration // presence; default 30 s
-	ReconcileEvery time.Duration // the leveler's and scaffolder's gentle tick; default 15 min
-	PollEvery      time.Duration // sessions and the lander; default 15 s
-	Grace          time.Duration // a working node with no turn this long is silent; default 10 min
-	PruneEvery     time.Duration // default 1 h
-	PruneAfter     time.Duration // a done node's worktree is kept this long; default 7 days
-	UpdateEvery    time.Duration // default 10 min
-	JobEvery       time.Duration // the queues' fallback claim tick; default 1 min
-	JobHeartbeat   time.Duration // default 30 s
-	LeaseTTL       time.Duration // land.* and ready.* leases, renewed while held; default 5 min
-	VerifyTimeout  time.Duration // the scaffolder's verify run; default 20 min
+	HeartbeatEvery time.Duration        // presence; default 30 s
+	ReconcileEvery time.Duration        // the leveler's and scaffolder's gentle tick; default 15 min
+	PollEvery      time.Duration        // sessions and the lander; default 15 s
+	Grace          time.Duration        // a working node with no turn this long is silent; default 10 min
+	PruneEvery     time.Duration        // default 1 h
+	PruneAfter     time.Duration        // a done node's worktree is kept this long; default 7 days
+	UpdateEvery    time.Duration        // default 10 min
+	JobEvery       time.Duration        // the queues' fallback claim tick; default 1 min
+	JobHeartbeat   time.Duration        // default 30 s
+	LeaseTTL       time.Duration        // land.* and ready.* leases, renewed while held; default 5 min
+	VerifyTimeout  time.Duration        // the scaffolder's verify run; default 20 min
+	Context        config.ContextConfig // [context] thresholds for between-turn daemon nudges (NudgeFrom 0 = off)
+	ContextEvery   time.Duration        // how often to check each idle working session's transcript; default 15 min
 
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -100,6 +104,9 @@ type Config struct {
 	// InstalledRevision is what the binary at exe reports
 	// (selfupdate.Installed), for swap-in detection.
 	InstalledRevision func(ctx context.Context, exe string) string
+	// MeasureSession reads a recorded session's transcript when its FileSig
+	// changed from prev (default session.MeasureSession).
+	MeasureSession func(harness, id string, prev session.FileSig) (session.Reading, session.FileSig, bool)
 
 	Updater   Updater      // nil: only swap-in detection
 	CheckArgs []string     // the gate a new binary passes before its swap; default serve --check
@@ -133,11 +140,13 @@ type Daemon struct {
 	exeStamp fileStamp
 
 	mu        sync.Mutex
-	woken     map[string]int64  // node -> newest inbox id it was woken for
-	families  map[string]bool   // feedback families to check for a fixer
-	fixing    map[string]bool   // families a fixer was started for
-	synced    map[string]string // repo -> the HEAD its plugins were synced at
-	fileMu    sync.Mutex        // the daemon's own state files
+	woken     map[string]int64           // node -> newest inbox id it was woken for
+	ctxAt     map[string]time.Time       // node -> last context transcript check
+	ctxSig    map[string]session.FileSig // node -> transcript signature last checked
+	families  map[string]bool            // feedback families to check for a fixer
+	fixing    map[string]bool            // families a fixer was started for
+	synced    map[string]string          // repo -> the HEAD its plugins were synced at
+	fileMu    sync.Mutex                 // the daemon's own state files
 	restartC  chan struct{}
 	restartOn sync.Once
 	restarted atomic.Bool
@@ -171,6 +180,7 @@ func New(cfg Config) (*Daemon, error) {
 	def(&cfg.JobHeartbeat, 30*time.Second)
 	def(&cfg.LeaseTTL, 5*time.Minute)
 	def(&cfg.VerifyTimeout, 20*time.Minute)
+	def(&cfg.ContextEvery, 15*time.Minute)
 	if cfg.CheckoutsRoot == "" {
 		cfg.CheckoutsRoot = filepath.Join(cfg.StateDir, "checkouts")
 	}
@@ -201,6 +211,11 @@ func New(cfg Config) (*Daemon, error) {
 	if cfg.InstalledRevision == nil {
 		cfg.InstalledRevision = installedRevision
 	}
+	if cfg.MeasureSession == nil {
+		cfg.MeasureSession = func(harness, id string, prev session.FileSig) (session.Reading, session.FileSig, bool) {
+			return session.MeasureSession(os.Getenv, harness, id, prev)
+		}
+	}
 	if cfg.CheckArgs == nil {
 		cfg.CheckArgs = []string{"serve", "--check"}
 	}
@@ -218,6 +233,8 @@ func New(cfg Config) (*Daemon, error) {
 		log:      cfg.Logger.With("box", cfg.BoxName),
 		spool:    metricsSpool{path: filepath.Join(cfg.StateDir, "metrics-spool.jsonl")},
 		woken:    map[string]int64{},
+		ctxAt:    map[string]time.Time{},
+		ctxSig:   map[string]session.FileSig{},
 		families: map[string]bool{}, fixing: map[string]bool{}, synced: map[string]string{},
 		restartC: make(chan struct{}),
 		exeStamp: stampOf(cfg.ExePath),
