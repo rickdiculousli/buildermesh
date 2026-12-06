@@ -49,7 +49,6 @@ func TestModelFor(t *testing.T) {
 	for judge, want := range map[string]string{
 		"neon":     "gemini-4-neon",
 		"hydrogen": "gemini-4-hydrogen",
-		"carbon":   "gemini-4-carbon",
 		"opus":     "gemini-4-neon",
 		"fable":    "gemini-4-neon",
 		"sonnet":   "gemini-4-hydrogen",

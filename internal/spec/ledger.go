@@ -25,7 +25,6 @@ var Statuses = []string{"proposed", "accepted", "adjusting", "later", "rejected"
 // judge names stay valid so existing ledgers parse and route onto the
 // corresponding Gemini tier.
 var Judges = map[string]string{
-	"carbon":   "gemini-4-carbon",
 	"fable":    "gemini-4-neon",
 	"hydrogen": "gemini-4-hydrogen",
 	"neon":     "gemini-4-neon",

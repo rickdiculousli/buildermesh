@@ -33,7 +33,7 @@ Rank as many as your brief asks, best first, in one list across both parts: what
 
 - One file per spec, `docs/proposals/NNN-slug.md`, numbered in rank order from your brief's id: a block `bmesh ideate` claimed for you, so a gap is expected when another thread has a block of its own.
 - The shape is `bmesh spec template`: every frontmatter field filled, `status: proposed`, the `#` guide lines deleted, the headings kept in order. `lens` is `eng` or `ux` by the part that found it; `kind` a lens above, or `ux`; `proposed_by` the thread id in your brief; `proposed_on` today.
-- Judge honestly, in one clause in the Proposal ("Judge: neon, because the API is fixed but touches every handler"): `neon` by default (`gemini-4-neon`), however large or hard; `hydrogen` (`gemini-4-hydrogen`) when a careful junior could build it from the spec; `carbon` (`gemini-4-carbon`) for fast, mechanical changes.
+- Judge honestly, in one clause in the Proposal ("Judge: neon, because the API is fixed but touches every handler"): `neon` by default (`gemini-4-neon`), however large or hard; `hydrogen` (`gemini-4-hydrogen`) when a careful junior could build it from the spec.
 - Half a page each, evidence over adjectives. "Needs from the operator" stays empty unless a taste call really is theirs, or some box must set a config key to turn the change on (name the key and its file).
 - No product code changes. `bmesh spec list --repo .` must list each with no error.
 
