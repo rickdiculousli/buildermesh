@@ -16,10 +16,13 @@ import (
 var ErrNoAntigravity = errors.New("agy is not on PATH")
 
 // AntigravityCommand is the agy command, split on spaces:
-// $BMESH_ANTIGRAVITY_COMMAND, else agy when it is on PATH, else nil.
+// $BMESH_ANTIGRAVITY_COMMAND, else $BMESH_AGY_COMMAND, else agy when it is on
+// PATH, else nil.
 func AntigravityCommand() []string {
-	if c := strings.Fields(os.Getenv("BMESH_ANTIGRAVITY_COMMAND")); len(c) > 0 {
-		return c
+	for _, env := range []string{"BMESH_ANTIGRAVITY_COMMAND", "BMESH_AGY_COMMAND"} {
+		if c := strings.Fields(os.Getenv(env)); len(c) > 0 {
+			return c
+		}
 	}
 	if p, err := exec.LookPath("agy"); err == nil {
 		return []string{p}

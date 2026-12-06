@@ -308,7 +308,7 @@ func installFake(dir string, a Arm, sandbox, host string, n fakeNode) error {
 	if err != nil {
 		return err
 	}
-	start, resume := brief.ExecutorLead(false, "@MODEL@")
+	start, resume := brief.ExecutorLead(false, "@MODEL@", "")
 	text, err = brief.Fill(text, map[string]string{"path": "@PATH@", "worktree": "@WORKTREE@", "branch": "@BRANCH@", "model": "@MODEL@", "start": start, "resume": resume, "setup_step": ""})
 	if err != nil {
 		return fmt.Errorf("the arm's executor template %w", err)

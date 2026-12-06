@@ -169,7 +169,11 @@ func (d *Daemon) execRoutine(ctx context.Context, k string, j store.Job) (store.
 		if !slices.Contains(kc.ModelsList(), model) {
 			return fail("kind %s does not run model %s", k, model)
 		}
-		inst = instance.NewModel(kc, model, d.cfg.ClaudeBin)
+		bin := d.cfg.ClaudeBin
+		if instance.IsGemini(model) {
+			bin = d.cfg.AgyBin
+		}
+		inst = instance.NewModel(kc, model, bin)
 	} else {
 		inst = instance.NewCommand(kc)
 	}

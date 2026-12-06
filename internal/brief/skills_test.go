@@ -144,7 +144,7 @@ func TestSpecCheckIsWrittenOnce(t *testing.T) {
 	}
 	eng := read("ideate-engineer", "SKILL.md")
 	for _, w := range []string{"\n## Check the spec\n", "`bmesh spec rulings`", "**load-bearing**", "**security**", "**cross-cutting**",
-		"`qa: none (<why>)`", "`qa: opus (<why>): N fixed, M notes`", "`qa: skipped by the operator (<why>)`", "`qa: not run (<why>)`"} {
+		"`qa: none (<why>)`", "`qa: neon (<why>): N fixed, M notes`", "`qa: skipped by the operator (<why>)`", "`qa: not run (<why>)`"} {
 		if !strings.Contains(eng, w) {
 			t.Errorf("ideate-engineer lacks %q", w)
 		}

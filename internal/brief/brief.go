@@ -69,10 +69,16 @@ func Template(repoPath, name string) (text, source string, err error) {
 // ExecutorLead is how the executor brief's lead note has the lead start and
 // resume its executor, on: a background Agent and SendMessage, or, for a lead
 // on T3 Code, whose harness forbids a background Agent, T3's delegate tools.
-func ExecutorLead(t3 bool, on string) (start, resume string) {
+// When model is empty or a Gemini model, T3 options use thought_level; other
+// models use effort.
+func ExecutorLead(t3 bool, on, model string) (start, resume string) {
 	if t3 {
+		opt := "at medium thought level (`target.options: {thought_level: \"medium\"}`)"
+		if model != "" && !strings.HasPrefix(model, "gemini-") {
+			opt = "at medium effort (`target.options: {effort: \"medium\"}`)"
+		}
 		return "with T3 Code's `delegate_task` tool, `mode: \"async\"` (T3 Code forbids a background Agent), " + on +
-				" (`target.model`), at medium effort (`target.options: {effort: \"medium\"}`)",
+				" (`target.model`), " + opt,
 			"with `t3_thread_send` to its `childThreadId` (SendMessage can't reach it; an `ask` or `blocked` ends its task, so T3 reports that task completed too, maybe after you've answered: the inbox, not the notice, says what it reported)"
 	}
 	return "with the Agent tool, in the background, " + on + ", at medium effort (`effort: \"medium\"`)", "with SendMessage"
@@ -134,7 +140,7 @@ func SurfacesText(surfaces []string) string {
 }
 
 // sizedText sizes a change's review by its spec's size: XS and S land on
-// verify alone; M and up get one Opus review, harder the larger the change.
+// verify alone; M and up get one Gemini 4 Neon review, harder the larger the change.
 const sizedText = "its spec's `size` as built: a change whose scope grew is sized by what it grew to, and work with no spec is sized as a spec would be " +
 	"(XS one file, S one module, M crosses modules, L changes an interface others depend on); at medium effort for M, high for L or larger"
 
@@ -148,7 +154,7 @@ const PlainWords = "Say what each thing is: the first time a message names a spe
 // branch.
 func Closing(verify []string) string {
 	return "> When it works, finish it: run the repo's verify commands (" + VerifyText(verify) +
-		") until they pass; when the change is sized M or larger (" + sizedText + "), have Opus in a session that didn't write it review it once and fix what it finds, while an XS or S change lands on verify alone; " +
+		") until they pass; when the change is sized M or larger (" + sizedText + "), have Gemini 4 Neon in a session that didn't write it review it once and fix what it finds, while an XS or S change lands on verify alone; " +
 		"rebase onto `main` and re-run verify; merge fast-forward to `main`, landing the branch your worktree is on (`git branch --show-current`), never the name in your brief; and push where the repo has a remote. " +
 		"It isn't done while it sits on a branch. End with one line: what's on `main` (the commit), its push state from a fresh fetch (pushed, with the commit `origin/main` is at and that it contains yours; not pushed and why; or local only, for a repo with no remote), what wasn't checked, and what, if anything, waits on the operator. " + PlainWords
 }
@@ -157,7 +163,7 @@ func Closing(verify []string) string {
 // before a change is done.
 func DoneRule(r config.Repo) string {
 	s := "A change is done when all of these hold: the repo's verify commands pass (" + VerifyText(r.Verify) +
-		"); a change sized M or larger (" + sizedText + ") was reviewed once against its spec by Opus in a session that didn't write it and the findings were fixed, while an XS or S change is done on verify alone; " +
+		"); a change sized M or larger (" + sizedText + ") was reviewed once against its spec by Gemini 4 Neon in a session that didn't write it and the findings were fixed, while an XS or S change is done on verify alone; " +
 		"the branch is rebased onto `main` with verify re-run; it is merged fast-forward to `main`"
 	if r.Remote != "" {
 		s += " and pushed to `" + r.Remote + "`"

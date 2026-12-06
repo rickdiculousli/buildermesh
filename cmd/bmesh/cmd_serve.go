@@ -472,7 +472,7 @@ func (a *app) daemon(c *hubclient.Client, key ed25519.PrivateKey, approvalPub ed
 		ExePath: exe, VersionLabel: v.String(), Revision: v.Revision, T3TokenPath: t3Token, ConfigDir: cfg.ConfigDir(),
 		Runner: r, RoutinesEnabled: cfg.RoutinesOn(), AutoCloneBox: cfg.Box.AutoClone,
 		Grace: cfg.Liveness.Grace, PollEvery: cfg.Liveness.PollEvery, PruneAfter: cfg.Prune.After,
-		UpdateEvery: cfg.Update.CheckEvery, Logger: log, ClaudeBin: claudeCommand(cfg),
+		UpdateEvery: cfg.Update.CheckEvery, Logger: log, ClaudeBin: claudeCommand(cfg), AgyBin: agyCommand(cfg),
 		Land: a.landFunc, RPC: boxd.RPCFunc(a.execRPC),
 	}
 	if cfg.Update.Repo != "" && exe != "" {
@@ -506,6 +506,15 @@ func claudeCommand(cfg *config.Config) string {
 		return c
 	}
 	return cfg.Runner.Claude
+}
+
+func agyCommand(cfg *config.Config) string {
+	for _, env := range []string{"BMESH_AGY_COMMAND", "BMESH_ANTIGRAVITY_COMMAND"} {
+		if c := strings.TrimSpace(os.Getenv(env)); c != "" {
+			return c
+		}
+	}
+	return cfg.Runner.Agy
 }
 
 // usageLoop adds this box's sessions' token use to the hub every minute.

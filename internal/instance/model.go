@@ -51,13 +51,129 @@ func SessionFlags(allow []string) []string {
 	return append(flags, "--allowedTools", strings.Join(append(append([]string{}, baseTools...), allow...), ","))
 }
 
-// Model runs jobs through `claude -p`, one session across jobs: the first job
-// of a session sends the kind's prompt with --session-id, later jobs only the
-// job text with --resume.
+// IsGemini reports whether model runs through Antigravity rather than Claude.
+func IsGemini(model string) bool { return strings.HasPrefix(model, "gemini-") }
+
+// AgySessionFlags are the agy flags that confine a model instance to what its
+// kind's allow names: --disable-slash-commands unless allow names Skill, and
+// --settings with agentMode "" (disabling Auto), toolPermission "request-review",
+// and explicit allow/deny arrays (never omitted, so saved settings.json rules
+// cannot leak in).
+func AgySessionFlags(allow []string) []string {
+	permAllow := []string{}
+	seen := map[string]bool{}
+	addAllow := func(rule string) {
+		if rule != "" && !seen[rule] {
+			seen[rule] = true
+			permAllow = append(permAllow, rule)
+		}
+	}
+	allowCmd, allowWrite, allowMCP, allowReadURL, allowExecURL, allowSkill := false, false, false, false, false, false
+	for _, raw := range allow {
+		e := strings.TrimSpace(raw)
+		if e == "" {
+			continue
+		}
+		name, rest, hasParen := strings.Cut(e, "(")
+		name = strings.TrimSpace(name)
+		arg := ""
+		if hasParen {
+			arg = strings.TrimSpace(strings.TrimSuffix(rest, ")"))
+		}
+		switch {
+		case name == "Bash":
+			allowCmd = true
+			cmd := strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(arg, ":*"), "*"))
+			if !hasParen || cmd == "" {
+				addAllow("command(*)")
+			} else {
+				addAllow("command(" + cmd + ")")
+			}
+		case name == "command" && hasParen:
+			allowCmd = true
+			addAllow(e)
+		case strings.HasPrefix(name, "mcp__"):
+			srv, tool, _ := strings.Cut(strings.TrimPrefix(name, "mcp__"), "__")
+			if srv == "" {
+				continue
+			}
+			allowMCP = true
+			if tool != "" {
+				addAllow("mcp(" + srv + "/" + tool + ")")
+			} else {
+				addAllow("mcp(" + srv + "/*)")
+			}
+		case name == "mcp" && hasParen:
+			allowMCP = true
+			addAllow(e)
+		case name == "Write" || name == "Edit" || name == "write_file":
+			allowWrite = true
+			if name == "write_file" && hasParen {
+				addAllow(e)
+			} else {
+				addAllow("write_file(*)")
+			}
+		case name == "WebFetch" || name == "WebSearch" || name == "read_url":
+			allowReadURL = true
+			if name == "read_url" && hasParen {
+				addAllow(e)
+			} else {
+				addAllow("read_url(*)")
+			}
+		case name == "execute_url":
+			allowExecURL = true
+			if hasParen {
+				addAllow(e)
+			} else {
+				addAllow("execute_url(*)")
+			}
+		case name == "read_file" && hasParen:
+			addAllow(e)
+		case name == "Skill":
+			allowSkill = true
+		}
+	}
+	permDeny := []string{}
+	if !allowCmd {
+		permDeny = append(permDeny, "command(*)")
+	}
+	if !allowWrite {
+		permDeny = append(permDeny, "write_file(*)")
+	}
+	if !allowMCP {
+		permDeny = append(permDeny, "mcp(*)")
+	}
+	if !allowReadURL {
+		permDeny = append(permDeny, "read_url(*)")
+	}
+	if !allowExecURL {
+		permDeny = append(permDeny, "execute_url(*)")
+	}
+	cfg := struct {
+		AgentMode      string `json:"agentMode"`
+		ToolPermission string `json:"toolPermission"`
+		Permissions    struct {
+			Allow []string `json:"allow"`
+			Deny  []string `json:"deny"`
+		} `json:"permissions"`
+	}{AgentMode: "", ToolPermission: "request-review"}
+	cfg.Permissions.Allow = permAllow
+	cfg.Permissions.Deny = permDeny
+	b, _ := json.Marshal(cfg)
+	var flags []string
+	if !allowSkill {
+		flags = append(flags, "--disable-slash-commands")
+	}
+	return append(flags, "--settings", string(b))
+}
+
+// Model runs jobs through `agy` (for Gemini models) or `claude -p` (for
+// Claude and other models), one session across jobs: the first job sends the
+// kind's prompt, later jobs resume the session with only the job text.
 type Model struct {
-	k      kind.Kind
-	model  string
-	claude []string
+	k     kind.Kind
+	model string
+	bin   []string
 
 	mu          sync.Mutex
 	session     string
@@ -65,10 +181,14 @@ type Model struct {
 	lastContext int
 }
 
-// NewModel returns a model instance for k running model; claudeBin is the
+// NewModel returns a model instance for k running model; bin is the agy or
 // claude command, split on spaces.
-func NewModel(k kind.Kind, model, claudeBin string) *Model {
-	return &Model{k: k, model: model, claude: strings.Fields(claudeBin), session: uuid4()}
+func NewModel(k kind.Kind, model, bin string) *Model {
+	session := uuid4()
+	if IsGemini(model) {
+		session = ""
+	}
+	return &Model{k: k, model: model, bin: strings.Fields(bin), session: session}
 }
 
 // Uses is the number of jobs run on the current session.
@@ -94,11 +214,18 @@ func (m *Model) LastContext() int {
 
 // Run sends j to the session. Runs on one Model must not overlap.
 func (m *Model) Run(ctx context.Context, j Job) Reply {
+	if IsGemini(m.model) {
+		return m.runAgy(ctx, j)
+	}
+	return m.runClaude(ctx, j)
+}
+
+func (m *Model) runClaude(ctx context.Context, j Job) Reply {
 	m.mu.Lock()
 	session, first := m.session, m.uses == 0
 	m.mu.Unlock()
 
-	argv := append(append([]string{}, m.claude...), "-p", "--model", m.model, "--output-format", "json")
+	argv := append(append([]string{}, m.bin...), "-p", "--model", m.model, "--output-format", "json")
 	text := JobText(j)
 	if first {
 		argv = append(argv, "--session-id", session)
@@ -151,13 +278,111 @@ func (m *Model) Run(ctx context.Context, j Job) Reply {
 	case res.IsError:
 		return Reply{Output: res.Result}
 	}
+	return m.judgeReply(res.Result, res.Usage.InputTokens+res.Usage.CacheReadInputTokens)
+}
+
+func (m *Model) runAgy(ctx context.Context, j Job) Reply {
+	m.mu.Lock()
+	session, first := m.session, m.uses == 0
+	m.mu.Unlock()
+
+	text := JobText(j)
+	if first {
+		text = m.k.Prompt + "\n\n" + text
+	}
+	argv := append(append([]string{}, m.bin...),
+		"--model", m.model,
+		"--input-format", "stream-json",
+		"--output-format", "stream-json",
+	)
+	if !first && session != "" {
+		argv = append(argv, "--conversation", session)
+	}
+	if j.Effort != "" {
+		eff := j.Effort
+		if eff == "max" {
+			eff = "xhigh"
+		}
+		if m.model == "gemini-4-carbon" && eff == "xhigh" {
+			eff = "high"
+		}
+		argv = append(argv, "--effort", eff)
+	}
+	argv = append(argv, AgySessionFlags(m.k.Allow)...)
+
+	inLine, _ := json.Marshal(struct {
+		Event   string `json:"event"`
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}{Event: "user", Message: struct {
+		Content string `json:"content"`
+	}{Content: text}})
+	inLine = append(inLine, '\n')
+
+	var stdout, stderr bytes.Buffer
+	note, err := run(ctx, m.k.Timeout, j, func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, argv[0], argv[1:]...) },
+		bytes.NewReader(inLine), &stdout, &stderr)
+	raw := stdout.String() + stderr.String()
+	res, parsed := parseAgyResult(stdout.Bytes())
+	ctxTokens := res.Usage.InputTokens + res.Usage.CacheReadTokens
+
+	m.mu.Lock()
+	if parsed && note == "" && err == nil && res.Status == "SUCCESS" && res.Error == "" && res.ConversationID != "" {
+		m.uses++
+		m.session = res.ConversationID
+		m.lastContext = ctxTokens
+	} else {
+		m.session, m.uses, m.lastContext = "", 0, 0
+	}
+	m.mu.Unlock()
+
+	switch {
+	case note != "":
+		return Reply{Output: note + raw}
+	case err != nil:
+		if ee := (*exec.ExitError)(nil); !errors.As(err, &ee) || raw == "" {
+			return Reply{Output: "[" + err.Error() + "]\n" + raw}
+		}
+		if parsed && res.Error != "" {
+			return Reply{Output: res.Error}
+		}
+		if parsed && res.Response != "" {
+			return Reply{Output: res.Response}
+		}
+		return Reply{Output: raw}
+	case !parsed:
+		return Reply{Output: "[bad agy output]\n" + raw}
+	case res.Status != "SUCCESS" || res.Error != "":
+		if res.Error != "" {
+			return Reply{Output: res.Error}
+		}
+		if res.Response != "" {
+			return Reply{Output: res.Response}
+		}
+		return Reply{Output: raw}
+	case strings.TrimSpace(res.Response) == "" && len(res.DeniedActions) > 0:
+		var actions []string
+		for _, a := range res.DeniedActions {
+			if a.DisplayName != "" {
+				actions = append(actions, a.Action+" ("+a.DisplayName+")")
+			} else if a.Action != "" {
+				actions = append(actions, a.Action)
+			}
+		}
+		return Reply{Output: "[agy denied tool: " + strings.Join(actions, ", ") + "]\n" + raw}
+	}
+	return m.judgeReply(res.Response, ctxTokens)
+}
+
+func (m *Model) judgeReply(text string, ctxTokens int) Reply {
 	// A reply without a verdict passes by its exit code, unless the prompt
 	// asked for one (R18).
 	ok := !strings.Contains(m.k.Prompt, "VERDICT:")
-	if v, found := Verdict(res.Result); found {
+	if v, found := Verdict(text); found {
 		ok = strings.EqualFold(v, "ok")
 	}
-	return Reply{OK: ok, Judged: true, Output: res.Result, Context: res.Usage.InputTokens + res.Usage.CacheReadInputTokens}
+	return Reply{OK: ok, Judged: true, Output: text, Context: ctxTokens}
 }
 
 // JobText is what a model sees of a job: a header line, the text and the args.
@@ -213,6 +438,51 @@ func parseResult(b []byte) (result, bool) {
 			continue
 		}
 		take(raw)
+	}
+}
+
+type agyResult struct {
+	ConversationID string `json:"conversation_id"`
+	Status         string `json:"status"`
+	Response       string `json:"response"`
+	Error          string `json:"error"`
+	Usage          struct {
+		InputTokens     int `json:"input_tokens"`
+		CacheReadTokens int `json:"cache_read_tokens"`
+	} `json:"usage"`
+	DeniedActions []struct {
+		Action      string `json:"action"`
+		DisplayName string `json:"display_name"`
+	} `json:"denied_actions"`
+}
+
+// parseAgyResult reads agy --output-format stream-json (or json) output:
+// either a stream of events ending in {"event":"result","result":{...}} or a
+// single JSON envelope carrying a status field (with no trailing junk).
+func parseAgyResult(b []byte) (agyResult, bool) {
+	var last agyResult
+	found := false
+	dec := json.NewDecoder(bytes.NewReader(b))
+	for {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			if !errors.Is(err, io.EOF) {
+				return agyResult{}, false
+			}
+			return last, found
+		}
+		var ev struct {
+			Event  string     `json:"event"`
+			Result *agyResult `json:"result"`
+		}
+		if json.Unmarshal(raw, &ev) == nil && ev.Event == "result" && ev.Result != nil && ev.Result.Status != "" {
+			last, found = *ev.Result, true
+			continue
+		}
+		var r agyResult
+		if json.Unmarshal(raw, &r) == nil && r.Status != "" {
+			last, found = r, true
+		}
 	}
 }
 

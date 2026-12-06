@@ -360,3 +360,18 @@ func TestIdeaBriefSendsItsSpecToTheCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestExecutorLeadOptions(t *testing.T) {
+	if s, _ := ExecutorLead(true, "on `gemini-4-hydrogen`", "gemini-4-hydrogen"); !strings.Contains(s, `thought_level: "medium"`) {
+		t.Fatalf("gemini T3 start %q", s)
+	}
+	if s, _ := ExecutorLead(true, "on the model the piece calls for", ""); !strings.Contains(s, `thought_level: "medium"`) {
+		t.Fatalf("default T3 start %q", s)
+	}
+	if s, _ := ExecutorLead(true, "on `claude-sonnet-5-5`", "claude-sonnet-5-5"); !strings.Contains(s, `effort: "medium"`) {
+		t.Fatalf("claude T3 start %q", s)
+	}
+	if s, _ := ExecutorLead(false, "on `gemini-4-hydrogen`", "gemini-4-hydrogen"); !strings.Contains(s, `Agent tool`) {
+		t.Fatalf("non-T3 start %q", s)
+	}
+}

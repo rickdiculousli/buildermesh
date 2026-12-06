@@ -21,8 +21,17 @@ import (
 // Statuses a spec may carry, in lifecycle order.
 var Statuses = []string{"proposed", "accepted", "adjusting", "later", "rejected", "building", "blocked", "done"}
 
-// Judges maps a spec's judge to the model that builds it.
-var Judges = map[string]string{"fable": "claude-fable-5-1", "opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"}
+// Judges maps a spec's judge to the model that builds it. Legacy Claude
+// judge names stay valid so existing ledgers parse and route onto the
+// corresponding Gemini tier.
+var Judges = map[string]string{
+	"carbon":   "gemini-4-carbon",
+	"fable":    "gemini-4-neon",
+	"hydrogen": "gemini-4-hydrogen",
+	"neon":     "gemini-4-neon",
+	"opus":     "gemini-4-neon",
+	"sonnet":   "gemini-4-hydrogen",
+}
 
 // JudgeNames is Judges' keys, sorted.
 func JudgeNames() []string {

@@ -79,6 +79,7 @@ func login(t *testing.T, answer func(authorizeURL string, stdin io.Writer)) (str
 
 func TestT3LoginWithAPastedRedirect(t *testing.T) {
 	_, fake := t3Setup(t)
+	fake.Do(func(s *t3fake.Server) { s.Access = "full-access" })
 	out, errs, code := login(t, func(u string, stdin io.Writer) {
 		redirect, err := fake.AuthorizeRedirect(u)
 		if err != nil {
@@ -92,7 +93,7 @@ func TestT3LoginWithAPastedRedirect(t *testing.T) {
 	}
 	port := strings.TrimPrefix(fake.URL, "http://127.0.0.1:")
 	for _, want := range []string{"ssh -N -L " + port + ":127.0.0.1:" + port + " -L ", " " + testHost + "\n",
-		"t3 auth pairing create", "Choose Auto and approve", "signed in: " + testHost + ": auto, 30 days left"} {
+		"t3 auth pairing create", "Choose Full access (this box runs t3_runtime_mode full-access) and approve", "signed in: " + testHost + ": full-access, 30 days left"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -102,12 +103,12 @@ func TestT3LoginWithAPastedRedirect(t *testing.T) {
 		t.Fatalf("token file %v %v", st, err)
 	}
 	tok, err := t3mcp.ReadToken(tokenPath())
-	if err != nil || tok.Server != fake.URL || tok.Access != "auto" || tok.DaysLeft(time.Now()) != 30 ||
-		strings.Join(tok.Scopes, " ") != "orchestration:read orchestration:operate" {
+	if err != nil || tok.Server != fake.URL || tok.Access != "full-access" || tok.DaysLeft(time.Now()) != 30 ||
+		strings.Join(tok.Scopes, " ") != "orchestration:read orchestration:operate settings:write source-control:write" {
 		t.Fatalf("token %+v %v", tok, err)
 	}
 	out, errs, code = runCLI(t, nil, "t3", "login", "--status")
-	if code != 0 || !strings.HasPrefix(out, testHost+": auto, 30 days left\nserver "+fake.URL+", scopes orchestration:read orchestration:operate, expires ") {
+	if code != 0 || !strings.HasPrefix(out, testHost+": full-access, 30 days left\nserver "+fake.URL+", scopes orchestration:read orchestration:operate settings:write source-control:write, expires ") {
 		t.Fatalf("status %d %q %q", code, out, errs)
 	}
 }

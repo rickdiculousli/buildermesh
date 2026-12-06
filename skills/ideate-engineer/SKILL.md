@@ -33,7 +33,7 @@ Rank as many as your brief asks, best first, in one list across both parts: what
 
 - One file per spec, `docs/proposals/NNN-slug.md`, numbered in rank order from your brief's id: a block `bmesh ideate` claimed for you, so a gap is expected when another thread has a block of its own.
 - The shape is `bmesh spec template`: every frontmatter field filled, `status: proposed`, the `#` guide lines deleted, the headings kept in order. `lens` is `eng` or `ux` by the part that found it; `kind` a lens above, or `ux`; `proposed_by` the thread id in your brief; `proposed_on` today.
-- Judge honestly, in one clause in the Proposal ("Judge: opus, because the API is fixed but touches every handler"): `opus` by default, however large or hard; `fable` only when opus would visibly miss a taste or nuance no rule captures (say what); `sonnet` when a careful junior could build it from the spec.
+- Judge honestly, in one clause in the Proposal ("Judge: neon, because the API is fixed but touches every handler"): `neon` by default (`gemini-4-neon`), however large or hard; `hydrogen` (`gemini-4-hydrogen`) when a careful junior could build it from the spec; `carbon` (`gemini-4-carbon`) for fast, mechanical changes.
 - Half a page each, evidence over adjectives. "Needs from the operator" stays empty unless a taste call really is theirs, or some box must set a config key to turn the change on (name the key and its file).
 - No product code changes. `bmesh spec list --repo .` must list each with no error.
 
@@ -45,11 +45,11 @@ Skip this section in a round: it is only for a spec of the operator's own idea (
 - **security**: auth, permissions, secrets or keys, signing, sensitive or personal data, network exposure, or acting on input from outside the trust boundary;
 - **cross-cutting**: it reaches across most of the codebase, or changes an interface other code or repos depend on, or config or text loaded everywhere.
 
-None applies: land it. One does: in the operator's chat, ask in one line before landing, `<which, one clause why>: an Opus review of the spec first? (minutes; yes/no)`, and a no lands it; an idea thread asks nothing (an ask costs hours) and reviews.
+None applies: land it. One does: in the operator's chat, ask in one line before landing, `<which, one clause why>: a Gemini 4 Neon review of the spec first? (minutes; yes/no)`, and a no lands it; an idea thread asks nothing (an ask costs hours) and reviews.
 
-The review: run `bmesh spec rulings`; if it fails, land without one. Start one fresh Opus subagent, of a read-only agent type where the harness has one, with nothing of your reasoning. Its prompt: the spec's path and repo; "read the code and specs it names"; "read 'fix' as this spec's change and 'issue' as the gap its Opportunity names"; the rulings verbatim; to start no thread or job, write no record (no `ideate`, `build`, `fix`, `node executor new`, `routine queue` or `run`, `spec set`, `land`, `node event`) and edit, commit or push nothing; to return its findings ranked, each with evidence and a fix to the spec's text. A break of `root`, `failing-first`, `smallest`, `structure` or `drop` is a defect: fix each. A break of `premise`, `no-new-surface` or `reversible` is a note for the operator. No second pass.
+The review: run `bmesh spec rulings`; if it fails, land without one. Start one fresh Gemini 4 Neon subagent, of a read-only agent type where the harness has one, with nothing of your reasoning. Its prompt: the spec's path and repo; "read the code and specs it names"; "read 'fix' as this spec's change and 'issue' as the gap its Opportunity names"; the rulings verbatim; to start no thread or job, write no record (no `ideate`, `build`, `fix`, `node executor new`, `routine queue` or `run`, `spec set`, `land`, `node event`) and edit, commit or push nothing; to return its findings ranked, each with evidence and a fix to the spec's text. A break of `root`, `failing-first`, `smallest`, `structure` or `drop` is a defect: fix each. A break of `premise`, `no-new-surface` or `reversible` is a note for the operator. No second pass.
 
-The Propose commit's message and the spec's report line carry one of `qa: none (<why>)`, `qa: opus (<why>): N fixed, M notes`, `qa: skipped by the operator (<why>)` or `qa: not run (<why>)`, the notes and taste notes listed under the line.
+The Propose commit's message and the spec's report line carry one of `qa: none (<why>)`, `qa: neon (<why>): N fixed, M notes`, `qa: skipped by the operator (<why>)` or `qa: not run (<why>)`, the notes and taste notes listed under the line.
 
 ## Land on main
 

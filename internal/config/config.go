@@ -55,6 +55,7 @@ type RunnerConfig struct {
 	Worktrees string
 	Checkouts string // routine jobs' checkouts
 	Claude    string // the claude command, split on spaces when run
+	Agy       string // the agy command, split on spaces when run
 	MaxLeads  int    `toml:"max_leads"` // leads at once on this box; 0 = no cap
 }
 
@@ -282,11 +283,11 @@ func defaults() *Config {
 		Box:   BoxConfig{Role: "admin"},
 		Hub:   HubConfig{Listen: DefaultListen},
 		Serve: ServeConfig{ConsoleListen: DefaultListen},
-		Runner: RunnerConfig{Kind: "t3", T3Server: "http://127.0.0.1:3773", T3Runtime: "auto",
-			Worktrees: "~/.bmesh/worktrees", Checkouts: "~/.bmesh/checkouts", Claude: "claude"},
+		Runner: RunnerConfig{Kind: "t3", T3Server: "http://127.0.0.1:3773", T3Runtime: "full-access",
+			Worktrees: "~/.bmesh/worktrees", Checkouts: "~/.bmesh/checkouts", Claude: "claude", Agy: "agy"},
 		Liveness: LivenessConfig{Grace: 20 * time.Minute, PollEvery: 15 * time.Second},
 		Spec:     SpecConfig{Glob: "docs/proposals/{id}-*.md"},
-		Models: ModelsConfig{Lead: "claude-opus-5-5", LeadEffort: "high", Proposer: "claude-opus-5-5",
+		Models: ModelsConfig{Lead: "gemini-4-neon", LeadEffort: "high", Proposer: "gemini-4-neon",
 			ProposerEffort: "xhigh"},
 		Console:  ConsoleConfig{Hosts: map[string]string{}},
 		Routines: RoutinesConfig{KeepResults: 30 * 24 * time.Hour},

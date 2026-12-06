@@ -2,6 +2,7 @@ package instance
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -281,4 +282,198 @@ func TestParseResultForms(t *testing.T) {
 	if _, ok := parseResult([]byte(`{"type":"result"} trailing junk`)); ok {
 		t.Fatal("junk after the result: want not parsed")
 	}
+}
+
+func fakeAgy(t *testing.T) string {
+	t.Helper()
+	abs, err := filepath.Abs(filepath.Join("..", "..", "testdata", "fake-agy-model.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "sh " + abs
+}
+
+func runAgyLogged(t *testing.T, m *Model, j Job) (Reply, string, string) {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "log")
+	t.Setenv("FAKE_LOG", log)
+	r := m.Run(context.Background(), j)
+	argv, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := os.ReadFile(log + ".stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ev struct {
+		Event   string `json:"event"`
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(stdin, &ev); err != nil || ev.Event != "user" {
+		t.Fatalf("agy stdin %q: %v", string(stdin), err)
+	}
+	return r, strings.TrimSpace(string(argv)), ev.Message.Content
+}
+
+func TestAgyModelInstanceResumes(t *testing.T) {
+	k := kind.Kind{Name: "review", Model: "gemini-4-neon", Prompt: "REVIEW PROMPT\nEnd with VERDICT: ok", Allow: []string{"Bash(git diff:*)", "Bash(git log:*)"}}
+	m := NewModel(k, "gemini-4-neon", fakeAgy(t))
+	j := Job{ID: "j1", Kind: "review", Commit: "c0ffee", Tree: "7ree", Text: "base: abc", Dir: t.TempDir()}
+	t.Setenv("FAKE_RESULT", "looks good\nVERDICT: ok")
+	t.Setenv("FAKE_CONV", "conv-42")
+	t.Setenv("FAKE_INPUT", "19000")
+	t.Setenv("FAKE_CACHE_READ", "80000")
+
+	r, argv, prompt := runAgyLogged(t, m, j)
+	if !r.OK || !r.Judged || r.Context != 99000 || m.LastContext() != 99000 || m.SessionID() != "conv-42" || m.Uses() != 1 {
+		t.Fatalf("first reply %+v session %q uses %d ctx %d", r, m.SessionID(), m.Uses(), m.LastContext())
+	}
+	for _, want := range []string{"--model gemini-4-neon", "--input-format stream-json", "--output-format stream-json", "--disable-slash-commands", "--settings"} {
+		if !strings.Contains(argv, want) {
+			t.Fatalf("first argv %q lacks %q", argv, want)
+		}
+	}
+	if strings.Contains(argv, "-p=") || flag(argv, "--conversation") != "" || flag(argv, "--effort") != "" {
+		t.Fatalf("first argv %q: want stdin prompt and no --conversation or --effort", argv)
+	}
+	if !strings.Contains(prompt, "REVIEW PROMPT") || !strings.Contains(prompt, "base: abc") {
+		t.Fatalf("first prompt %q", prompt)
+	}
+
+	j.Effort = "max"
+	_, argv, prompt = runAgyLogged(t, m, j)
+	if flag(argv, "--conversation") != "conv-42" || flag(argv, "--effort") != "xhigh" {
+		t.Fatalf("second argv %q: want --conversation conv-42 and --effort xhigh", argv)
+	}
+	if strings.Contains(prompt, "REVIEW PROMPT") || !strings.Contains(prompt, "base: abc") {
+		t.Fatalf("second prompt %q: want job text only", prompt)
+	}
+
+	// gemini-4-carbon clamps xhigh to high.
+	mc := NewModel(kind.Kind{Name: "review", Model: "gemini-4-carbon", Prompt: "P"}, "gemini-4-carbon", fakeAgy(t))
+	j.Effort = "xhigh"
+	_, argv, _ = runAgyLogged(t, mc, j)
+	if flag(argv, "--effort") != "high" {
+		t.Fatalf("carbon argv %q: want --effort high", argv)
+	}
+}
+
+func TestAgySessionFlags(t *testing.T) {
+	parseSettings := func(t *testing.T, flags []string) (noSlash bool, raw, agentMode, perm string, allow, deny []string) {
+		t.Helper()
+		for i := 0; i < len(flags); i++ {
+			if flags[i] == "--disable-slash-commands" {
+				noSlash = true
+			}
+			if flags[i] == "--settings" && i+1 < len(flags) {
+				raw = flags[i+1]
+			}
+		}
+		var doc struct {
+			AgentMode      *string `json:"agentMode"`
+			ToolPermission string  `json:"toolPermission"`
+			Permissions    struct {
+				Allow []string `json:"allow"`
+				Deny  []string `json:"deny"`
+			} `json:"permissions"`
+		}
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+			t.Fatalf("settings %q: %v", raw, err)
+		}
+		if doc.AgentMode == nil {
+			t.Fatalf("settings %q missing explicit agentMode", raw)
+		}
+		return noSlash, raw, *doc.AgentMode, doc.ToolPermission, doc.Permissions.Allow, doc.Permissions.Deny
+	}
+
+	// Pure read-only kind: explicit empty allow array (never omitted) and command(*) denied.
+	noSlash, raw, agentMode, perm, allow, deny := parseSettings(t, AgySessionFlags(nil))
+	if !noSlash || agentMode != "" || perm != "request-review" || !strings.Contains(raw, `"allow":[]`) || len(allow) != 0 ||
+		strings.Join(deny, ",") != "command(*),write_file(*),mcp(*),read_url(*),execute_url(*)" {
+		t.Fatalf("empty allow: noSlash=%v agentMode=%q perm=%q allow=%v deny=%v raw=%s", noSlash, agentMode, perm, allow, deny, raw)
+	}
+
+	// Review kind: git commands allowed, command(*) not denied, write/mcp/url denied.
+	noSlash, _, agentMode, perm, allow, deny = parseSettings(t, AgySessionFlags([]string{"Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"}))
+	if !noSlash || agentMode != "" || perm != "request-review" ||
+		strings.Join(allow, ",") != "command(git diff),command(git log),command(git show)" ||
+		strings.Join(deny, ",") != "write_file(*),mcp(*),read_url(*),execute_url(*)" {
+		t.Fatalf("review flags: noSlash=%v perm=%q allow=%v deny=%v", noSlash, perm, allow, deny)
+	}
+
+	// Per-tool MCP preserved; malformed mcp__ ignored; read-only web still denies execute_url(*).
+	noSlash, _, _, _, allow, deny = parseSettings(t, AgySessionFlags([]string{"Skill", "mcp__gh__list", "mcp__", "mcp____bad", "Edit", "WebFetch"}))
+	if noSlash || strings.Join(allow, ",") != "mcp(gh/list),write_file(*),read_url(*)" ||
+		strings.Join(deny, ",") != "command(*),execute_url(*)" {
+		t.Fatalf("scoped flags: noSlash=%v allow=%v deny=%v", noSlash, allow, deny)
+	}
+
+	// Bare execute_url allows execute_url(*) and still denies read_url(*).
+	_, _, _, _, allow, deny = parseSettings(t, AgySessionFlags([]string{"execute_url", "mcp__srv"}))
+	if strings.Join(allow, ",") != "execute_url(*),mcp(srv/*)" ||
+		strings.Join(deny, ",") != "command(*),write_file(*),read_url(*)" {
+		t.Fatalf("exec_url flags: allow=%v deny=%v", allow, deny)
+	}
+}
+
+func TestAgyModelErrorsAndVerdicts(t *testing.T) {
+	k := kind.Kind{Name: "review", Model: "gemini-4-neon", Prompt: "Review. End with VERDICT: ok or VERDICT: fail."}
+	j := Job{ID: "j1", Kind: "review", Text: "t", Dir: t.TempDir()}
+
+	t.Run("verdict fail", func(t *testing.T) {
+		t.Setenv("FAKE_RESULT", "bug\nVERDICT: fail")
+		r := NewModel(k, "gemini-4-neon", fakeAgy(t)).Run(context.Background(), j)
+		if r.OK || !r.Judged {
+			t.Fatalf("got %+v", r)
+		}
+	})
+	t.Run("missing verdict fails when requested", func(t *testing.T) {
+		t.Setenv("FAKE_RESULT", "all good")
+		r := NewModel(k, "gemini-4-neon", fakeAgy(t)).Run(context.Background(), j)
+		if r.OK || !r.Judged {
+			t.Fatalf("got %+v", r)
+		}
+	})
+	t.Run("status error without conversation_id resets session", func(t *testing.T) {
+		m := NewModel(k, "gemini-4-neon", fakeAgy(t))
+		t.Setenv("FAKE_STATUS", "ERROR")
+		t.Setenv("FAKE_ERROR", "quota exceeded")
+		t.Setenv("FAKE_NO_CONV", "1")
+		r := m.Run(context.Background(), j)
+		if r.OK || r.Judged || r.Output != "quota exceeded" || m.Uses() != 0 || m.SessionID() != "" {
+			t.Fatalf("first error %+v uses=%d session=%q", r, m.Uses(), m.SessionID())
+		}
+		// Next run starts fresh with full prompt and no --conversation.
+		t.Setenv("FAKE_STATUS", "SUCCESS")
+		t.Setenv("FAKE_ERROR", "")
+		t.Setenv("FAKE_NO_CONV", "")
+		t.Setenv("FAKE_RESULT", "VERDICT: ok")
+		r, argv, prompt := runAgyLogged(t, m, j)
+		if !r.OK || flag(argv, "--conversation") != "" || !strings.Contains(prompt, "Review.") {
+			t.Fatalf("recovery reply %+v argv %q prompt %q", r, argv, prompt)
+		}
+	})
+	t.Run("denied action empty response unjudged", func(t *testing.T) {
+		t.Setenv("FAKE_RESULT", "")
+		t.Setenv("FAKE_DENIED", "1")
+		r := NewModel(k, "gemini-4-neon", fakeAgy(t)).Run(context.Background(), j)
+		if r.OK || r.Judged || !strings.HasPrefix(r.Output, "[agy denied tool: command (Bash)]") {
+			t.Fatalf("got %+v", r)
+		}
+	})
+	t.Run("bad json rotates session", func(t *testing.T) {
+		m := NewModel(k, "gemini-4-neon", fakeAgy(t))
+		t.Setenv("FAKE_RESULT", "VERDICT: ok")
+		t.Setenv("FAKE_CONV", "conv-1")
+		if r := m.Run(context.Background(), j); !r.OK || m.Uses() != 1 {
+			t.Fatalf("first %+v", r)
+		}
+		t.Setenv("FAKE_NOJSON", "1")
+		if r := m.Run(context.Background(), j); r.OK || r.Judged || !strings.HasPrefix(r.Output, "[bad agy output]") || m.Uses() != 0 {
+			t.Fatalf("bad %+v uses %d", r, m.Uses())
+		}
+	})
 }

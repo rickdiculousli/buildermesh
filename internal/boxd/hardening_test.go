@@ -390,3 +390,30 @@ func TestModelRoutinePayloadGate(t *testing.T) {
 		t.Fatalf("plain result %+v ok %v: want a patch id", r, ok)
 	}
 }
+
+func TestRoutineGeminiUsesAgyBin(t *testing.T) {
+	e := newEnv(t, "worker")
+	e.join(false)
+	bare, dev := e.origin("tool")
+	commit(t, dev, ".bmesh/routines/rev.toml", "mode = \"fresh\"\nmodels = [\"gemini-4-neon\"]\nallow = [\"Bash(git diff:*)\"]\nprompt = \"Review\\nVERDICT: ok\"\n", "add gemini rev")
+	run(t, dev, "push", "--quiet", "origin", "HEAD:main")
+	run(t, dev, "checkout", "--quiet", "-b", "feature")
+	sha := commit(t, dev, "feature.txt", "f\n", "feature")
+	run(t, dev, "push", "--quiet", "origin", "feature")
+	dir := e.clone(bare, "tool")
+	e.putRepo(store.Repo{Name: "tool", Path: "~/repos/tool", Mode: "ship", Remote: bare, RoutinesJSON: `["rev"]`})
+	fake, err := filepath.Abs("../../testdata/fake-agy-model.sh")
+	must(t, err)
+	agy := filepath.Join(e.root, "agy")
+	must(t, os.WriteFile(agy, []byte("#!/bin/sh\nFAKE_RESULT='VERDICT: ok' exec sh "+fake+" \"$@\"\n"), 0o755))
+	cfg := e.config()
+	cfg.RoutinesEnabled, cfg.ClaudeBin, cfg.AgyBin = true, "false", agy
+	e.start(cfg)
+	tree := run(t, dir, "rev-parse", sha+"^{tree}")
+	if j := e.finished(e.enqueue(store.Job{Queue: "routine.rev", Repo: "tool", CommitSHA: sha, PayloadJSON: `{"Effort":"high","Text":"base: abc"}`})); j.Status != store.JobOK {
+		t.Fatalf("gemini routine failed: %+v", j)
+	}
+	if r, ok, _ := e.op.FindResult(bg, "rev", tree, ""); !ok || !r.OK || r.Model != "gemini-4-neon" || r.PatchID == "" {
+		t.Fatalf("gemini result %+v ok %v", r, ok)
+	}
+}

@@ -211,7 +211,11 @@ func (a *app) runKind(ctx context.Context, c *hubclient.Client, repo string, k k
 	}
 	var inst instance.Instance
 	if k.IsModel() {
-		inst = instance.NewModel(k, model, claudeCommand(a.cfg))
+		bin := claudeCommand(a.cfg)
+		if instance.IsGemini(model) {
+			bin = agyCommand(a.cfg)
+		}
+		inst = instance.NewModel(k, model, bin)
 	} else {
 		inst = instance.NewCommand(k)
 	}

@@ -26,7 +26,7 @@ var fixerRE = regexp.MustCompile(`^(.*)-fix-(\d+)$`)
 
 // cmdFix starts the fix lead on a repo's pending feedback: node and
 // family <repo>-fix-<N>, role fixer, on the row's host (another box's
-// through the hub), on Opus (or --model). Its brief is the embedded fix
+// through the hub), on [models] lead (or --model). Its brief is the embedded fix
 // template, which carries the rulings. It refuses beside a live fixer of
 // the repo, so the queue has one writer. The repo is --repo, else the one
 // bmesh is built from, else this directory's.
@@ -34,7 +34,7 @@ func (a *app) cmdFix(args []string) error {
 	fs := a.flags("fix")
 	repoName := fs.String("repo", "", "the repo whose feedback the fixer rules on")
 	family := fs.String("family", "", "the build family whose feedback it clears (default the repo's one family with feedback pending)")
-	model := fs.String("model", "", "model the fixer runs on (default Opus)")
+	model := fs.String("model", "", "model the fixer runs on (default [models] lead)")
 	effort := fs.String("effort", "", "the fixer's effort (default [models] lead_effort)")
 	here := fs.Bool("here", false, "start it on this box, whatever the repo's host")
 	pos, err := parse(fs, args)
@@ -106,7 +106,7 @@ func (a *app) cmdFix(args []string) error {
 		return fail(exitRefused, "refused: %v", err)
 	}
 	if *model == "" {
-		*model = spec.Judges["opus"]
+		*model = cmpOr(a.cfg.Models.Lead, spec.Judges["neon"])
 	}
 	path := fmt.Sprintf("%s-fix-%d", gitwork.RepoToken(row.Name), n+1)
 	values := brief.RowValues(configRepo(row), repoPath)

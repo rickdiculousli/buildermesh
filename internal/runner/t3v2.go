@@ -397,6 +397,9 @@ func (r *T3) start(ctx context.Context, s StartSpec) (Started, error) {
 	if err != nil {
 		return Started{}, err
 	}
+	if strings.HasPrefix(s.Model, "gemini-") && mode != "full-access" {
+		return Started{}, fmt.Errorf("runner: model %s requires [runner] t3_runtime_mode = \"full-access\" (got %s); set it in config.toml and run bmesh t3 login", s.Model, mode)
+	}
 	brief, err := os.ReadFile(s.BriefPath)
 	if err != nil {
 		return Started{}, err
@@ -405,10 +408,7 @@ func (r *T3) start(ctx context.Context, s StartSpec) (Started, error) {
 	if err != nil {
 		return Started{}, err
 	}
-	model := map[string]any{"provider": "claudeAgent", "model": s.Model}
-	if s.Effort != "" {
-		model["options"] = map[string]any{"effort": s.Effort}
-	}
+	model := t3ModelSelection(s.Model, s.Effort)
 	started := Started{Branch: s.Branch, Worktree: s.Worktree}
 	var ws map[string]any
 	if s.Worktree != "" {
@@ -450,6 +450,30 @@ func (r *T3) start(ctx context.Context, s StartSpec) (Started, error) {
 		started.Worktree = r.waitWorktree(ctx, out.ThreadID)
 	}
 	return started, nil
+}
+
+// t3ModelSelection builds T3's modelSelection object: Gemini models route to
+// Antigravity with thought_level; other models route to claudeAgent with effort.
+func t3ModelSelection(model, effort string) map[string]any {
+	if strings.HasPrefix(model, "gemini-") {
+		sel := map[string]any{"provider": "antigravity", "model": model}
+		if effort != "" {
+			level := effort
+			if level == "max" {
+				level = "xhigh"
+			}
+			if model == "gemini-4-carbon" && level == "xhigh" {
+				level = "high"
+			}
+			sel["options"] = map[string]any{"thought_level": level}
+		}
+		return sel
+	}
+	sel := map[string]any{"provider": "claudeAgent", "model": model}
+	if effort != "" {
+		sel["options"] = map[string]any{"effort": effort}
+	}
+	return sel
 }
 
 // reconcile finds a thread a lost launch made: the newest thread of project

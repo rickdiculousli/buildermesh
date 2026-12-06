@@ -106,7 +106,8 @@ type Config struct {
 	Reexec    func() error // nil: Run returns ErrRestart
 	Land      LandFunc     // nil: the lander is off
 	RPC       RPCExecutor  // build, ideate and fix; nil refuses them
-	ClaudeBin string       // model routine kinds; default claude
+	ClaudeBin string       // Claude model routine kinds; default claude
+	AgyBin    string       // Gemini model routine kinds; default agy
 }
 
 // Daemon is one box's daemon. Make one with New.
@@ -205,6 +206,9 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	if cfg.ClaudeBin == "" {
 		cfg.ClaudeBin = "claude"
+	}
+	if cfg.AgyBin == "" {
+		cfg.AgyBin = "agy"
 	}
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 		return nil, err

@@ -493,6 +493,25 @@ func TestLandQueuesReviewWithBaseBriefAndEffort(t *testing.T) {
 	}
 }
 
+func TestRoutineRunGeminiUsesAgyCommand(t *testing.T) {
+	e := setup(t)
+	checkout, _ := e.repo("demo", map[string]string{
+		".bmesh/routines/review.toml": "mode = \"fresh\"\nmodels = [\"gemini-4-neon\"]\nallow = [\"Bash(git diff:*)\"]\nprompt = \"Review\\nVERDICT: ok\"\n",
+	})
+	t.Chdir(checkout)
+	t.Setenv("BMESH_CLAUDE_COMMAND", "false")
+	t.Setenv("FAKE_RESULT", "looks clean\nVERDICT: ok")
+	out := e.ok("routine", "run", "review")
+	if !strings.Contains(out, "review ok t:") {
+		t.Fatalf("output %q", out)
+	}
+	tree := testutil.Git(t, checkout, "rev-parse", "HEAD^{tree}")
+	r, ok, err := e.st.FindResult(bg, "review", tree, "")
+	if err != nil || !ok || !r.OK || r.Model != "gemini-4-neon" {
+		t.Fatalf("result %+v ok=%v err=%v", r, ok, err)
+	}
+}
+
 // A spec's size at a ref whose ledger doesn't read is M, so a broken main
 // never lets a branch's XS skip review.
 func TestSizeAtFailsClosed(t *testing.T) {

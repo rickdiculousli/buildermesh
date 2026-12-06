@@ -46,7 +46,7 @@ func TestMain(m *testing.M) {
 	gitcfg := filepath.Join(dir, "gitconfig")
 	os.WriteFile(gitcfg, []byte("[init]\n\tdefaultBranch = main\n"), 0o644)
 	for k, v := range map[string]string{
-		"BMESH_CLAUDE_COMMAND": fake("claude", "[]"), "BMESH_CODEX_COMMAND": fake("codex", `{"installed":[]}`),
+		"BMESH_CLAUDE_COMMAND": fake("claude", "[]"), "BMESH_AGY_COMMAND": fake("agy-model", "[]"), "BMESH_CODEX_COMMAND": fake("codex", `{"installed":[]}`),
 		"BMESH_ANTIGRAVITY_COMMAND":    fake("agy", "[]"),
 		"BMESH_ANTIGRAVITY_CONFIG_DIR": filepath.Join(dir, "agy"),
 		"GIT_CONFIG_GLOBAL":            gitcfg, "GIT_CONFIG_NOSYSTEM": "1",

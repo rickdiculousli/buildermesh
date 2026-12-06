@@ -53,6 +53,7 @@ A node that resolves from none of these is `no node for this directory; pass --n
 | `BMESH_KEY_STORE` | `keychain` or `file`, when `[box] key_store` is unset |
 | `BMESH_KEY_PASSPHRASE` | the file key store's passphrase, for a box with no terminal |
 | `BMESH_CLAUDE_COMMAND` | the `claude` command, over `[runner] claude` |
+| `BMESH_AGY_COMMAND` | the `agy` command, over `[runner] agy` (also honored by Antigravity plugin sync alongside `BMESH_ANTIGRAVITY_COMMAND`) |
 | `XDG_STATE_HOME` | the state dir's parent (`$XDG_STATE_HOME/bmesh`) on any OS |
 | `CLAUDE_CODE_SESSION_ID` | the Claude Code session [`node context`](#bmesh-node-context) measures |
 
@@ -161,7 +162,7 @@ Signs bmesh on this box in to T3, the session runner `[runner] kind = "t3"` uses
 | `--timeout D` | how long to wait for the approval (default 1h) |
 | `--status` | print the sign-in: `<box>: <access>, <days left>` and `server <url>, scopes <scopes>, expires <time>` |
 
-It prints the steps: open an SSH tunnel to this box's T3 from the machine with the browser (`ssh -N -L <port>:localhost:<port> <box>`), pair that browser with T3 first if it isn't (`t3 auth pairing create` on this box), open the authorize URL, choose `Auto` (or `Full access` under `t3_runtime_mode = "full-access"`) and approve. It waits for the browser on `localhost:<port>`, or for the URL the browser ended on pasted on stdin, then prints `signed in: <box>: <access>, <days left> (token in <path>)`.
+It prints the steps: open an SSH tunnel to this box's T3 from the machine with the browser (`ssh -N -L <port>:localhost:<port> <box>`), pair that browser with T3 first if it isn't (`t3 auth pairing create` on this box), open the authorize URL, choose `Full access` (or `Auto` under `t3_runtime_mode = "auto"`, for Claude-only boxes; Antigravity needs `Full access`) and approve. It waits for the browser on `localhost:<port>`, or for the URL the browser ended on pasted on stdin, then prints `signed in: <box>: <access>, <days left> (token in <path>)`.
 
 **Refusals.** `no T3 sign-in on <box>; run bmesh t3 login` and `T3 sign-in missing or expired; run bmesh t3 login` (`--status`); `no sign-in within <timeout>` (exit 5); `this sign-in allows <access>, below [runner] t3_runtime_mode <mode>: leads won't start; run bmesh t3 login and approve <level>`.
 
@@ -363,7 +364,7 @@ Lifts a lead's hold and wakes it with a `release` message, `released[: <text>]`.
 bmesh fix [--repo R] [--family F] [--model M] [--effort E]
 ```
 
-Starts the fixer on a repo's pending feedback: node `<repo>-fix-<N>`, role `fixer`, on the row's `host` (another box's through the hub), on Opus unless `--model`. Its brief is the embedded `fix` template, which carries the rulings; it follows the `fix` skill. The repo is `--repo`, else the one bmesh is built from, else this directory's. `--family` is the build family whose feedback it rules on (the daemon's start passes it); without it, the repo's one build family with feedback pending. The daemon starts one on its own (see [The fixer](#the-fixer)). Prints `fix: <path> started (thread <id>, <model>, on <box>)`.
+Starts the fixer on a repo's pending feedback: node `<repo>-fix-<N>`, role `fixer`, on the row's `host` (another box's through the hub), on `[models] lead` unless `--model`. Its brief is the embedded `fix` template, which carries the rulings; it follows the `fix` skill. The repo is `--repo`, else the one bmesh is built from, else this directory's. `--family` is the build family whose feedback it rules on (the daemon's start passes it); without it, the repo's one build family with feedback pending. The daemon starts one on its own (see [The fixer](#the-fixer)). Prints `fix: <path> started (thread <id>, <model>, on <box>)`.
 
 **Refusals.** `refused: <repo> is <mode>; fixes are for ship repos only`; `refused: no build family of <repo> has feedback pending`; `refused: families <F>, <F> have feedback pending; pass --family`; `refused: <box> is a secure box; a fixer never runs on one`; `refused: <box> is an admin box on a multi-box mesh; a fixer never runs on one`; `refused: fixer <path> is <state>; one fixer writes the queue`.
 
@@ -829,7 +830,7 @@ A repo's specs live in `docs/proposals/NNN-slug.md` (`[spec] glob`): a flat `key
 
 ### Landing
 
-A lead lands its own spec: the spec reads `done` in the tree that lands, every routine its row lists has a passing result recorded for that tree, and the landed commit carries the proof (see [`bmesh land`](#bmesh-land)). The review is sized by the change as built: none for `XS` or `S`, else the repo's `review` kind (Opus in a fresh session, at medium effort for `M` and high for `L` or larger, an effort bmesh sets on the job). The size is the largest of the spec's on `main`, on the branch, and `land --size`, so a branch never shrinks its review away.
+A lead lands its own spec: the spec reads `done` in the tree that lands, every routine its row lists has a passing result recorded for that tree, and the landed commit carries the proof (see [`bmesh land`](#bmesh-land)). The review is sized by the change as built: none for `XS` or `S`, else the repo's `review` kind (Gemini 4 Neon in a fresh session, at medium effort for `M` and high for `L` or larger, an effort bmesh sets on the job). The size is the largest of the spec's on `main`, on the branch, and `land --size`, so a branch never shrinks its review away.
 
 #### The verified line
 
@@ -837,7 +838,7 @@ The landed commit's message ends with two trailers:
 
 ```
 Spec: 012
-Verified: review ok t:0123abcd m:claude-opus-5-5; verify ok t:0123abcd
+Verified: review ok t:0123abcd m:gemini-4-neon; verify ok t:0123abcd
 ```
 
 Each entry is `<kind> ok|fail t:<tree8>[ m:<model>][ c:<tree8>]`: the kind, its verdict, the first eight characters of the landed tree, the model of a model kind, and `c:` the tree a model kind's result was carried from when the diff is the same. [`bmesh node event done`](#bmesh-node-event) checks it; [`bmesh spec verified`](#bmesh-spec-verified) prints it for a commit.
@@ -849,7 +850,7 @@ A **routine kind** is a check a repo records results for, one file each in `.bme
 | Key | What it is |
 |---|---|
 | `mode` | `inline` (run in the caller's worktree, by `routine run` or a landing) or `fresh` (the default: queued, run by a box in a fresh detached worktree at the commit) |
-| `command` | the shell command; or `model` / `models`, the model(s) a model kind runs, with `prompt` and `allow` (the tools it may use) |
+| `command` | the shell command; or `model` / `models`, the model(s) a model kind runs (`gemini-*` through headless `agy --input-format stream-json --output-format stream-json`, other models through `claude -p`), with `prompt` and `allow` (the tools it may use) |
 | `deterministic` | a recorded result for the tree answers a repeat run |
 | `os` | the OS a box needs to run it (`darwin`, `linux`, `windows`) |
 | `timeout` | its cap (default 20m) |
@@ -892,8 +893,8 @@ Every box checks for a newer bmesh every `[update] check_every` (default 6h), wh
 
 The runner starts and drives a node's session:
 
-- **`t3`**: a thread in this box's T3 (`[runner] t3_server`, signed in with [`bmesh t3 login`](#bmesh-t3)), at `t3_runtime_mode` `auto` or `full-access`. A done node's thread is settled off T3's active list once.
-- **`claude`**: a headless `claude` session per turn (`[runner] claude`, or `BMESH_CLAUDE_COMMAND`), resumed by its session id, `BMESH_NODE`, `BMESH_TOKEN` and `BMESH_CONFIG` in its environment.
+- **`t3`**: a thread in this box's T3 (`[runner] t3_server`, signed in with [`bmesh t3 login`](#bmesh-t3)), at `t3_runtime_mode` `full-access` (required for unattended Antigravity threads) or `auto` (Claude only). Models prefixed `gemini-` launch on T3's `antigravity` provider with `thought_level`; other models launch on `claudeAgent` with `effort`. A done node's thread is settled off T3's active list once.
+- **`claude`**: a headless `claude` session per turn (`[runner] claude`, or `BMESH_CLAUDE_COMMAND`), resumed by its session id, `BMESH_NODE`, `BMESH_TOKEN` and `BMESH_CONFIG` in its environment. Set `[models]` to Claude models on a `claude`-runner box (defaults are Gemini).
 
 `[runner] max_leads` caps the live leads on a box (0 for none).
 
@@ -958,16 +959,17 @@ The hub retains `box_metrics` for seven days. When a box cannot reach the hub, i
 | `[serve] console_listen` | `127.0.0.1:3774` | the console's address, loopback only |
 | `[runner] kind` | `t3` | `t3` or `claude` |
 | `[runner] t3_server` | `http://127.0.0.1:3773` | this box's T3 |
-| `[runner] t3_runtime_mode` | `auto` | `auto` or `full-access` |
+| `[runner] t3_runtime_mode` | `full-access` | `full-access` (Antigravity and Claude) or `auto` (Claude only) |
 | `[runner] worktrees` | `~/.bmesh/worktrees` | where sessions' worktrees go (`<root>/<repo>/<branch>`) |
 | `[runner] checkouts` | `~/.bmesh/checkouts` | routine jobs' and the updater's checkouts |
 | `[runner] claude` | `claude` | the `claude` command, split on spaces |
+| `[runner] agy` | `agy` | the `agy` command, split on spaces |
 | `[runner] max_leads` | `0` | live leads at once on this box; 0 for no cap |
 | `[liveness] grace` | `20m` | a working node with no turn this long is `silent` |
 | `[liveness] poll_every` | `15s` | the session poll |
 | `[spec] glob` | `docs/proposals/{id}-*.md` | where a repo's specs are |
-| `[models] lead`, `lead_effort` | `claude-opus-5-5`, `high` | a lead's model when the spec names no judge, and its effort |
-| `[models] proposer`, `proposer_effort` | `claude-opus-5-5`, `xhigh` | a round's model and effort |
+| `[models] lead`, `lead_effort` | `gemini-4-neon`, `high` | a lead's model when the spec names no judge, and its effort |
+| `[models] proposer`, `proposer_effort` | `gemini-4-neon`, `xhigh` | a round's model and effort |
 | `[console] thread_url` | none | a T3 thread link template, `{thread}` replaced by the thread id |
 | `[console.hosts] <box>` | none | the template for another box's leads |
 | `[routines] enabled` | on, off on a secure box | run queued routine jobs here |

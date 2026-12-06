@@ -145,20 +145,20 @@ With no other boxes, `bmesh serve` runs the hub on loopback and the same command
 ## Proof before main
 
 <p align="center">
-  <img alt="A lead runs bmesh land, and its box's daemon lands it under the land.app lease: it rebases the branch onto origin/main, runs verify, carries the Opus review across the rebase because the diff is unchanged, writes the Spec and Verified trailers into the commit, pushes main, marks the lead done and tells it; the trailers are then on origin/main" src="docs/assets/land.svg" width="100%">
+  <img alt="A lead runs bmesh land, and its box's daemon lands it under the land.app lease: it rebases the branch onto origin/main, runs verify, carries the Gemini 4 Neon review across the rebase because the diff is unchanged, writes the Spec and Verified trailers into the commit, pushes main, marks the lead done and tells it; the trailers are then on origin/main" src="docs/assets/land.svg" width="100%">
 </p>
 
 A lead runs `bmesh land --text "<done line>"` and ends its turn. Its box's daemon lands it under the `land.<repo>` lease, one landing of a repo at a time across every box:
 
 1. Fetch `origin/main` and rebase onto it; a conflict goes back to the lead.
 2. Check the spec reads `done` in the branch: a spec lands with its code.
-3. Get a result for every routine the repo's row lists, for the exact tree it lands: recorded, run here, carried from an earlier tree with the same diff (the review, when a rebase left the change as it was), or queued and waited for. Only results a box or the operator recorded count. The Opus review runs only for changes sized M or larger.
+3. Get a result for every routine the repo's row lists, for the exact tree it lands: recorded, run here, carried from an earlier tree with the same diff (the review, when a rebase left the change as it was), or queued and waited for. Only results a box or the operator recorded count. The Gemini 4 Neon review runs only for changes sized M or larger.
 4. Reword the last commit to carry the proof as two trailers, check the lead's hold once more, and push `main`.
 5. Mark the lead `done` and tell its session `landed: <done line>`; a refusal goes back the same way, with the reason.
 
 ```
 Spec: 012
-Verified: review ok t:3f2a9c1e m:claude-opus-5-5 c:81d0b7a4; verify ok t:3f2a9c1e
+Verified: review ok t:3f2a9c1e m:gemini-4-neon c:81d0b7a4; verify ok t:3f2a9c1e
 ```
 
 `t:` is the landed tree, `m:` the model a review ran on, and `c:` the tree a carried result was recorded for. `bmesh node event done --commit <sha>` accepts a lead's landing only when that commit is on `origin/main` and every entry is backed by a recorded result for its tree.
@@ -176,10 +176,10 @@ Verified: review ok t:3f2a9c1e m:claude-opus-5-5 c:81d0b7a4; verify ok t:3f2a9c1
 1. **Propose.** `bmesh ideate app` starts a round on the repo's host: an engineer thread reads the repo (and runs the app when its row lists surfaces), lands a spec on `main` for each idea sized M or larger, and pitches the rest as one-line ideas, all in one ranked list.
 2. **Choose.** Picking is building: `bmesh build app 012 014` checks that `main` passes `verify` and starts a lead for each. Decline one with `bmesh spec set --repo app --id 013 --status rejected --field reason="covered by 012" --land`, or shelve it with `--status later`.
 3. **Build.** Each lead builds its spec in its own worktree, handing pieces to executors. `main` still reads the spec as it was until the lead lands it `done`.
-4. **Verify.** Routines run `verify` (the repo's tests) and, for larger changes, `review` (Opus, in a session that never saw the change).
+4. **Verify.** Routines run `verify` (the repo's tests) and, for larger changes, `review` (Gemini 4 Neon, in a session that never saw the change).
 5. **Land.** As above. Leads report friction outside their spec as feedback; once a batch settles, its fixer rules on each issue, makes the small fixes itself and specs the rest.
 
-In a chat with the plugin, say it in your own words: "proposals for app", "build 1 and 3", "decline 2", "what's building", "hold app-012", "ship app". A fix or a tweak skips all of this: say "fix the login button in app", and the `work` skill makes the change in the chat, runs `verify`, reviews its own diff with [ponytail](https://github.com/DietrichGebert/ponytail)'s review (plus an Opus review when it crosses modules), and pushes it to `main`.
+In a chat with the plugin, say it in your own words: "proposals for app", "build 1 and 3", "decline 2", "what's building", "hold app-012", "ship app". A fix or a tweak skips all of this: say "fix the login button in app", and the `work` skill makes the change in the chat, runs `verify`, reviews its own diff with [ponytail](https://github.com/DietrichGebert/ponytail)'s review (plus a Gemini 4 Neon review when it crosses modules), and pushes it to `main`.
 
 ## The console and metrics
 

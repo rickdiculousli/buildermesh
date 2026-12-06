@@ -111,6 +111,36 @@ func TestT3V2StartRegistersTheProjectWithFullAccess(t *testing.T) {
 	}
 }
 
+func TestT3V2StartRoutesGeminiToAntigravity(t *testing.T) {
+	r, fake, _ := v2Setup(t, "full-access", "full-access")
+	repo := t.TempDir()
+	brief := writeBriefFile(t, "build spec 012")
+	for _, tc := range []struct {
+		model, effort, wantSel string
+	}{
+		{"gemini-4-neon", "high", `{"model":"gemini-4-neon","options":{"thought_level":"high"},"provider":"antigravity"}`},
+		{"gemini-4-neon", "max", `{"model":"gemini-4-neon","options":{"thought_level":"xhigh"},"provider":"antigravity"}`},
+		{"gemini-4-carbon", "xhigh", `{"model":"gemini-4-carbon","options":{"thought_level":"high"},"provider":"antigravity"}`},
+		{"gemini-4-hydrogen", "", `{"model":"gemini-4-hydrogen","provider":"antigravity"}`},
+		{"claude-opus-5-5", "high", `{"model":"claude-opus-5-5","options":{"effort":"high"},"provider":"claudeAgent"}`},
+	} {
+		if _, err := r.Start(context.Background(), StartSpec{RepoPath: repo, Model: tc.model, Effort: tc.effort, Title: "t", BriefPath: brief, ThreadID: tc.model + "-" + tc.effort}); err != nil {
+			t.Fatalf("%s/%s: %v", tc.model, tc.effort, err)
+		}
+		if got := jsonOf(lastCall(fake, "t3_thread_launch")["modelSelection"]); got != tc.wantSel {
+			t.Errorf("%s/%s: modelSelection %s, want %s", tc.model, tc.effort, got, tc.wantSel)
+		}
+	}
+	// Gemini on auto runtime mode is refused instead of launching supervised.
+	ra, fakeA, _ := v2Setup(t, "auto", "auto")
+	fakeA.Do(func(s *t3fake.Server) {
+		s.Projects = append(s.Projects, t3fake.Project{ID: "mcp:p1", WorkspaceRoot: repo})
+	})
+	if _, err := ra.Start(context.Background(), StartSpec{RepoPath: repo, Model: "gemini-4-neon", Effort: "high", Title: "t", BriefPath: brief, ThreadID: "u"}); err == nil || !strings.Contains(err.Error(), `t3_runtime_mode = "full-access"`) {
+		t.Fatalf("gemini on auto: got %v, want full-access refusal", err)
+	}
+}
+
 func TestT3V2StartReconcilesALostReplyByBranch(t *testing.T) {
 	r, fake, _ := v2Setup(t, "auto", "auto")
 	repo := t.TempDir()

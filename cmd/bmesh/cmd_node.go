@@ -491,7 +491,7 @@ func (a *app) executorNew(args []string) error {
 	if *model != "" {
 		on = "on `" + *model + "`"
 	}
-	start, resume := brief.ExecutorLead(a.cfg.Runner.Kind == "t3", on)
+	start, resume := brief.ExecutorLead(a.cfg.Runner.Kind == "t3", on, *model)
 	header, err := brief.Render("", "executor", map[string]string{"path": path, "worktree": wt, "branch": branch, "start": start, "resume": resume, "setup_step": setupStep})
 	if err != nil {
 		return err

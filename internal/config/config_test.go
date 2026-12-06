@@ -15,6 +15,7 @@ func TestLoadMissingFileIsDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Box.Role != "admin" || c.Hub.Listen != DefaultListen || c.Serve.ConsoleListen != DefaultListen || c.Runner.Kind != "t3" ||
+		c.Runner.T3Runtime != "full-access" || c.Runner.Agy != "agy" || c.Models.Lead != "gemini-4-neon" || c.Models.Proposer != "gemini-4-neon" ||
 		c.Liveness.Grace != 20*time.Minute || c.Prune.After != 7*24*time.Hour || c.Spec.Glob != "docs/proposals/{id}-*.md" ||
 		c.Runner.T3Server != "http://127.0.0.1:3773" || c.Member() || !c.RoutinesOn() {
 		t.Fatalf("defaults wrong: %+v", c)

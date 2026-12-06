@@ -46,9 +46,19 @@ func TestParseRefusesMalformed(t *testing.T) {
 }
 
 func TestModelFor(t *testing.T) {
-	m, err := ModelFor(mustParse(t, ledgerSpec, "x/012-a.md"))
-	if err != nil || m != "claude-sonnet-5-5" {
-		t.Fatal(m, err)
+	for judge, want := range map[string]string{
+		"neon":     "gemini-4-neon",
+		"hydrogen": "gemini-4-hydrogen",
+		"carbon":   "gemini-4-carbon",
+		"opus":     "gemini-4-neon",
+		"fable":    "gemini-4-neon",
+		"sonnet":   "gemini-4-hydrogen",
+	} {
+		s := mustParse(t, strings.Replace(ledgerSpec, "judge: sonnet", "judge: "+judge, 1), "x/012-a.md")
+		m, err := ModelFor(s)
+		if err != nil || m != want {
+			t.Errorf("judge %s: got %q, %v; want %q", judge, m, err, want)
+		}
 	}
 	if _, err := ModelFor(mustParse(t, strings.Replace(ledgerSpec, "judge: sonnet\n", "", 1), "x/012-a.md")); err == nil || !strings.Contains(err.Error(), "judge") {
 		t.Fatal(err)

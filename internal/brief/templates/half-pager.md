@@ -12,7 +12,7 @@ proposed_on: {{date}}
 # id: three digits: claim it with `bmesh spec next-id`, then land it. File: docs/proposals/NNN-slug.md
 # kind: feature | refinement | ux | test-speed | token-cost | time-cost | maintenance
 # size: XS (one file) | S (one module) | M (crosses modules) | L (changes an interface others depend on). Never hours.
-# judge: who should build it. opus: the default, for anything with real judgment or complexity. fable: only exceptional taste or nuance that opus would visibly miss, never because the work is hard. sonnet: trivial, a careful junior could do it from the spec.
+# judge: who should build it. neon: the default (gemini-4-neon), for anything with real judgment or complexity. hydrogen: lighter (gemini-4-hydrogen), when a careful junior could do it from the spec. carbon: fast/simple (gemini-4-carbon).
 # status: proposed | accepted | adjusting | later | rejected | done. It reads done in the tree that lands, set by the lead on its branch.
 # lens: eng | ux
 # Set later, never by the proposer:
@@ -27,7 +27,7 @@ What's weak or missing, with the evidence seen: a timing, a screenshot, a repeat
 ## Proposal
 The change. In: ... Out: only what a reader of the title would assume is in.
 
-Judge: <opus, fable or sonnet>, because <one clause>.
+Judge: <neon, hydrogen or carbon>, because <one clause>.
 
 ## What you'll see
 The visible result when it's done.
