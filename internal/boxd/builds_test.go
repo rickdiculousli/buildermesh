@@ -28,7 +28,8 @@ func TestDrainBuildsOnSlotFree(t *testing.T) {
 	commit(t, dev, "docs/proposals/004-four.md", specDoc("004", "accepted", "Fourth"), "004")
 	commit(t, dev, "docs/proposals/005-five.md", specDoc("005", "accepted", "Fifth"), "005")
 	run(t, dev, "push", "--quiet", "origin", "HEAD:main")
-	e.putRepo(store.Repo{Name: "tool", Path: "~/repos/tool", Mode: "ship", Remote: bare, Host: box, AutoClone: true})
+	e.clone(bare, "tool")
+	e.putRepo(store.Repo{Name: "tool", Path: "~/repos/tool", Mode: "ship", Remote: bare, Host: box})
 
 	for _, p := range []struct {
 		path string
@@ -110,7 +111,8 @@ func TestDrainBuildsOnLowerSpecLandAndFixerGate(t *testing.T) {
 	commit(t, dev, "docs/proposals/001-one.md", specDoc("001", "accepted", "First"), "001")
 	commit(t, dev, "docs/proposals/002-two.md", specDoc("002", "accepted", "Builds on 001"), "002")
 	run(t, dev, "push", "--quiet", "origin", "HEAD:main")
-	e.putRepo(store.Repo{Name: "tool", Path: "~/repos/tool", Mode: "ship", Remote: bare, Host: box, AutoClone: true})
+	e.clone(bare, "tool")
+	e.putRepo(store.Repo{Name: "tool", Path: "~/repos/tool", Mode: "ship", Remote: bare, Host: box})
 
 	// Lead 001 is already done with pending feedback in tool-build-1, while 002 is queued in tool-build-1.
 	_, err := e.op.CreateNode(bg, store.Node{Path: "tool-001", Role: auth.RoleLead, Family: "tool-build-1", Repo: "tool", SpecID: 1, Host: box, State: store.Done})
@@ -141,9 +143,10 @@ func TestDrainBuildsOnLowerSpecLandAndFixerGate(t *testing.T) {
 		mu.Unlock()
 		return req.Op + " ok", nil
 	})
-	e.start(cfg)
+	d, _ := e.start(cfg)
 	dir := filepath.Join(e.home(), "repos", "tool")
 	eventually(t, "tool cloned", func() bool { return isCheckout(dir) })
+	eventually(t, "tool scaffolded", func() bool { return d.ScaffoldRecords()["tool"].Commit != "" })
 
 	// Neither 002 nor the fixer may start while 001 is still accepted on main and 002 is queued.
 	time.Sleep(120 * time.Millisecond)
@@ -158,6 +161,7 @@ func TestDrainBuildsOnLowerSpecLandAndFixerGate(t *testing.T) {
 	mu.Unlock()
 
 	// Land 001 as done on origin/main and announce repo.landed.
+	run(t, dev, "pull", "--ff-only", "--quiet", "origin", "main")
 	commit(t, dev, "docs/proposals/001-one.md", specDoc("001", "done", "First"), "001 done")
 	run(t, dev, "push", "--quiet", "origin", "HEAD:main")
 	e.announce("tool")
