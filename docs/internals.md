@@ -150,7 +150,7 @@ Every session this box starts is recorded in `<state dir>/local-nodes/<path>.jso
 
 ### Landing
 
-A lead's `land` sets its `ready_phase` to `queued`. The sessions controller, for each local lead queued: takes `ready.<path>` (one landing per lead), moves a held lead to `held`; else moves it to `landing`, takes `land.<repo>`, and runs `land --sync`'s lander in the lead's recorded worktree with a check before the push that the hold is clear and the request still queued. Each lease is renewed every third of its life; a lost lease cancels the landing. A push that succeeded is always recorded, each hub write retried through a blip: the local push, `ready_phase` `landed`, `repo.landed`, the node `done`, and `landed: <text>` to the lead. A refusal sets `refused`, the node back to `working`, and `landing refused: <why>` to the lead. Messages to a lead go to its inbox and to its session (keyed by the message, so a retry delivers once).
+A lead's `land` sets its `ready_phase` to `queued`. The sessions controller, for each local lead queued: takes `ready.<path>` (one landing per lead), moves a held lead to `held`; else moves it to `landing`, takes `land.<repo>`, and runs `land --sync`'s lander in the lead's recorded worktree with a check before the push that the hold is clear and the request still queued. Each lease is renewed every third of its life; a lost lease cancels the landing. A push that succeeded is always recorded, each hub write retried through a blip: the local push, `ready_phase` `landed`, `repo.landed`, `landed: <text>` to the lead, and the node `done`. A refusal sets `refused`, the node back to `working`, and `landing refused: <why>` to the lead. Messages to a lead go to its inbox and to its session (keyed by the message, so a retry delivers once).
 
 ### Box RPC
 
@@ -208,7 +208,7 @@ The embedded plugin is stamped `<digest12> <version>` (a digest of its files and
 
 [Manual: Runners](manual.md#runners)
 
-**`t3`** speaks T3's MCP over HTTP with the token `t3 login` wrote. `initialize` runs once per process behind a mutex, so concurrent starts share one session; each send carries a `clientRequestId` keyed by the inbox message it delivers, so a retry doesn't send twice. `gemini-*` models launch on provider `antigravity` with `options.thought_level`; other models launch on `claudeAgent` with `options.effort`. A done node's thread is settled once (`settled_at`).
+**`t3`** speaks T3's MCP over HTTP with the token `t3 login` wrote. `initialize` runs once per process behind a mutex, so concurrent starts share one session; each send carries a `clientRequestId` keyed by the inbox message it delivers, so a retry doesn't send twice. `gemini-*` models launch on provider `antigravity` with `options.thought_level`; other models launch on `claudeAgent` with `options.effort`. A done node's thread is settled once (`settled_at`), after its final turn ends.
 
 **`claude`** runs one headless `claude -p` per turn in the session's worktree, resuming its session id, with `BMESH_NODE`, `BMESH_TOKEN` and `BMESH_CONFIG` in its environment; a thread id is checked against the allowed shape before it reaches a path or a command, and per-thread state is written under a file lock (`flock`, `LockFileEx`). Model-backed routine jobs run through headless `agy --input-format stream-json --output-format stream-json` (prompt on stdin, scoped by `--settings` permissions with `agentMode: ""` and `--disable-slash-commands`) for `gemini-*` models, and `claude -p` for other models.
 

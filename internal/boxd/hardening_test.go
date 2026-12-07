@@ -469,3 +469,88 @@ func TestLandRefusedDoesNotDoubleWake(t *testing.T) {
 		return fr.has("send lead1-thread You have ")
 	})
 }
+
+type settlingRunner struct {
+	*fakeRunner
+	delayTell  time.Duration
+	smu        sync.Mutex
+	settled    map[string]bool
+	settleErrs int
+}
+
+func (s *settlingRunner) SendWithKey(ctx context.Context, thread, text, key string) error {
+	if strings.HasPrefix(key, "tell:") && s.delayTell > 0 {
+		time.Sleep(s.delayTell)
+	}
+	// Mirrors T3: delivering a message unsettles the thread and starts a turn.
+	s.smu.Lock()
+	if s.settled == nil {
+		s.settled = map[string]bool{}
+	}
+	s.settled[thread] = false
+	s.smu.Unlock()
+	s.setRunning(thread, true)
+	return s.fakeRunner.SendWithKey(ctx, thread, text, key)
+}
+
+func (s *settlingRunner) Settle(_ context.Context, thread string) error {
+	st, _ := s.Status(bg, thread)
+	s.smu.Lock()
+	defer s.smu.Unlock()
+	if st.Running {
+		s.settleErrs++
+		return errors.New("thread is still running")
+	}
+	if s.settled == nil {
+		s.settled = map[string]bool{}
+	}
+	s.settled[thread] = true
+	return nil
+}
+
+func (s *settlingRunner) isSettled(thread string) bool {
+	s.smu.Lock()
+	defer s.smu.Unlock()
+	return s.settled[thread]
+}
+
+// A landed lead is told "landed: ..." before it is marked done, and settle
+// waits until that closing turn finishes; otherwise settle runs before tell,
+// stamps settled_at, and tell immediately unsettles the thread for good.
+func TestLandedLeadSettledAfterClosingTurn(t *testing.T) {
+	e := newEnv(t, "worker")
+	bare, _ := e.origin("app")
+	e.clone(bare, "app")
+	e.putRepo(store.Repo{Name: "app", Path: "~/repos/app", Mode: "ship", Remote: bare})
+	e.join(false)
+	sr := &settlingRunner{fakeRunner: &fakeRunner{}, delayTell: 80 * time.Millisecond}
+	cfg := e.config()
+	cfg.Runner, cfg.PollEvery = sr, 20*time.Millisecond
+	cfg.Land = func(ctx context.Context, req LandRequest) (LandResult, error) {
+		return LandResult{SHA: "abc1234def", Base: "0123abcd", Text: "landed spec 9"}, nil
+	}
+	e.leadOn(cfg, "lead1")
+	e.start(cfg)
+	must(t, e.box.SetReady(bg, "lead1", "queued", ""))
+	eventually(t, "the lead landed and told", func() bool {
+		n, err := e.op.GetNode(bg, "lead1")
+		return err == nil && n.State == store.Done && sr.has("send lead1-thread landed: landed spec 9")
+	})
+	// While the closing turn is still running, the thread must not be settled yet.
+	time.Sleep(80 * time.Millisecond)
+	if sr.isSettled("lead1-thread") {
+		t.Fatal("thread settled while closing turn was still running")
+	}
+	// Once the closing turn ends, boxd settles the thread and records settled_at.
+	sr.setRunning("lead1-thread", false)
+	eventually(t, "the lead's thread settled after closing turn", func() bool {
+		n, err := e.op.GetNode(bg, "lead1")
+		return err == nil && !n.SettledAt.IsZero() && sr.isSettled("lead1-thread")
+	})
+	sr.smu.Lock()
+	errs := sr.settleErrs
+	sr.smu.Unlock()
+	if errs != 0 {
+		t.Fatalf("Settle called %d time(s) while turn was still running", errs)
+	}
+}

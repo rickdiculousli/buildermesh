@@ -144,15 +144,17 @@ func (d *Daemon) refuse(ctx context.Context, ln LocalNode, n store.Node, why str
 
 // landed records a landing that pushed, each hub write retried through a
 // passing blip, since the push can't be taken back: the local push first,
-// then the request landed, repo.landed, the node done, and word to the lead
-// and to the fixer on this box whose family it built under (an M fix).
+// then the request landed, repo.landed, word to the lead (before done, so
+// settle waits for its closing turn instead of settling before tell wakes
+// it back up), the node done, and word to the fixer on this box whose
+// family it built under (an M fix).
 func (d *Daemon) landed(ctx context.Context, ln LocalNode, n store.Node, r store.Repo, res LandResult) {
 	ctx = context.WithoutCancel(ctx)
 	d.recordLocalPush(r.Name, res.Base, res.SHA)
 	d.retry(ctx, "land: set landed "+n.Path, func(ctx context.Context) error { return d.hub.SetReady(ctx, n.Path, "landed", res.Text) })
 	d.announceLanded(ctx, r.Name, res.SHA)
-	d.retry(ctx, "land: mark done "+n.Path, func(ctx context.Context) error { return d.moveTo(ctx, n, store.Done, "landed", res.Text) })
 	d.tell(ctx, ln, "landed: "+res.Text)
+	d.retry(ctx, "land: mark done "+n.Path, func(ctx context.Context) error { return d.moveTo(ctx, n, store.Done, "landed", res.Text) })
 	if fx, ok, err := d.local.Load(n.Family); n.Family != "" && err == nil && ok && fx.Role == auth.RoleFixer {
 		d.tell(ctx, fx, n.Path+" landed: "+res.Text)
 	}

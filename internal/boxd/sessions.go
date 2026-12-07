@@ -170,10 +170,21 @@ func (d *Daemon) setCtxSig(path string, sig session.FileSig) {
 	d.mu.Unlock()
 }
 
-// settle drops a done node's T3 thread from T3's active list, once.
+// settle drops a done node's T3 thread from T3's active list, once its
+// final turn has ended.
 func (d *Daemon) settle(ctx context.Context, ln LocalNode, n store.Node) {
 	s, ok := d.cfg.Runner.(runner.Settler)
 	if !ok || !n.SettledAt.IsZero() {
+		return
+	}
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
+	st, err := d.cfg.Runner.Status(ctx, ln.RunnerThread)
+	if err != nil {
+		d.log.Debug("sessions: settle status", "node", n.Path, "err", err)
+		return
+	}
+	if !st.Known || st.Running {
 		return
 	}
 	if err := s.Settle(ctx, ln.RunnerThread); err != nil {
