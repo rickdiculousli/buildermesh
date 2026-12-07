@@ -49,6 +49,8 @@ func (d *Daemon) pollNode(ctx context.Context, ln LocalNode) {
 	case store.Stopped, store.Landing:
 		return
 	}
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
 	st, err := d.cfg.Runner.Status(ctx, ln.RunnerThread)
 	if err != nil {
 		d.log.Debug("sessions: status", "node", ln.Path, "err", err)

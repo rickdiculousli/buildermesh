@@ -149,6 +149,7 @@ type Daemon struct {
 	fixing    map[string]bool            // families a fixer was started for
 	synced    map[string]string          // repo -> the HEAD its plugins were synced at
 	fileMu    sync.Mutex                 // the daemon's own state files
+	sendMu    sync.Mutex                 // serializes tell and pollNode session sends
 	restartC  chan struct{}
 	restartOn sync.Once
 	restarted atomic.Bool

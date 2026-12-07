@@ -417,3 +417,55 @@ func TestRoutineGeminiUsesAgyBin(t *testing.T) {
 		t.Fatalf("gemini result %+v ok %v", r, ok)
 	}
 }
+
+type slowTellRunner struct {
+	*fakeRunner
+	delay time.Duration
+}
+
+func (s *slowTellRunner) SendWithKey(ctx context.Context, thread, text, key string) error {
+	if strings.HasPrefix(key, "tell:") && s.delay > 0 {
+		time.Sleep(s.delay)
+	}
+	return s.fakeRunner.SendWithKey(ctx, thread, text, key)
+}
+
+// A refused landing writes to the lead's inbox and sends the refusal to its
+// session directly; the inbox.sent event must not race tell and deliver a
+// second "unread message(s)" wake prompt, while a later message still wakes it.
+func TestLandRefusedDoesNotDoubleWake(t *testing.T) {
+	e := newEnv(t, "worker")
+	bare, _ := e.origin("app")
+	e.clone(bare, "app")
+	e.putRepo(store.Repo{Name: "app", Path: "~/repos/app", Mode: "ship", Remote: bare})
+	e.join(false)
+	fr := &slowTellRunner{fakeRunner: &fakeRunner{}, delay: 120 * time.Millisecond}
+	cfg := e.config()
+	cfg.Runner, cfg.PollEvery = fr, 20*time.Millisecond
+	cfg.Land = func(ctx context.Context, req LandRequest) (LandResult, error) {
+		return LandResult{}, errors.New("review fail")
+	}
+	e.leadOn(cfg, "lead1")
+	e.start(cfg)
+	must(t, e.box.SetReady(bg, "lead1", "queued", ""))
+	eventually(t, "the lead told of the refusal", func() bool {
+		return fr.has("send lead1-thread landing refused: review fail")
+	})
+	// Let several poll ticks and any SSE-triggered sessionPass settle.
+	time.Sleep(100 * time.Millisecond)
+	var sends []string
+	for _, c := range fr.Calls() {
+		if strings.HasPrefix(c, "send lead1-thread ") {
+			sends = append(sends, c)
+		}
+	}
+	if len(sends) != 1 {
+		t.Fatalf("expected 1 send for refused landing, got %d: %v", len(sends), sends)
+	}
+	// A subsequent unread message still wakes the lead once.
+	_, err := e.op.Send(bg, "lead1", hub.InboxRequest{Body: "follow up"})
+	must(t, err)
+	eventually(t, "later inbox message still wakes the lead", func() bool {
+		return fr.has("send lead1-thread You have ")
+	})
+}

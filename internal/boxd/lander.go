@@ -185,6 +185,8 @@ func (d *Daemon) moveTo(ctx context.Context, n store.Node, to store.State, kind,
 // lead mid-turn reads it after and an idle one wakes now. The send's key is
 // the message's, so a retry never delivers it twice.
 func (d *Daemon) tell(ctx context.Context, ln LocalNode, text string) {
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
 	rep, err := d.hub.Send(ctx, ln.Path, hub.InboxRequest{Kind: "message", Body: text})
 	if err != nil {
 		d.log.Warn("node: tell", "node", ln.Path, "err", err)
