@@ -73,6 +73,8 @@ type Config struct {
 	RoutinesEnabled bool
 	AutoCloneBox    bool // clone every absent ship repo with a remote
 	AutoUpdate      bool
+	MaxLeads        int    // max live leads across all repos on this box (0 = unlimited)
+	SpecGlob        string // spec ledger glob; default docs/proposals/[0-9][0-9][0-9]-*.md
 
 	HeartbeatEvery time.Duration        // presence; default 30 s
 	ReconcileEvery time.Duration        // the leveler's and scaffolder's gentle tick; default 15 min
@@ -183,6 +185,9 @@ func New(cfg Config) (*Daemon, error) {
 	def(&cfg.ContextEvery, 15*time.Minute)
 	if cfg.CheckoutsRoot == "" {
 		cfg.CheckoutsRoot = filepath.Join(cfg.StateDir, "checkouts")
+	}
+	if cfg.SpecGlob == "" {
+		cfg.SpecGlob = "docs/proposals/[0-9][0-9][0-9]-*.md"
 	}
 	if cfg.Home == "" {
 		cfg.Home, _ = os.UserHomeDir()

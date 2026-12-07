@@ -563,3 +563,78 @@ func TestFixPicksThePendingFamily(t *testing.T) {
 	}
 	waitTurn(t, e.root)
 }
+
+// bmesh build past the 3-lead repo cap queues the remaining specs on
+// build.<box>, is idempotent on repeat, surfaces queued and failed builds
+// in status, holds another family, and cancels cleanly with --cancel.
+func TestBuildQueuesPastSlotsStatusAndCancel(t *testing.T) {
+	e := setup(t)
+	mk := func(id, body string) string {
+		return "---\nid: " + id + "\ntitle: Spec " + id + "\nkind: feature\nsize: M\njudge: neon\nstatus: accepted\nlens: eng\n---\n\n" + body + "\n"
+	}
+	e.repo("demo", map[string]string{
+		"docs/proposals/001-one.md":   mk("001", "First"),
+		"docs/proposals/002-two.md":   mk("002", "Second"),
+		"docs/proposals/003-three.md": mk("003", "Third"),
+		"docs/proposals/004-four.md":  mk("004", "Fourth"),
+		"docs/proposals/005-five.md":  mk("005", "Depends on 001"),
+	})
+
+	out := e.ok("build", "demo", "001", "002", "003", "004", "005")
+	for _, want := range []string{"started 001 ", "started 002 ", "started 003 ", "queued 004 ", "queued 005 ", "waits on 3 leads working on demo", "waits on 001 (accepted)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("build output missing %q:\n%s", want, out)
+		}
+	}
+	waitTurn(t, e.root)
+
+	// Repeat build of 004 in the same family is idempotent.
+	dup := e.ok("build", "demo", "004", "--family", "demo-build-1")
+	if !strings.Contains(dup, "already queued") {
+		t.Fatalf("repeat queue output: %q", dup)
+	}
+	jobs, err := e.st.ListJobs(bg, store.JobFilter{Queue: boxd.BuildQueue(testHost), Repo: "demo", Statuses: []store.JobStatus{store.JobQueued}})
+	must(t, err)
+	if len(jobs) != 2 {
+		t.Fatalf("queued build count = %d, want 2: %+v", len(jobs), jobs)
+	}
+
+	// status prints queued builds under leads:.
+	st := e.ok("status")
+	for _, want := range []string{"demo-004 queued on " + testHost, "demo-005 queued on " + testHost, "family demo-build-1"} {
+		if !strings.Contains(st, want) {
+			t.Fatalf("status missing %q:\n%s", want, st)
+		}
+	}
+
+	// Mark leads 001-003 done: familyGate still holds a new family while 004/005 remain queued.
+	for _, p := range []string{"demo-001", "demo-002", "demo-003"} {
+		_, _, err := e.st.TransitionNode(bg, store.Transition{Path: p, To: store.Done, Kind: "done", Actor: "box:" + testHost, Text: "done"})
+		must(t, err)
+	}
+	if _, errs, code := runCLI(t, nil, "build", "demo", "004"); code != exitRefused || !strings.Contains(errs, "family demo-build-1 has 2 queued build(s)") {
+		t.Fatalf("familyGate with queued builds: %d %q", code, errs)
+	}
+
+	// Cancel refuses non-build jobs, cancels queued build jobs cleanly, and
+	// status surfaces failed queued builds under needs you:.
+	rj, err := e.st.EnqueueJob(bg, store.Job{Queue: "routine.verify", Repo: "demo", Requester: "box:" + testHost})
+	must(t, err)
+	if _, errs, code := runCLI(t, nil, "build", "--cancel", rj.ID); code != exitRefused || !strings.Contains(errs, "not a queued build") {
+		t.Fatalf("cancel non-build job: %d %q", code, errs)
+	}
+	e.ok("build", "--cancel", jobs[0].ID)
+	if j, err := e.st.GetJob(bg, jobs[0].ID); err != nil || j.Status != store.JobCancelled {
+		t.Fatalf("cancelled job = %+v %v", j, err)
+	}
+	claimed, ok, err := e.st.ClaimJobID(bg, boxd.BuildQueue(testHost), jobs[1].ID, "box:"+testHost, 0)
+	must(t, err)
+	if !ok {
+		t.Fatalf("ClaimJobID %s returned false", jobs[1].ID)
+	}
+	must(t, e.st.CompleteJob(bg, claimed.ID, "box:"+testHost, store.JobFail, "main is red", ""))
+	stFail := e.ok("status")
+	if !strings.Contains(stFail, "needs you:") || !strings.Contains(stFail, "queued build demo-") || !strings.Contains(stFail, "main is red") {
+		t.Fatalf("status missing failed queued build under needs you:\n%s", stFail)
+	}
+}

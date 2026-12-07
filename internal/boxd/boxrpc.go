@@ -39,15 +39,17 @@ func (f RPCFunc) Execute(ctx context.Context, req RPCRequest) (string, error) { 
 func (d *Daemon) rpcQueue() string { return "box." + d.cfg.BoxName }
 
 // rpcPass works this box's command queue until it is empty, one command
-// at a time; one queued meanwhile fires the next pass.
+// at a time, then drains ready queued build.<box> jobs; one queued
+// meanwhile fires the next pass.
 func (d *Daemon) rpcPass(ctx context.Context, _ bool, _ []string) {
 	for ctx.Err() == nil {
 		j, ok, err := d.hub.Claim(ctx, d.rpcQueue(), 0)
 		if err != nil || !ok {
-			return
+			break
 		}
 		d.runJob(ctx, j, d.execRPC)
 	}
+	d.drainBuilds(ctx)
 }
 
 // runJob runs a claimed job with exec, heartbeating it meanwhile, and

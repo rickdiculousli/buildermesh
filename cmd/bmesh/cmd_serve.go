@@ -471,6 +471,7 @@ func (a *app) daemon(c *hubclient.Client, key ed25519.PrivateKey, approvalPub ed
 		StateDir: stateDir(), WorktreesRoot: cfg.Expand(cfg.Runner.Worktrees), CheckoutsRoot: cfg.Expand(cfg.Runner.Checkouts),
 		ExePath: exe, VersionLabel: v.String(), Revision: v.Revision, T3TokenPath: t3Token, ConfigDir: cfg.ConfigDir(),
 		Runner: r, RoutinesEnabled: cfg.RoutinesOn(), AutoCloneBox: cfg.Box.AutoClone,
+		MaxLeads: cfg.Runner.MaxLeads, SpecGlob: cfg.Spec.Glob,
 		Grace: cfg.Liveness.Grace, PollEvery: cfg.Liveness.PollEvery, PruneAfter: cfg.Prune.After,
 		UpdateEvery: cfg.Update.CheckEvery, Context: cfg.Context, Logger: log, ClaudeBin: claudeCommand(cfg), AgyBin: agyCommand(cfg),
 		Land: a.landFunc, RPC: boxd.RPCFunc(a.execRPC),

@@ -227,8 +227,18 @@ func (d *Daemon) startFixers(ctx context.Context) {
 		}
 	}
 	d.mu.Unlock()
+	if len(fams) == 0 {
+		return
+	}
+	queuedFams, ok := d.queuedBuildFamilies(ctx)
+	if !ok {
+		return // transient hub error: don't start a fixer ahead of queued builds
+	}
 	nodes := d.cache.Nodes()
 	for _, fam := range fams {
+		if queuedFams[fam] {
+			continue // queued builds in this family have not finished yet
+		}
 		repo, leads, waiting, fixer := "", 0, false, false
 		for _, n := range nodes {
 			if n.Family != fam && n.Path != fam {

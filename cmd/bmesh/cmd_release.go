@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rickdiculousli/buildermesh/internal/boxd"
 	"github.com/rickdiculousli/buildermesh/internal/gitwork"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
@@ -167,7 +168,15 @@ func (a *app) repoRelease(args []string) error {
 	if err != nil {
 		return err
 	}
-	if hold, err := a.familyGate(ctx, c, row.Name, "", nodes); err != nil {
+	queued, err := c.ListJobs(ctx, store.JobFilter{
+		Queue:    boxd.BuildQueue(cmpOr(row.Host, a.cfg.BoxName())),
+		Repo:     row.Name,
+		Statuses: []store.JobStatus{store.JobQueued, store.JobRunning},
+	})
+	if err != nil {
+		return err
+	}
+	if hold, err := a.familyGate(ctx, c, row.Name, "", nodes, queued); err != nil {
 		return err
 	} else if hold != "" {
 		return fail(exitRefused, "held: %s", hold)

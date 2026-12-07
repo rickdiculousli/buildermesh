@@ -23,8 +23,9 @@ func asSelf(p auth.Principal, field, got string) (string, error) {
 }
 
 // checkQueue: routine.<kind> takes jobs from anyone; box.<name> (remote
-// commands on a box) from that box's own daemon, the admin box or the
-// operator.
+// commands on a box) and build.<name> (queued spec builds waiting on slots
+// or lower specs on that box) from that box's own daemon, the admin box or
+// the operator.
 func checkQueue(p auth.Principal, queue string) error {
 	switch {
 	case strings.HasPrefix(queue, "routine.") && len(queue) > len("routine."):
@@ -37,8 +38,16 @@ func checkQueue(p auth.Principal, queue string) error {
 			return forbidden("box %s may not queue commands for %s", p.Box, queue)
 		}
 		return nil
+	case strings.HasPrefix(queue, "build.") && len(queue) > len("build."):
+		switch {
+		case p.Kind == auth.KindNode:
+			return forbidden("node %s may not queue builds", p.NodePath)
+		case p.Kind == auth.KindBox && p.BoxRole != auth.BoxAdmin && queue != "build."+p.Box:
+			return forbidden("box %s may not queue commands for %s", p.Box, queue)
+		}
+		return nil
 	}
-	return badRequest("queue %q, want routine.<kind> or box.<name>", queue)
+	return badRequest("queue %q, want routine.<kind>, box.<name> or build.<name>", queue)
 }
 
 // checkEnqueue allows everything checkQueue allows, plus a live fixer node
@@ -164,8 +173,20 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request, p auth.Principal)
 	if name, isBox := strings.CutPrefix(req.Queue, "box."); isBox && !isBoxOrOperatorOn(p, name) {
 		return forbidden("%s may not work box %s's queue", p.Actor(), name)
 	}
+	if name, isBuild := strings.CutPrefix(req.Queue, "build."); isBuild && !isBoxOrOperatorOn(p, name) {
+		return forbidden("%s may not work box %s's build queue", p.Actor(), name)
+	}
 	stale := max(s.cfg.StaleAfter, time.Duration(req.StaleAfterSeconds)*time.Second)
-	j, found, err := s.st.ClaimJob(r.Context(), req.Queue, p.Actor(), stale)
+	var (
+		j     store.Job
+		found bool
+		err   error
+	)
+	if req.ID != "" {
+		j, found, err = s.st.ClaimJobID(r.Context(), req.Queue, req.ID, p.Actor(), stale)
+	} else {
+		j, found, err = s.st.ClaimJob(r.Context(), req.Queue, p.Actor(), stale)
+	}
 	if err != nil {
 		return err
 	}

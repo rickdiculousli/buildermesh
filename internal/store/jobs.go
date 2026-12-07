@@ -143,6 +143,29 @@ func (s *Store) ClaimJob(ctx context.Context, queue, worker string, staleAfter t
 	return j, err == nil, err
 }
 
+// ClaimJobID claims one specific job id on queue if it is queued or stale
+// running and worker never handed it back. ok is false otherwise.
+func (s *Store) ClaimJobID(ctx context.Context, queue, id, worker string, staleAfter time.Duration) (j Job, ok bool, err error) {
+	if worker == "" || id == "" {
+		return Job{}, false, fmt.Errorf("claim job: worker and id are required: %w", ErrInvalid)
+	}
+	now := s.now().Unix()
+	stale := `0`
+	args := []any{worker, now, id, queue}
+	if staleAfter > 0 {
+		stale = `status = 'running' AND heartbeat_at <= ?`
+		args = append(args, now-seconds(staleAfter))
+	}
+	j, err = scanJob(s.w.QueryRowContext(ctx, `UPDATE jobs SET status = 'running', claimed_by = ?, heartbeat_at = ?
+		WHERE id = ? AND queue = ? AND (status = 'queued' OR (`+stale+`))
+			AND NOT EXISTS (SELECT 1 FROM json_each(jobs.declined_json) WHERE value = ?)
+		RETURNING `+jobCols, append(args, worker)...))
+	if isNoRows(err) {
+		return Job{}, false, nil
+	}
+	return j, err == nil, err
+}
+
 // HeartbeatJob keeps worker's claim on job id alive. ErrNotHolder means the
 // job is no longer running under worker (reclaimed, cancelled or finished).
 func (s *Store) HeartbeatJob(ctx context.Context, id, worker string) error {

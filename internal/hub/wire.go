@@ -158,11 +158,12 @@ type InboxReply struct {
 	Dup bool
 }
 
-// ClaimRequest asks for the oldest job on Queue, reclaiming a running one
-// whose heartbeat is StaleAfterSeconds old, or the hub's StaleAfter when
-// that is longer (default 5 minutes).
+// ClaimRequest asks for the oldest job on Queue (or the specific job ID
+// when set), reclaiming a running one whose heartbeat is StaleAfterSeconds
+// old, or the hub's StaleAfter when that is longer (default 5 minutes).
 type ClaimRequest struct {
 	Queue             string
+	ID                string `json:",omitempty"`
 	StaleAfterSeconds int64
 }
 

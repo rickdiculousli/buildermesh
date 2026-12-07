@@ -193,7 +193,7 @@ The mesh as the hub holds it. Sections, each only when it has lines:
 
 With a path, one node: `<path>: <state> (<role>, <age> ago)[: <text>]`, then `repo <repo>, spec NNN, host <box>, branch <branch>, runner <kind> <thread>, model <model>`, its hold (`held at <gate>: <text>`) and landing (`landing <phase>[: <text>]`), `unread: N` with each unread message (`#N <kind> from <actor>: <body>`), `child <path>: <state>[: <text>]` per child, and `events:` with its last ten (`<time> <kind> by <actor>[: <text>]`). A node reads only its own tree's.
 
-`--json` prints `{needs_you, nodes, boxes, approvals, uncloned, drift, steps}` (each box carries `name`, `role`, `os`, `version`, `online`, `last_seen`, `t3_expires_at` and parsed `repos`; notes stay on `bmesh box notes`), or for a path `{node, unread, children, events}`.
+`--json` prints `{needs_you, nodes, queued, boxes, approvals, uncloned, drift, steps}` (each box carries `name`, `role`, `os`, `version`, `online`, `last_seen`, `t3_expires_at` and parsed `repos`; notes stay on `bmesh box notes`), or for a path `{node, unread, children, events}`. Queued `build.<box>` jobs appear under `leads:` with their job id and reason, and recent failed queued builds appear under `needs you:`.
 
 ## Workflow
 
@@ -291,6 +291,7 @@ Prints the fixer's rulings (see [The fixer](#the-fixer)).
 
 ```
 bmesh build <repo> <NNN> [<NNN>...] [--model M] [--effort E] [--family F] [--hold land|now] [--context <text|->] [--force]
+bmesh build --cancel <job-id>
 ```
 
 Starts a lead per spec on the repo's `host`. Picking a spec is building it: nothing is written to the ledger, and the spec reads as it was until its lead lands it `done`.
@@ -304,16 +305,17 @@ Starts a lead per spec on the repo's `host`. Picking a spec is building it: noth
 | `--context T` | the operator's words for these leads' briefs (`-` reads stdin) |
 | `--force` | start past another family still running, past its pending feedback, and past a red `main` |
 | `--wait D` | how long to wait for another box to start them (default 2m) |
+| `--cancel ID` | cancel a queued build job by id (`build cancelled <id>`) |
 
 **Where.** A repo whose `host` is another box is sent there as a box command (see [Box commands](#box-commands)); `bmesh: build on <host>: job <id>` on stderr, then that box's answer. From a session, `build` always goes through the hub this way. A fixer may queue one only while it is live on its own box, for its own repo under `--family <its path>`, with no `--force` and no `--context` (`fixer <path> may only queue non-forced build (without operator context) for repo <repo> under family <path>`), and only of `accepted` specs; its build passes the pending feedback of the family it clears, which it drains at its end.
 
 **What it checks**, before any lead starts: the repo is `ship`; `main` levels with origin; each id is a spec on `main`; another family of the repo is neither running nor waiting on its fixer (the build family gate, see [Build families](#build-families-and-the-fixer)); and `verify` passes at `main`'s code head, from its recorded result or run now in a fresh worktree (stderr: `verify main <sha8>: ok t:<tree8> (recorded|ran)`, `verify main <sha8>: running at t:<tree8>`, `verify: <repo> defines none`). `--force` notes each check it passes: `--force: past <what>`.
 
-**Each spec.** A lead starts when the spec is neither `done` nor `rejected`, has no live lead, names no lower spec still to build in its body (`NNN`, or a range `NNN to NNN`), and fewer than three leads of the repo are working; the lead is node `<repo>-NNN` on its own branch and worktree, with a brief rendered from the `build` template (its spec, the repo's done rule, the operator's words, and a setup step when the repo names one). It follows the `lead` skill.
+**Each spec.** A lead starts immediately when the spec is neither `done` nor `rejected`, has no live lead, names no lower spec still to build in its body (`NNN`, or a range `NNN to NNN`), fewer than three leads of the repo are working, and the box is below `[runner] max_leads`; the lead is node `<repo>-NNN` on its own branch and worktree, with a brief rendered from the `build` template (its spec, the repo's done rule, the operator's words, and a setup step when the repo names one). It follows the `lead` skill. When a spec waits on a lower spec, the three-lead repo cap, or `[runner] max_leads`, `bmesh build` persists it as a queued job on `build.<host>` (idempotently per spec) in the same family; the host's `bmesh serve` starts it automatically in FIFO order once the blocker clears, holds the family's fixer until every queued build in that family has finished, and surfaces any start failure under `bmesh status`'s `needs you:`.
 
-**Output.** One spec started prints its JSON, `{"path","thread","branch","worktree","model","spec","family"[,"hold"][,"warnings"]}`; `warnings` names commands its spec shares with others. Several print a line each: `started NNN <title>: <path> on <model> (thread <id>, family <F>)`, or `building|not started|waits NNN <title>: <why>` (`waits` on a lower spec, `on NNN (<status>)`, or on the cap, `N leads working on <repo>`). `--json` prints them as an array.
+**Output.** One spec started prints its JSON, `{"path","thread","branch","worktree","model","spec","family"[,"hold"][,"warnings"]}`; `warnings` names commands its spec shares with others. Queued or batched specs print a line each: `started NNN <title>: <path> on <model> (thread <id>, family <F>)`, `queued NNN <title>: job <id> (waits on ..., family <F>)` (or `already queued`), or `building|not started NNN <title>: <why>`. `--json` prints them as an array (carrying `job` for queued entries).
 
-**Refusals.** `refused: <repo> is <mode>; builds are for ship repos only`; `no spec NNN on main in <path>`; `refused: spec NNN is done`; `refused: spec NNN was declined[: <reason>]`; `refused: spec NNN is building: <path> (<state>)`; `refused: spec NNN has no judge; pass --model`; `refused: spec NNN is <status>; a fixer builds only accepted specs`; `held: family <F> still runs <path> (<state>) (pass --force to build past it)`; `held: family <F> has N feedback pending for its fixer (pass --force to build past it)`; `main is red at <sha8>: verify fail t:<tree8> (<how>); build its fix with --force`; `refused: N leads already working on <box> ([runner] max_leads)`; `refused: node <path> is taken (<state>)`; `build on <host>: job <id> is queued; it runs when <host>'s daemon claims it (bmesh routine wait <id>)` (exit 5) when that box doesn't answer within `--wait`.
+**Refusals.** `refused: <repo> is <mode>; builds are for ship repos only`; `no spec NNN on main in <path>`; `refused: spec NNN is done`; `refused: spec NNN was declined[: <reason>]`; `refused: spec NNN is building: <path> (<state>)`; `refused: spec NNN has no judge; pass --model`; `refused: spec NNN is <status>; a fixer builds only accepted specs`; `held: family <F> still runs <path> (<state>) (pass --force to build past it)`; `held: family <F> has N queued build(s) (pass --force to build past it)`; `held: family <F> has N feedback pending for its fixer (pass --force to build past it)`; `main is red at <sha8>: verify fail t:<tree8> (<how>); build its fix with --force`; `refused: node <path> is taken (<state>)`; `build on <host>: job <id> is queued; it runs when <host>'s daemon claims it (bmesh routine wait <id>)` (exit 5) when that box doesn't answer within `--wait`.
 
 ### `bmesh land`
 

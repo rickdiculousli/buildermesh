@@ -320,6 +320,7 @@ func (d *Daemon) dispatch(e store.Event) {
 		d.presenceT.fire("")
 	case "repo.landed":
 		d.levelT.fire(p.Repo)
+		d.rpcT.fire("")
 	case "approval.resolved":
 		if p.Box == d.cfg.BoxName && p.Kind == "level" {
 			for _, a := range d.cache.Approvals() {
@@ -330,7 +331,7 @@ func (d *Daemon) dispatch(e store.Event) {
 		}
 	case "job.queued":
 		switch q := p.Queue; {
-		case q == "box."+d.cfg.BoxName:
+		case q == "box."+d.cfg.BoxName || q == BuildQueue(d.cfg.BoxName):
 			d.rpcT.fire("")
 		case strings.HasPrefix(q, "routine."):
 			d.routineT.fire(strings.TrimPrefix(q, "routine."))
@@ -344,6 +345,7 @@ func (d *Daemon) dispatch(e store.Event) {
 	if p.Node != "" {
 		d.landT.fire(p.Node)
 		d.sessionT.fire(p.Node)
+		d.rpcT.fire("")
 	}
 }
 

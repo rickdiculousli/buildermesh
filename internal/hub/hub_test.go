@@ -565,6 +565,23 @@ func TestLeasesAndJobs(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].ID != b.ID {
 		t.Fatalf("cancelled jobs %+v", jobs)
 	}
+
+	// build.<box> follows the same box ownership policy as box.<box> and supports ClaimID.
+	q1, err := mac.Enqueue(ctx, store.Job{Queue: "build.k16", Repo: "r", PayloadJSON: `{"spec_id":1,"family":"r-build-1"}`})
+	must(t, err)
+	q2, err := mac.Enqueue(ctx, store.Job{Queue: "build.k16", Repo: "r", PayloadJSON: `{"spec_id":2,"family":"r-build-1"}`})
+	must(t, err)
+	wantErr(t, func() error { _, _, err := mac.ClaimID(ctx, "build.k16", q2.ID, 0); return err }(), hubclient.ErrForbidden, "admin claiming worker build queue")
+	gotJob, claimed, err := k16.ClaimID(ctx, "build.k16", q2.ID, 0)
+	must(t, err)
+	if !claimed || gotJob.ID != q2.ID {
+		t.Fatalf("ClaimID(q2) = %+v %v", gotJob, claimed)
+	}
+	// q1 stays queued while q2 is claimed.
+	if st, err := mac.GetJob(ctx, q1.ID); err != nil || st.Status != store.JobQueued {
+		t.Fatalf("q1 status after ClaimID(q2) = %+v %v", st, err)
+	}
+	must(t, k16.Complete(ctx, q2.ID, store.JobOK, "started", ""))
 }
 
 func TestOfflineSweep(t *testing.T) {

@@ -292,6 +292,13 @@ func (c *Client) Claim(ctx context.Context, queue string, staleAfter time.Durati
 	return j, err == nil && status == http.StatusOK, err
 }
 
+// ClaimID claims one specific job id on queue; ok is false when it is not
+// queued or reclaimable.
+func (c *Client) ClaimID(ctx context.Context, queue, id string, staleAfter time.Duration) (j store.Job, ok bool, err error) {
+	status, err := c.do(ctx, "POST", "/v1/jobs/claim", nil, hub.ClaimRequest{Queue: queue, ID: id, StaleAfterSeconds: secs(staleAfter)}, &j)
+	return j, err == nil && status == http.StatusOK, err
+}
+
 func (c *Client) HeartbeatJob(ctx context.Context, id string) error {
 	_, err := c.do(ctx, "POST", "/v1/jobs/"+seg(id)+"/heartbeat", nil, nil, nil)
 	return err

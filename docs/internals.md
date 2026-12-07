@@ -52,7 +52,7 @@ Thirteen tables, all hub state; times are unix seconds of the hub's clock.
 | `nodes` | `path` | a node: `role`, `parent`, `family`, `repo`, `spec_id`, `host`, `branch`, `runner_kind`, `runner_thread`, `model`, `state`, `state_text`, `state_at`, `hold_gate` (`land`/`now`), `hold_text`, `ready_phase` (`queued`/`refused`/`landed`/`cancelled`), `ready_text`, `settled_at` |
 | `events` | `seq` | the log: `at`, `from_actor`, `to_actor`, `kind`, `text`, `payload_json`, a unique `idempotency_key` |
 | `inbox` | `id` | a message: `to_path`, `from_actor`, `kind` (`message`, `report`, `reply`, `release`), `body`, `meta_json`, `read_at` (null while unread), a unique `idempotency_key` |
-| `jobs` | `id` | a job: `queue` (`routine.<kind>` or `box.<name>`), `repo`, `commit_sha`, `tree_hash`, `payload_json`, `requester`, `status` (`queued`, `running`, `ok`, `fail`, `cancelled`), `claimed_by`, `heartbeat_at`, `output`, `result_key`, `declined_json` (workers that handed it back) |
+| `jobs` | `id` | a job: `queue` (`routine.<kind>`, `box.<name>` or `build.<name>`), `repo`, `commit_sha`, `tree_hash`, `payload_json`, `requester`, `status` (`queued`, `running`, `ok`, `fail`, `cancelled`), `claimed_by`, `heartbeat_at`, `output`, `result_key`, `declined_json` (workers that handed it back) |
 | `results` | `key` | a routine result, keyed `<kind>:<tree hash>:<args hash>`: `repo`, `patch_id`, `model`, `ok`, `output`, `recorded_by`, `recorded_at` |
 | `leases` | `slot` | a mutex lease: `holder`, `expires_at` |
 | `approvals` | `id` | a wait for the human: `box`, `kind` (`level`, `repo_edit`), `target`, `summary`, `payload_json`, `status` (`pending`, `approved`, `denied`, `expired`), `sig` (the approval key's signature of a level) |
@@ -158,9 +158,13 @@ A lead's `land` sets its `ready_phase` to `queued`. The sessions controller, for
 
 A box command is a job on queue `box.<name>` whose payload is `{op, repo, node, family, args}`: `build`, `ideate` and `fix` run as bmesh's own command in-process (`runCtx`), their arguments rebuilt as flags (every value validated; no shell); `stop` interrupts the local session, marks it `stopped` and drops the runner's state; `prune` prunes one node (`node forget`). The job's output is the command's.
 
+### Queued builds
+
+Specs passed to `bmesh build` that wait on the three-lead repo cap, `[runner] max_leads` or an unsettled lower spec are persisted on queue `build.<box>` as `QueuedBuild` payloads. The host box's RPC controller drains `build.<box>` (including stale reclaimed `running` jobs) in FIFO order after `box.<box>` commands (woken by `node.updated`, `repo.landed`, leveler moves and `job.queued`), claiming each ready job by id (`ClaimJobID`), running `build` through the box RPC executor and refreshing cached nodes before completing the job so `startFixers` never races ahead of a newly started lead.
+
 ### Fixers
 
-The sessions controller keeps the families of its repos' leads. A family whose leads are all settled, with no live fixer, feedback pending and its repo hosted here, gets `fix --family <F>` once; new feedback lets it get another. Never on a secure box, nor on an admin box of a multi-box mesh. `fix` with no `--family` takes the repo's one family with feedback pending. The fixer node's `family` is the family it clears; its M fixes build under its own path, and the build family gate passes the family it clears (whose feedback it drains last). When a lead under a fixer's family lands, the lander also tells that fixer, if it is a session on this box, `<lead> landed: <done line>`.
+The sessions controller keeps the families of its repos' leads. A family whose leads are all settled, with no queued or running `build.<box>` jobs remaining in that family, no live fixer, feedback pending and its repo hosted here, gets `fix --family <F>` once; new feedback lets it get another. Never on a secure box, nor on an admin box of a multi-box mesh. `fix` with no `--family` takes the repo's one family with feedback pending. The fixer node's `family` is the family it clears; its M fixes build under its own path, and the build family gate passes the family it clears (whose feedback it drains last). When a lead under a fixer's family lands, the lander also tells that fixer, if it is a session on this box, `<lead> landed: <done line>`.
 
 ### Routine jobs
 

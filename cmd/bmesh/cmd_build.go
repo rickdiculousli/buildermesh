@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -25,16 +24,9 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/store"
 )
 
-const buildUsage = "usage: bmesh build <repo> <NNN> [<NNN>...] [--model M] [--effort E] [--family F] [--hold land|now] [--context <text|->] [--force]"
+const buildUsage = "usage: bmesh build <repo> <NNN> [<NNN>...] [--model M] [--effort E] [--family F] [--hold land|now] [--context <text|->] [--force] | bmesh build --cancel <job-id>"
 
-// buildSlots is how many leads a build keeps working on one repo.
-const buildSlots = 3
-
-var (
-	idRE      = regexp.MustCompile(`\b(\d{3})\b`)
-	rangeRE   = regexp.MustCompile(`\b(\d{3}) (?:to|through|-) (\d{3})\b`)
-	familyNRE = regexp.MustCompile(`^(.*)-build-(\d+)$`)
-)
+var familyNRE = regexp.MustCompile(`^(.*)-build-(\d+)$`)
 
 // rpcArgsT is a box command's arguments as the hub carries them: the
 // flags of the command it runs on the box.
@@ -152,9 +144,36 @@ func (a *app) cmdBuild(args []string) error {
 	words := fs.String("context", "", "the operator's words for these leads' briefs (- reads stdin)")
 	here := fs.Bool("here", false, "start the leads on this box, whatever the repo's host")
 	wait := fs.Duration("wait", 2*time.Minute, "how long to wait for another box to start them")
+	cancelID := fs.String("cancel", "", "cancel a queued build job by id")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
+	}
+	if *cancelID != "" {
+		if len(pos) != 0 {
+			return fail(exitUsage, "usage: bmesh build --cancel <job-id>")
+		}
+		if err := a.loadConfig(); err != nil {
+			return err
+		}
+		ctx, cancel := cmdCtx()
+		defer cancel()
+		c, err := a.hub()
+		if err != nil {
+			return err
+		}
+		j, err := c.GetJob(ctx, *cancelID)
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(j.Queue, "build.") {
+			return fail(exitRefused, "refused: job %s is on queue %s, not a queued build", j.ID, j.Queue)
+		}
+		if err := c.Cancel(ctx, *cancelID); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.stdout, "build cancelled %s\n", *cancelID)
+		return nil
 	}
 	if len(pos) < 2 {
 		return fail(exitUsage, buildUsage)
@@ -228,9 +247,30 @@ func (a *app) cmdBuild(args []string) error {
 	if err != nil {
 		return err
 	}
+	buildQueue := boxd.BuildQueue(a.cfg.BoxName())
+	queuedJobs, err := c.ListJobs(ctx, store.JobFilter{
+		Queue:    buildQueue,
+		Repo:     row.Name,
+		Statuses: []store.JobStatus{store.JobQueued, store.JobRunning},
+	})
+	if err != nil {
+		return err
+	}
+	boxWorking := 0
+	if a.cfg.Runner.MaxLeads > 0 {
+		ls, err := c.ListNodes(ctx, store.NodeFilter{Host: a.cfg.BoxName(), Role: auth.RoleLead})
+		if err != nil {
+			return err
+		}
+		for _, l := range ls {
+			if live(l.State) {
+				boxWorking++
+			}
+		}
+	}
 	b := &batch{a: a, c: c, row: row, repoPath: repoPath, specs: specs, nodes: nodes, model: *model, effort: *effort, hold: *holdGate, words: *words}
 	if b.family = *familyFlag; b.family == "" {
-		b.family = nextFamily(nodes, row.Name)
+		b.family = nextFamily(nodes, queuedJobs, row.Name)
 	}
 	one := len(picked) == 1
 	if one {
@@ -239,7 +279,7 @@ func (a *app) cmdBuild(args []string) error {
 		}
 	}
 	note := a.stderr
-	if hold, err := a.familyGate(ctx, c, row.Name, b.family, nodes); err != nil {
+	if hold, err := a.familyGate(ctx, c, row.Name, b.family, nodes, queuedJobs); err != nil {
 		return err
 	} else if hold != "" {
 		if !*force {
@@ -250,23 +290,77 @@ func (a *app) cmdBuild(args []string) error {
 	if err := a.verifyMain(ctx, c, row, repoPath, note, *force); err != nil {
 		return err
 	}
+	queuedBySpec := map[int]store.Job{}
+	for _, j := range queuedJobs {
+		if j.Status != store.JobQueued {
+			continue
+		}
+		if qb, ok := boxd.ParseQueuedBuild(j); ok {
+			queuedBySpec[qb.SpecID] = j
+		}
+	}
+	enqueueWait := func(s *spec.Spec, reason string) (string, string, error) {
+		if existing, ok := queuedBySpec[s.ID]; ok {
+			qb, _ := boxd.ParseQueuedBuild(existing)
+			return existing.ID, fmt.Sprintf("already queued (job %s, family %s)", existing.ID, cmpOr(qb.Family, b.family)), nil
+		}
+		payload, err := json.Marshal(boxd.QueuedBuild{
+			SpecID: s.ID, Title: s.Title(), Family: b.family,
+			Model: b.model, Effort: b.effort, Hold: b.hold, Context: b.words,
+			Force: *force, Reason: reason,
+		})
+		if err != nil {
+			return "", "", err
+		}
+		j, err := c.Enqueue(ctx, store.Job{Queue: buildQueue, Repo: row.Name, PayloadJSON: string(payload)})
+		if err != nil {
+			return "", "", err
+		}
+		queuedBySpec[s.ID] = j
+		return j.ID, fmt.Sprintf("job %s (%s, family %s)", j.ID, reason, b.family), nil
+	}
 	var out []buildLine
 	for _, s := range picked {
 		l := buildLine{ID: s.IDString(), Title: s.Title(), Family: b.family}
 		if lead := b.lead(s); lead != nil && live(lead.State) {
 			l.State, l.Reason = "building", fmt.Sprintf("%s (%s)", lead.Path, lead.State)
-		} else if err := b.refusal(s); err != nil {
+			out = append(out, l)
+			continue
+		}
+		if err := b.refusal(s); err != nil {
 			l.State, l.Reason = "not started", err.Error()
-		} else if waits := waitsOn(s, specs); len(waits) > 0 {
-			l.State, l.Reason = "waits", "on "+strings.Join(waits, ", ")
-		} else if n := b.working(); n >= buildSlots {
-			l.State, l.Reason = "waits", fmt.Sprintf("%d leads working on %s", n, row.Name)
-		} else if started, err := b.start(ctx, s); err != nil {
+			out = append(out, l)
+			continue
+		}
+		waitReason := ""
+		switch {
+		case len(spec.WaitsOn(s, specs)) > 0:
+			waitReason = "waits on " + strings.Join(spec.WaitsOn(s, specs), ", ")
+		case b.working() >= boxd.BuildSlots:
+			waitReason = fmt.Sprintf("waits on %d leads working on %s", b.working(), row.Name)
+		case a.cfg.Runner.MaxLeads > 0 && boxWorking >= a.cfg.Runner.MaxLeads:
+			waitReason = fmt.Sprintf("waits on %d leads working on %s ([runner] max_leads)", boxWorking, a.cfg.BoxName())
+		}
+		if waitReason != "" {
+			jid, why, err := enqueueWait(s, waitReason)
+			if err != nil {
+				if one {
+					return err
+				}
+				l.State, l.Reason = "not started", err.Error()
+			} else {
+				l.State, l.Job, l.Reason = "queued", jid, why
+			}
+			out = append(out, l)
+			continue
+		}
+		if started, err := b.start(ctx, s); err != nil {
 			if one {
 				return err
 			}
 			l.State, l.Reason = "not started", err.Error()
 		} else {
+			boxWorking++
 			l.State, l.buildStarted = "started", &started
 		}
 		out = append(out, l)
@@ -291,6 +385,7 @@ type buildLine struct {
 	ID     string `json:"id"`
 	Title  string `json:"title"`
 	State  string `json:"state"`
+	Job    string `json:"job,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	Family string `json:"family"`
 	*buildStarted
@@ -411,32 +506,42 @@ func (b *batch) start(ctx context.Context, s *spec.Spec) (buildStarted, error) {
 }
 
 // nextFamily is <repo>-build-<N>, one past the highest family of that
-// shape among the repo's nodes.
-func nextFamily(nodes []store.Node, repo string) string {
+// shape among the repo's nodes and queued builds.
+func nextFamily(nodes []store.Node, queued []store.Job, repo string) string {
 	base, n := gitwork.RepoToken(repo), 0
-	for _, x := range nodes {
-		if m := familyNRE.FindStringSubmatch(x.Family); m != nil && m[1] == base {
+	bump := func(fam string) {
+		if m := familyNRE.FindStringSubmatch(fam); m != nil && m[1] == base {
 			if k, err := strconv.Atoi(m[2]); err == nil && k > n {
 				n = k
 			}
+		}
+	}
+	for _, x := range nodes {
+		bump(x.Family)
+	}
+	for _, j := range queued {
+		if qb, ok := boxd.ParseQueuedBuild(j); ok {
+			bump(qb.Family)
 		}
 	}
 	return fmt.Sprintf("%s-build-%d", base, n+1)
 }
 
 // familyGate is the build family gate: another family of the repo whose
-// leads still run, or whose feedback is still pending for its fixer;
-// "" when there is none. A fixer's own build (family the fixer's path)
-// passes the family it clears, whose feedback it drains only at its end.
-func (a *app) familyGate(ctx context.Context, c *hubclient.Client, repo, family string, nodes []store.Node) (string, error) {
-	seen := map[string]bool{}
+// leads still run, whose builds are still queued, or whose feedback is
+// still pending for its fixer; "" when there is none. A fixer's own build
+// (family the fixer's path) passes the family it clears, whose feedback it
+// drains only at its end.
+func (a *app) familyGate(ctx context.Context, c *hubclient.Client, repo, family string, nodes []store.Node, queued []store.Job) (string, error) {
+	cleared := map[string]bool{}
 	for _, n := range nodes {
 		if family != "" && n.Path == family && n.Role == auth.RoleFixer {
-			seen[n.Family] = true
+			cleared[n.Family] = true
 		}
 	}
+	seen := map[string]bool{}
 	for _, n := range nodes {
-		if n.Family == "" || n.Family == family || n.Role != auth.RoleLead || seen[n.Family] {
+		if n.Family == "" || n.Family == family || n.Role != auth.RoleLead || cleared[n.Family] || seen[n.Family] {
 			continue
 		}
 		seen[n.Family] = true
@@ -451,39 +556,23 @@ func (a *app) familyGate(ctx context.Context, c *hubclient.Client, repo, family 
 			return fmt.Sprintf("family %s has %d feedback pending for its fixer", n.Family, len(fb)), nil
 		}
 	}
-	return "", nil
-}
-
-// waitsOn lists the lower ids s's body names whose specs are still to be
-// built, as "NNN (status)".
-func waitsOn(s *spec.Spec, specs []*spec.Spec) []string {
-	ids := map[int]bool{}
-	for _, m := range rangeRE.FindAllStringSubmatch(s.Body, -1) {
-		lo, _ := strconv.Atoi(m[1])
-		hi, _ := strconv.Atoi(m[2])
-		for i := lo; i <= hi && i-lo < 1000; i++ {
-			ids[i] = true
-		}
-	}
-	for _, m := range idRE.FindAllStringSubmatch(s.Body, -1) {
-		n, _ := strconv.Atoi(m[1])
-		ids[n] = true
-	}
-	var waits []string
-	for id := range ids {
-		if id >= s.ID {
+	counts := map[string]int{}
+	for _, j := range queued {
+		qb, ok := boxd.ParseQueuedBuild(j)
+		if !ok || qb.Family == "" || qb.Family == family || cleared[qb.Family] {
 			continue
 		}
-		if dep, ok := spec.Find(specs, id); ok && !settled(dep.Status()) {
-			waits = append(waits, fmt.Sprintf("%03d (%s)", id, dep.Status()))
-		}
+		counts[qb.Family]++
 	}
-	sort.Strings(waits)
-	return waits
-}
-
-func settled(status string) bool {
-	return status == "done" || status == "rejected" || status == "later"
+	var fams []string
+	for fam := range counts {
+		fams = append(fams, fam)
+	}
+	slices.Sort(fams)
+	for _, fam := range fams {
+		return fmt.Sprintf("family %s has %d queued build(s)", fam, counts[fam]), nil
+	}
+	return "", nil
 }
 
 // sessionSpec is a session to start on this box.

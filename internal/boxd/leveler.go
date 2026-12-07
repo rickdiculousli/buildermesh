@@ -42,6 +42,7 @@ func (d *Daemon) levelRepo(ctx context.Context, r store.Repo) {
 			return
 		}
 		d.log.Info("level: cloned", "repo", r.Name, "dir", dir)
+		d.rpcT.fire("")
 	}
 	if d.secureGate(ctx, r, dir) {
 		d.levelSecure(ctx, r, dir)
@@ -50,6 +51,9 @@ func (d *Daemon) levelRepo(ctx context.Context, r store.Repo) {
 	o := d.cfg.Level(ctx, d.levelReq(r, dir))
 	d.logLevel(r, o)
 	d.syncIfMoved(ctx, r, dir)
+	if o.Moved() {
+		d.rpcT.fire("")
+	}
 }
 
 func (d *Daemon) levelReq(r store.Repo, dir string) level.Request {

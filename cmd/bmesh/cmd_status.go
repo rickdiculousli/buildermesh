@@ -10,6 +10,7 @@ import (
 
 	"github.com/rickdiculousli/buildermesh/internal/auth"
 	"github.com/rickdiculousli/buildermesh/internal/boxd"
+	"github.com/rickdiculousli/buildermesh/internal/gitwork"
 	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 	"github.com/rickdiculousli/buildermesh/internal/plugin"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
@@ -36,10 +37,22 @@ type statusBox struct {
 	Repos       map[string]boxd.RepoStatus `json:"repos,omitempty"`
 }
 
+// queuedBuildOut is one build.<box> job waiting to start.
+type queuedBuildOut struct {
+	ID     string `json:"id"`
+	Repo   string `json:"repo"`
+	SpecID int    `json:"spec_id"`
+	Title  string `json:"title,omitempty"`
+	Host   string `json:"host"`
+	Family string `json:"family,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
 // statusOut is status as --json prints it.
 type statusOut struct {
 	NeedsYou  []string         `json:"needs_you"`
 	Nodes     []store.Node     `json:"nodes"`
+	Queued    []queuedBuildOut `json:"queued,omitempty"`
 	Boxes     []statusBox      `json:"boxes"`
 	Approvals []store.Approval `json:"approvals"`
 	Uncloned  []string         `json:"uncloned"`
@@ -137,6 +150,7 @@ func (a *app) cmdStatus(args []string) error {
 			out.Drift = append(out.Drift, fmt.Sprintf("%s's rules block is hand-customized, kept as it is (bmesh repo scaffold %s --check)", name, name))
 		}
 	}
+	out.Queued, out.NeedsYou = a.queuedBuilds(ctx, c, boxes, out.Nodes, out.NeedsYou, now)
 	out.Steps = a.openSteps(ctx, c, repos, boxes)
 	if !*all {
 		out.Nodes = recent(out.Nodes, now)
@@ -152,7 +166,18 @@ func (a *app) cmdStatus(args []string) error {
 		}
 	}
 	fmt.Fprintln(w, "leads:")
-	printTrees(w, out.Nodes)
+	if len(out.Nodes) > 0 || len(out.Queued) == 0 {
+		printTrees(w, out.Nodes)
+	}
+	for _, q := range out.Queued {
+		path := fmt.Sprintf("%s-%03d", gitwork.RepoToken(q.Repo), q.SpecID)
+		extra := fmt.Sprintf(" (job %s", q.ID)
+		if q.Family != "" {
+			extra += ", family " + q.Family
+		}
+		extra += ")"
+		fmt.Fprintf(w, "  %s queued on %s%s%s\n", path, q.Host, extra, prefixed(": ", cut(q.Reason, 100)))
+	}
 	fmt.Fprintln(w, "boxes:")
 	ms := a.readMetrics(ctx)
 	for _, b := range boxes {
@@ -184,6 +209,86 @@ func (a *app) cmdStatus(args []string) error {
 		fmt.Fprintf(w, "steps: %d specs with open steps (%s; bmesh status --all)\n", len(out.Steps), strings.Join(stepRepos, ", "))
 	}
 	return nil
+}
+
+// queuedBuilds collects queued build.<box> jobs across boxes and flags
+// recent failed queued builds (not superseded by a live/done lead or newer
+// queued job) under needs you.
+func (a *app) queuedBuilds(ctx context.Context, c *hubclient.Client, boxes []store.Box, nodes []store.Node, needs []string, now time.Time) ([]queuedBuildOut, []string) {
+	nodeLive := map[string]bool{}
+	nodeDone := map[string]time.Time{}
+	for _, n := range nodes {
+		if n.Role != auth.RoleLead || n.SpecID <= 0 {
+			continue
+		}
+		key := fmt.Sprintf("%s:%d", n.Repo, n.SpecID)
+		if live(n.State) {
+			nodeLive[key] = true
+		} else if n.State == store.Done && n.UpdatedAt.After(nodeDone[key]) {
+			nodeDone[key] = n.UpdatedAt
+		}
+	}
+	var queued []queuedBuildOut
+	queuedKeys := map[string]bool{}
+	var failed []struct {
+		box string
+		job store.Job
+		qb  boxd.QueuedBuild
+	}
+	for _, b := range boxes {
+		jobs, err := c.ListJobs(ctx, store.JobFilter{
+			Queue:    boxd.BuildQueue(b.Name),
+			Statuses: []store.JobStatus{store.JobQueued, store.JobRunning, store.JobFail},
+			Limit:    200,
+		})
+		if err != nil {
+			continue
+		}
+		seenFail := map[string]bool{}
+		for _, j := range jobs {
+			qb, ok := boxd.ParseQueuedBuild(j)
+			if !ok {
+				continue
+			}
+			key := fmt.Sprintf("%s:%d", j.Repo, qb.SpecID)
+			switch j.Status {
+			case store.JobQueued, store.JobRunning:
+				queuedKeys[key] = true
+				queued = append(queued, queuedBuildOut{
+					ID: j.ID, Repo: j.Repo, SpecID: qb.SpecID, Title: qb.Title,
+					Host: b.Name, Family: qb.Family, Reason: qb.Reason,
+				})
+			case store.JobFail:
+				if seenFail[key] || now.Sub(j.FinishedAt) > keepDone {
+					continue
+				}
+				seenFail[key] = true
+				failed = append(failed, struct {
+					box string
+					job store.Job
+					qb  boxd.QueuedBuild
+				}{box: b.Name, job: j, qb: qb})
+			}
+		}
+	}
+	sort.Slice(queued, func(i, j int) bool {
+		if queued[i].Repo != queued[j].Repo {
+			return queued[i].Repo < queued[j].Repo
+		}
+		return queued[i].SpecID < queued[j].SpecID
+	})
+	for _, f := range failed {
+		key := fmt.Sprintf("%s:%d", f.job.Repo, f.qb.SpecID)
+		if queuedKeys[key] || nodeLive[key] {
+			continue
+		}
+		if t, ok := nodeDone[key]; ok && !t.Before(f.job.FinishedAt) {
+			continue
+		}
+		path := fmt.Sprintf("%s-%03d", gitwork.RepoToken(f.job.Repo), f.qb.SpecID)
+		needs = append(needs, fmt.Sprintf("queued build %s failed on %s (job %s): %s", path, f.box, f.job.ID, cut(strings.ReplaceAll(f.job.Output, "\n", " "), 120)))
+	}
+	return queued, needs
 }
 
 // openSteps is a line per landed spec with steps the operator has yet to

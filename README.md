@@ -139,7 +139,7 @@ When app-012 lands, hub-box's daemon pushes `main` and moves its own checkout, a
 <summary><b>All of this works on one box too.</b> The hub on loopback; a cap on leads.</summary>
 <br>
 
-With no other boxes, `bmesh serve` runs the hub on loopback and the same commands drive the same flow (the picture under the demo above). `[runner] max_leads` caps the leads that run at once on a box (`bmesh build` refuses past it), so app-014 starts only once app-013 has landed, and you hold it until app-012, which it builds on, has landed too. The `xcode` routine runs one job at a time (its `pool`), so app-013's job waits on the hub while app-012's runs.
+With no other boxes, `bmesh serve` runs the hub on loopback and the same commands drive the same flow (the picture under the demo above). `[runner] max_leads` caps the leads that run at once on a box (`bmesh build` queues specs past it on `build.<box>` and `bmesh serve` starts them as slots free up), so app-014 starts only once app-013 has landed, and waits until app-012, which it builds on, has landed too. The `xcode` routine runs one job at a time (its `pool`), so app-013's job waits on the hub while app-012's runs.
 </details>
 
 ## Proof before main
@@ -270,7 +270,7 @@ One always-on box runs the hub; the other boxes reach it over a tailnet such as 
 | [`bmesh spec steps [<NNN>]`](docs/manual.md#bmesh-spec-steps) | `[--repo R] [--tick N,N [--note W]]` |
 | [`bmesh spec verified`](docs/manual.md#bmesh-spec-verified) | `[--commit C]` |
 | [`bmesh spec rulings`](docs/manual.md#bmesh-spec-rulings) | |
-| [`bmesh build <repo> <NNN>...`](docs/manual.md#bmesh-build) | `[--model M] [--effort E] [--family F] [--hold land\|now] [--context <text\|->] [--force] [--wait D]` |
+| [`bmesh build <repo> <NNN>...`](docs/manual.md#bmesh-build) | `[--model M] [--effort E] [--family F] [--hold land\|now] [--context <text\|->] [--force] [--wait D] \| --cancel <job-id>` |
 | [`bmesh land`](docs/manual.md#bmesh-land) | `[--text "<done line>"] [--cancel] \| --sync [--spec NNN] [--size XS\|S\|M\|L\|XL] [--wait D]` |
 | [`bmesh hold <path>`](docs/manual.md#bmesh-hold) | `[--gate land\|now] --text T` |
 | [`bmesh release <path>`](docs/manual.md#bmesh-release) | `[--text T]` |
