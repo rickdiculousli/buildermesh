@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/rickdiculousli/buildermesh/internal/boxd"
 	"github.com/rickdiculousli/buildermesh/internal/hosts"
+	"github.com/rickdiculousli/buildermesh/internal/kind"
 	"github.com/rickdiculousli/buildermesh/internal/spec"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 	"github.com/rickdiculousli/buildermesh/internal/testutil"
@@ -288,6 +291,115 @@ func TestLandFunc(t *testing.T) {
 	}
 	if res.SHA != testutil.Git(t, bare, "rev-parse", "main") || res.Base == "" || res.Base == res.SHA {
 		t.Fatalf("%+v", res)
+	}
+}
+
+func TestLandFuncRefusalOutputAndReviewFailure(t *testing.T) {
+	e := setup(t)
+	verify := "mode = \"inline\"\ndeterministic = true\ncommand = \"echo VERBOSE_PYTEST_NOISE\"\n"
+	review := "mode = \"fresh\"\nmodels = [\"gemini-4-neon\"]\nprompt = \"review\"\n"
+	specM := strings.Replace(specOne, "size: S", "size: M", 1)
+	if specM == specOne {
+		specM = strings.Replace(specOne, "status: proposed", "status: proposed\nsize: M", 1)
+	}
+	checkout, _ := e.repo("demo", map[string]string{
+		"docs/proposals/001-one.md":   specM,
+		".bmesh/routines/verify.toml": verify,
+		".bmesh/routines/review.toml": review,
+	})
+	r, _ := e.st.GetRepo(bg, "demo")
+	r.RoutinesJSON = `["verify","review"]`
+	e.ok("build", "demo", "001")
+	ln, _, _ := localNodes().Load("demo-001")
+	testutil.CommitFiles(t, ln.Worktree, map[string]string{
+		"docs/proposals/001-one.md": strings.Replace(specM, "status: proposed", "status: done", 1),
+	})
+	a := &app{stdout: os.Stdout, stderr: os.Stderr}
+	must(t, a.loadConfig())
+
+	completeNextReview := func(out, resultKey string) {
+		t.Helper()
+		go func() {
+			for range 200 {
+				if j, ok, err := e.st.ClaimJob(bg, "routine.review", "box:k16", 0); err == nil && ok {
+					_ = e.st.CompleteJob(bg, j.ID, "box:k16", store.JobFail, out, resultKey)
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+	}
+
+	// Judged review refusal: keeps top Must-fix findings, omits passing verify noise, wraps ReviewFailure.
+	var reviewLines []string
+	reviewLines = append(reviewLines, "### 1. Must fix: top finding that must not be cut off")
+	for i := 2; i <= 50; i++ {
+		reviewLines = append(reviewLines, fmt.Sprintf("detail line %d", i))
+	}
+	reviewLines = append(reviewLines, "VERDICT: fail")
+	completeNextReview(strings.Join(reviewLines, "\n"), "review:tree1:")
+	_, err := a.landFunc(bg, boxd.LandRequest{Node: ln, Repo: r, RepoPath: checkout, BeforePush: func(context.Context) error { return nil }})
+	if err == nil {
+		t.Fatal("expected refusal")
+	}
+	var rf boxd.ReviewFailure
+	if !errors.As(err, &rf) {
+		t.Fatalf("expected ReviewFailure, got %T: %v", err, err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "### 1. Must fix: top finding that must not be cut off") {
+		t.Fatalf("top finding truncated from refusal:\n%s", msg)
+	}
+	if strings.Contains(msg, "VERBOSE_PYTEST_NOISE") {
+		t.Fatalf("passing inline verify stdout leaked into refusal:\n%s", msg)
+	}
+	if !strings.Contains(msg, "verify ok t:") {
+		t.Fatalf("expected verify summary line in refusal:\n%s", msg)
+	}
+
+	// Unjudged review failure (empty ResultKey): does NOT wrap ReviewFailure.
+	completeNextReview("model run failed: [agy denied tool: command (Bash)]; nothing recorded", "")
+	_, err = a.landFunc(bg, boxd.LandRequest{Node: ln, Repo: r, RepoPath: checkout, BeforePush: func(context.Context) error { return nil }})
+	if err == nil {
+		t.Fatal("expected refusal for unjudged review")
+	}
+	if errors.As(err, &rf) {
+		t.Fatalf("unjudged review failure should not wrap ReviewFailure: %v", err)
+	}
+
+	// Failing inline verify still includes its failure output in the refusal.
+	r.RoutinesJSON = `["verify"]`
+	failVerify := "mode = \"inline\"\ndeterministic = true\ncommand = \"echo VERIFY_BROKEN_LINE; exit 1\"\n"
+	testutil.CommitFiles(t, checkout, map[string]string{".bmesh/routines/verify.toml": failVerify})
+	testutil.Git(t, checkout, "push", "origin", "main")
+	_, err = a.landFunc(bg, boxd.LandRequest{Node: ln, Repo: r, RepoPath: checkout, BeforePush: func(context.Context) error { return nil }})
+	if err == nil || !strings.Contains(err.Error(), "VERIFY_BROKEN_LINE") {
+		t.Fatalf("failing inline verify should include its failure output, got: %v", err)
+	}
+}
+
+func TestJobFailureOutput(t *testing.T) {
+	modelKind := kind.Kind{Name: "review", Models: []string{"gemini-4-neon"}}
+	cmdKind := kind.Kind{Name: "soak", Command: "true"}
+
+	// Model output over 24 KiB keeps the top and names `bmesh routine wait`.
+	big := "### 1. Must fix: first line\n" + strings.Repeat("x\n", 15000)
+	got := jobFailureOutput(modelKind, store.Job{ID: "job-123", Output: big})
+	if !strings.HasPrefix(got, "### 1. Must fix: first line\n") {
+		t.Fatalf("lost top of model output: %q", got[:min(80, len(got))])
+	}
+	if !strings.Contains(got, "bmesh routine wait job-123") {
+		t.Fatalf("expected wait hint when truncated, got tail %q", got[max(0, len(got)-80):])
+	}
+
+	// Command output keeps the last 30 lines.
+	var cmdLines []string
+	for i := 1; i <= 50; i++ {
+		cmdLines = append(cmdLines, fmt.Sprintf("line %d", i))
+	}
+	gotCmd := jobFailureOutput(cmdKind, store.Job{ID: "job-456", Output: strings.Join(cmdLines, "\n")})
+	if strings.Contains(gotCmd, "line 1\n") || !strings.Contains(gotCmd, "line 50") {
+		t.Fatalf("command output should keep tail, got:\n%s", gotCmd)
 	}
 }
 

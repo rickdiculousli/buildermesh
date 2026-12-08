@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -703,5 +704,57 @@ func TestShutdownWhileDrainingDoesNotRestart(t *testing.T) {
 	}
 	if reexecs.Load() != 0 {
 		t.Fatalf("Reexec called %d time(s) on shutdown", reexecs.Load())
+	}
+}
+
+// Only judged review failures increment ReviewRefusals, and the rework nudge
+// appears on every third judged review refusal (3, 6, ...).
+func TestLandReviewRefusalNudgeEveryThird(t *testing.T) {
+	e := newEnv(t, "worker")
+	bare, _ := e.origin("app")
+	e.clone(bare, "app")
+	e.putRepo(store.Repo{Name: "app", Path: "~/repos/app", Mode: "ship", Remote: bare})
+	e.join(false)
+	fr := &fakeRunner{}
+	errs := []error{
+		errors.New("refused: rebase conflicts"),                                       // non-review -> 0
+		ReviewFailure{Err: errors.New("refused: review fail #1")},                     // 1
+		ReviewFailure{Err: errors.New("refused: review fail #2")},                     // 2
+		errors.New("refused: review fail: model run failed: [agy]; nothing recorded"), // unjudged -> still 2
+		ReviewFailure{Err: errors.New("refused: review fail #3")},                     // 3 -> nudge #3
+		ReviewFailure{Err: errors.New("refused: review fail #4")},                     // 4
+		ReviewFailure{Err: errors.New("refused: review fail #5")},                     // 5
+		ReviewFailure{Err: errors.New("refused: review fail #6")},                     // 6 -> nudge #6
+	}
+	var idx atomic.Int32
+	cfg := e.config()
+	cfg.Runner, cfg.PollEvery = fr, 20*time.Millisecond
+	cfg.Land = func(ctx context.Context, req LandRequest) (LandResult, error) {
+		i := int(idx.Add(1)) - 1
+		return LandResult{}, errs[i]
+	}
+	e.leadOn(cfg, "lead1")
+	e.start(cfg)
+	wantNudge := map[int]string{4: "review refusal #3", 7: "review refusal #6"}
+	for step := range errs {
+		must(t, e.box.SetReady(bg, "lead1", "queued", ""))
+		eventually(t, fmt.Sprintf("step %d refused", step), func() bool {
+			n, err := e.op.GetNode(bg, "lead1")
+			return err == nil && n.ReadyPhase == "refused" && int(idx.Load()) == step+1
+		})
+		n, err := e.op.GetNode(bg, "lead1")
+		must(t, err)
+		if want, ok := wantNudge[step]; ok {
+			if !strings.Contains(n.ReadyText, want) {
+				t.Fatalf("step %d: expected %q in %q", step, want, n.ReadyText)
+			}
+		} else if strings.Contains(n.ReadyText, "review refusal #") {
+			t.Fatalf("step %d: unexpected nudge in %q", step, n.ReadyText)
+		}
+	}
+	ln, ok, err := LocalNodes{Dir: filepath.Join(cfg.StateDir, "local-nodes")}.Load("lead1")
+	must(t, err)
+	if !ok || ln.ReviewRefusals != 6 {
+		t.Fatalf("ReviewRefusals = %d (ok=%v), want 6", ln.ReviewRefusals, ok)
 	}
 }

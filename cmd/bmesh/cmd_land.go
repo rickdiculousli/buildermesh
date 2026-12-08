@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rickdiculousli/buildermesh/internal/boxd"
 	"github.com/rickdiculousli/buildermesh/internal/brief"
@@ -231,10 +232,13 @@ func (a *app) landFunc(ctx context.Context, req boxd.LandRequest) (boxd.LandResu
 	}
 	var log strings.Builder
 	l := &lander{a: a, c: c, out: &log, top: req.Node.Worktree, repoPath: req.RepoPath, repo: req.Repo, id: n.SpecID,
-		wait: 30 * time.Minute, beforePush: req.BeforePush, branch: req.Node.Branch}
+		wait: 30 * time.Minute, beforePush: req.BeforePush, branch: req.Node.Branch, quietInline: true}
 	res, err := l.land(ctx)
 	if err != nil {
-		return res, fmt.Errorf("%w\n%s", err, strings.TrimSpace(log.String()))
+		if s := strings.TrimSpace(log.String()); s != "" {
+			return res, fmt.Errorf("%w\n%s", err, s)
+		}
+		return res, err
 	}
 	res.Text = cmpOr(n.ReadyText, "landed "+res.SHA[:8])
 	return res, nil
@@ -242,17 +246,18 @@ func (a *app) landFunc(ctx context.Context, req boxd.LandRequest) (boxd.LandResu
 
 // lander is one landing of a worktree's branch on main.
 type lander struct {
-	a          *app
-	c          *hubclient.Client
-	out        io.Writer
-	top        string // the worktree
-	repoPath   string // the repo's main checkout
-	repo       store.Repo
-	id         int
-	size       string
-	branch     string // the branch to land; "" the worktree's
-	wait       time.Duration
-	beforePush func(context.Context) error
+	a           *app
+	c           *hubclient.Client
+	out         io.Writer
+	top         string // the worktree
+	repoPath    string // the repo's main checkout
+	repo        store.Repo
+	id          int
+	size        string
+	branch      string // the branch to land; "" the worktree's
+	wait        time.Duration
+	beforePush  func(context.Context) error
+	quietInline bool // omit passing inline routine output from out (daemon landings)
 }
 
 func (l *lander) git(ctx context.Context, args ...string) (string, error) {
@@ -482,9 +487,18 @@ func (l *lander) results(ctx context.Context, head, tree string, s *spec.Spec) (
 			}
 		}
 		if k.Mode == "inline" {
-			ok, _, err := l.a.runKind(ctx, l.c, l.repo.Name, k, l.top, head, tree, model, nil, l.out)
+			runOut := l.out
+			if l.quietInline {
+				runOut = io.Discard
+			}
+			ok, out, err := l.a.runKind(ctx, l.c, l.repo.Name, k, l.top, head, tree, model, nil, runOut)
 			if err != nil {
 				return nil, err
+			}
+			if l.quietInline && !ok {
+				if tail := lastLines(strings.TrimSpace(out), 30); tail != "" {
+					fmt.Fprintln(l.out, tail)
+				}
 			}
 			fmt.Fprintf(l.out, "%s %s t:%s (ran here)\n", name, okWord(ok), tree[:8])
 			continue
@@ -551,7 +565,11 @@ func (l *lander) queueAndWait(ctx context.Context, k kind.Kind, model, effort, t
 		return err
 	}
 	if j.Status != store.JobOK {
-		return fail(exitRefused, "refused: %s %s at t:%s:\n%s", k.Name, j.Status, tree[:8], lastLines(j.Output, 30))
+		err := fail(exitRefused, "refused: %s %s at t:%s:\n%s", k.Name, j.Status, tree[:8], jobFailureOutput(k, j))
+		if k.Name == reviewKind && j.Status == store.JobFail && j.ResultKey != "" {
+			return boxd.ReviewFailure{Err: err}
+		}
+		return err
 	}
 	return nil
 }
@@ -627,6 +645,28 @@ func okWord(ok bool) string {
 		return "ok"
 	}
 	return "fail"
+}
+
+// jobFailureOutput formats a failed routine job's output for a refusal: model
+// routines keep findings from the top so Must-fix items are never cut off;
+// command routines keep the tail where failures appear.
+func jobFailureOutput(k kind.Kind, j store.Job) string {
+	out := strings.TrimSpace(j.Output)
+	if !k.IsModel() {
+		return lastLines(out, 30)
+	}
+	const maxModelOut = 24 << 10
+	if len(out) <= maxModelOut {
+		return out
+	}
+	cut := strings.LastIndexByte(out[:maxModelOut], '\n')
+	if cut <= 0 {
+		cut = maxModelOut
+		for cut > 0 && !utf8.RuneStart(out[cut]) {
+			cut--
+		}
+	}
+	return out[:cut] + fmt.Sprintf("\n… (truncated; run bmesh routine wait %s for full output)", j.ID)
 }
 
 // lastLines is the last n lines of s.

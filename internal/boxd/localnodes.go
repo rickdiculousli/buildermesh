@@ -18,20 +18,21 @@ import (
 // (poll, wake, land, stop, prune) uses. A hub node with no LocalNode is
 // never acted on here, whatever it claims.
 type LocalNode struct {
-	Path         string    `json:"path"`
-	Role         string    `json:"role"`
-	Parent       string    `json:"parent,omitempty"`
-	Family       string    `json:"family,omitempty"`
-	Repo         string    `json:"repo"`
-	RepoPath     string    `json:"repo_path"`
-	Worktree     string    `json:"worktree"`
-	Branch       string    `json:"branch"`
-	RunnerKind   string    `json:"runner_kind"`
-	RunnerThread string    `json:"runner_thread"`
-	Session      string    `json:"session,omitempty"`    // the harness session id `started` ran from
-	Harness      string    `json:"harness,omitempty"`    // "claude", "antigravity" or "codex"
-	TokenPath    string    `json:"token_path,omitempty"` // the session's BMESH_TOKEN file
-	CreatedAt    time.Time `json:"created_at"`
+	Path           string    `json:"path"`
+	Role           string    `json:"role"`
+	Parent         string    `json:"parent,omitempty"`
+	Family         string    `json:"family,omitempty"`
+	Repo           string    `json:"repo"`
+	RepoPath       string    `json:"repo_path"`
+	Worktree       string    `json:"worktree"`
+	Branch         string    `json:"branch"`
+	RunnerKind     string    `json:"runner_kind"`
+	RunnerThread   string    `json:"runner_thread"`
+	Session        string    `json:"session,omitempty"`    // the harness session id `started` ran from
+	Harness        string    `json:"harness,omitempty"`    // "claude", "antigravity" or "codex"
+	TokenPath      string    `json:"token_path,omitempty"` // the session's BMESH_TOKEN file
+	ReviewRefusals int       `json:"review_refusals,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // LocalNodes is <state dir>/local-nodes, one <path>.json per session.

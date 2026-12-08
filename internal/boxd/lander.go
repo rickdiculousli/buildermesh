@@ -43,6 +43,16 @@ var (
 	ErrCancelled = errors.New("landing request withdrawn")
 )
 
+// ReviewFailure wraps a landing refusal caused by a judged review failure so
+// the daemon can count it toward the rework nudge without altering the message.
+type ReviewFailure struct{ Err error }
+
+func (e ReviewFailure) Error() string { return e.Err.Error() }
+func (e ReviewFailure) Unwrap() error { return e.Err }
+
+// reviewNudgeEvery is how many judged review refusals trigger the rework nudge.
+const reviewNudgeEvery = 3
+
 // landPass lands each local lead whose landing request is queued.
 func (d *Daemon) landPass(ctx context.Context, all bool, names []string) {
 	if d.cfg.Land == nil {
@@ -129,8 +139,32 @@ func (d *Daemon) land(ctx context.Context, ln LocalNode) {
 	case errors.Is(err, ErrCancelled):
 		d.moveTo(ctx, n, store.Working, "progress", "landing withdrawn")
 	default:
-		d.refuse(ctx, ln, n, err.Error())
+		why := err.Error()
+		var rf ReviewFailure
+		if errors.As(err, &rf) {
+			if count := d.bumpReviewRefusals(ln.Path); count > 0 && count%reviewNudgeEvery == 0 {
+				why += "\n\n" + reviewReworkNudge(count)
+			}
+		}
+		d.refuse(ctx, ln, n, why)
 	}
+}
+
+func (d *Daemon) bumpReviewRefusals(path string) int {
+	cur, ok, err := d.local.Load(path)
+	if err != nil || !ok {
+		return 0
+	}
+	cur.ReviewRefusals++
+	if err := d.local.Save(cur); err != nil {
+		d.log.Warn("land: record review refusals", "node", path, "err", err)
+		return 0
+	}
+	return cur.ReviewRefusals
+}
+
+func reviewReworkNudge(n int) string {
+	return fmt.Sprintf("Note: this is review refusal #%d on this branch. If recent fixes are patching the same mechanism and surfacing new edge cases, step back and rethink or simplify that design instead of adding another guard. If the change is too large to converge in one landing, ask the operator whether to split the spec.", n)
 }
 
 func (d *Daemon) refuse(ctx context.Context, ln LocalNode, n store.Node, why string) {
