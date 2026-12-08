@@ -142,7 +142,7 @@ func SurfacesText(surfaces []string) string {
 // sizedText sizes a change's review by its spec's size: XS and S land on
 // verify alone; M and up get one Gemini 4 Neon review, harder the larger the change.
 const sizedText = "its spec's `size` as built: a change whose scope grew is sized by what it grew to, and work with no spec is sized as a spec would be " +
-	"(XS one file, S one module, M crosses modules, L changes an interface others depend on); at medium effort for M, high for L or larger"
+	"(by risk, not file count: XS trivial local tweak, S contained change or small targeted edits across files, M new behavior or nontrivial refactor across modules, L architectural shift, storage/wire migration, or breaking external/cross-repo contract); at medium effort for M, high for L or larger"
 
 // PlainWords is how a thread's report names things, so the operator can
 // read it without looking anything up; the done rule and every closing end
@@ -203,7 +203,7 @@ const CheckSpec = "Before landing, check the spec as the `ideate-engineer` skill
 func OperatorIdea(text string) string {
 	return "## The operator's idea\n\nThis round is one idea, the operator's own, in their words below; there is no UI/UX thread. " +
 		"It replaces the three to five specs of your own: read the repo and its ledger, measure, widen and attack this idea, " +
-		"then write its spec, one half-pager, or two or three in build order when it is too big for one lead, each naming the one before; " +
+		"then write its spec as one half-pager for the whole shippable outcome (split into multiple specs only for independently shippable capabilities, never sequential implementation phases of one build); " +
 		"sized XS or S, it is one pitch line instead, as What you pitch says. " +
 		"Propose nothing else. Your ranked list is those specs. " + CheckSpec + "\n\n" + strings.TrimSpace(text) + "\n\n"
 }
@@ -234,7 +234,7 @@ func RoundValues(part RoundPart, r config.Repo) map[string]string {
 	v := map[string]string{"title": "Engineer", "role": "engineer", "ux_ids": "", "surfaces_line": ""}
 	switch part {
 	case RoundIdea:
-		v["round_ask"] = "Write up the operator's one idea, in the section below, as the half-page spec (or two or three in build order) the operator can pick or decline in a sentence."
+		v["round_ask"] = "Write up the operator's one idea, in the section below, as one half-page spec (splitting only into independently shippable capabilities, never sequential phases) the operator can pick or decline in a sentence."
 		v["round_partner"] = "There is no UI/UX engineer on this round: it is the operator's one idea, and yours alone."
 	case RoundEng:
 		v["round_ask"] = "Find what would most improve this repo's code and bring back three to five ranked ideas, each a half-page spec or a pitch line (see What you pitch), that the operator can pick or decline in a sentence."

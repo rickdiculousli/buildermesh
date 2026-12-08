@@ -6,7 +6,7 @@ description: >-
 
 # Work
 
-Triage, then take the lowest rung that holds. Start from the operator's problem, not a routing word; read the code before you decide; never ask them which path to take. Size by reach: XS one file, S one module, M crosses modules, L changes an interface others depend on.
+Triage, then take the lowest rung that holds. Start from the operator's problem, not a routing word; read the code before you decide; never ask them which path to take. Size by risk and blast radius, not file count: XS trivial local tweak; S contained change (including small targeted edits across files); M new behavior or nontrivial refactor across modules; L architectural shift, storage or wire-format migration, or breaking an external or cross-repo contract.
 
 `bmesh` does the checking (the row, the family gate, a red `main`, the lead cap) and refuses with the next step: act on it rather than redo it, and pass `--force` only when the operator says so. `bmesh help` lists every command; `docs/manual.md` is the reference.
 
@@ -23,9 +23,9 @@ Take the first rung that holds, and say so in the first line of your first messa
 
 1. **Answering**: a question, or they're testing. Answer from the code, change nothing, and end on the answer.
 2. **Already done** or **Already being built**: it's on `main`, or a lead has it. Name the commit, or the lead's path and its state, and stop. Their words for that lead go to it: [references/in-flight.md](references/in-flight.md).
-3. **Making it here**: XS, S or M, a reported problem included. In a worktree of your own, never the repo's checkout: make it, verify, review, push to `main`. [references/make-it-here.md](references/make-it-here.md).
-4. **Plan for your ok**: L, a call of taste, a release or deploy they didn't ask for, a spend past their budget. Five lines: what changes, where, how it's checked, its size, what you won't do. End on the one question their ok answers; if a grilling skill is installed, offer it in a line. On their ok, make it by rung 3 with the review at high effort, or by rung 5, with the plan as the spec, when it's long or splits.
-5. **Starting leads**: specs they pick, pieces that run apart, or work too long for this session. [references/leads.md](references/leads.md).
+3. **Making it here**: XS, S or M, a reported problem included — and any L change once approved under rung 4. In a worktree of your own, never the repo's checkout: make it (fanning out default subagents on the same branch for parallel pieces), then verify, review and push to `main` once. [references/make-it-here.md](references/make-it-here.md).
+4. **Plan for your ok**: L, a call of taste, a release or deploy they didn't ask for, a spend past their budget. Five lines: what changes, where, how it's checked, its size, what you won't do. End on the one question their ok answers; if a grilling skill is installed, offer it in a line. On their ok, default to rung 3 (one branch, subagents for parallel pieces, review at high effort); use rung 5 only when it runs on another box, truly splits into independent parallel streams, or the operator wants unattended mesh tracking.
+5. **Starting leads**: specs picked from a round, work on another box, independent parallel streams that each ship cleanly on their own, or explicitly unattended runs. Never slice one build's sequential phases into chained specs. [references/leads.md](references/leads.md).
 6. **Starting a round**: "what would you improve in X", or one idea of theirs to spec at length. [references/round.md](references/round.md).
 
 Only the operator, here, starts a lead or a round: a subagent you start never runs `ideate`, `build`, `fix` or anything else that starts a thread.

@@ -11,7 +11,7 @@ proposed_on: {{date}}
 # Guide lines; delete them in a real spec. Lines starting with # are ignored.
 # id: three digits: claim it with `bmesh spec next-id`, then land it. File: docs/proposals/NNN-slug.md
 # kind: feature | refinement | ux | test-speed | token-cost | time-cost | maintenance
-# size: XS (one file) | S (one module) | M (crosses modules) | L (changes an interface others depend on). Never hours.
+# size: XS (trivial local tweak) | S (contained change, even small targeted edits across files) | M (new behavior or nontrivial refactor across modules) | L (architectural shift, storage/wire migration, or breaking external/cross-repo contract). Never hours or file count.
 # judge: who should build it. neon: the default (gemini-4-neon), for anything with real judgment or complexity. hydrogen: lighter (gemini-4-hydrogen), when a careful junior could do it from the spec.
 # status: proposed | accepted | adjusting | later | rejected | done. It reads done in the tree that lands, set by the lead on its branch.
 # lens: eng | ux

@@ -179,7 +179,7 @@ Verified: review ok t:3f2a9c1e m:gemini-4-neon c:81d0b7a4; verify ok t:3f2a9c1e
 4. **Verify.** Routines run `verify` (the repo's tests) and, for larger changes, `review` (Gemini 4 Neon, in a session that never saw the change).
 5. **Land.** As above. Leads report friction outside their spec as feedback; once a batch settles, its fixer rules on each issue, makes the small fixes itself and specs the rest.
 
-In a chat with the plugin, say it in your own words: "proposals for app", "build 1 and 3", "decline 2", "what's building", "hold app-012", "ship app". A fix or a tweak skips all of this: say "fix the login button in app", and the `work` skill makes the change in the chat, runs `verify`, reviews its own diff with [ponytail](https://github.com/DietrichGebert/ponytail)'s review (plus a Gemini 4 Neon review when it crosses modules), and pushes it to `main`.
+In a chat with the plugin, say it in your own words: "proposals for app", "build 1 and 3", "decline 2", "what's building", "hold app-012", "ship app". A fix or a tweak skips all of this: say "fix the login button in app", and the `work` skill makes the change in the chat, runs `verify`, reviews its own diff with [ponytail](https://github.com/DietrichGebert/ponytail)'s review (plus a Gemini 4 Neon review for M or larger changes), and pushes it to `main`.
 
 ## The console and metrics
 
