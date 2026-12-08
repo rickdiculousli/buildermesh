@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rickdiculousli/buildermesh/internal/checkout"
 	"github.com/rickdiculousli/buildermesh/internal/kind"
+	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
 
 // fakeClaude returns the claude command that runs testdata/fake-claude.sh.
@@ -362,7 +364,7 @@ func TestAgyModelInstanceResumes(t *testing.T) {
 }
 
 func TestAgySessionFlags(t *testing.T) {
-	parseSettings := func(t *testing.T, flags []string) (noSlash bool, raw, agentMode, perm string, allow, deny []string) {
+	parseSettings := func(t *testing.T, flags []string) (noSlash bool, raw, agentMode, perm string, sandbox bool, allow, deny []string) {
 		t.Helper()
 		for i := 0; i < len(flags); i++ {
 			if flags[i] == "--disable-slash-commands" {
@@ -373,9 +375,10 @@ func TestAgySessionFlags(t *testing.T) {
 			}
 		}
 		var doc struct {
-			AgentMode      *string `json:"agentMode"`
-			ToolPermission string  `json:"toolPermission"`
-			Permissions    struct {
+			AgentMode             *string `json:"agentMode"`
+			ToolPermission        string  `json:"toolPermission"`
+			EnableTerminalSandbox *bool   `json:"enableTerminalSandbox"`
+			Permissions           struct {
 				Allow []string `json:"allow"`
 				Deny  []string `json:"deny"`
 			} `json:"permissions"`
@@ -386,36 +389,78 @@ func TestAgySessionFlags(t *testing.T) {
 		if doc.AgentMode == nil {
 			t.Fatalf("settings %q missing explicit agentMode", raw)
 		}
-		return noSlash, raw, *doc.AgentMode, doc.ToolPermission, doc.Permissions.Allow, doc.Permissions.Deny
+		if doc.EnableTerminalSandbox == nil {
+			t.Fatalf("settings %q missing explicit enableTerminalSandbox", raw)
+		}
+		return noSlash, raw, *doc.AgentMode, doc.ToolPermission, *doc.EnableTerminalSandbox, doc.Permissions.Allow, doc.Permissions.Deny
 	}
 
-	// Pure read-only kind: explicit empty allow array (never omitted) and command(*) denied.
-	noSlash, raw, agentMode, perm, allow, deny := parseSettings(t, AgySessionFlags(nil))
-	if !noSlash || agentMode != "" || perm != "request-review" || !strings.Contains(raw, `"allow":[]`) || len(allow) != 0 ||
+	// Pure read-only kind: explicit empty allow array (never omitted), sandbox off, command(*) denied.
+	noSlash, raw, agentMode, perm, sandbox, allow, deny := parseSettings(t, AgySessionFlags(nil))
+	if !noSlash || agentMode != "" || perm != "request-review" || sandbox || !strings.Contains(raw, `"allow":[]`) || len(allow) != 0 ||
 		strings.Join(deny, ",") != "command(*),write_file(*),mcp(*),read_url(*),execute_url(*)" {
-		t.Fatalf("empty allow: noSlash=%v agentMode=%q perm=%q allow=%v deny=%v raw=%s", noSlash, agentMode, perm, allow, deny, raw)
+		t.Fatalf("empty allow: noSlash=%v agentMode=%q perm=%q sandbox=%v allow=%v deny=%v raw=%s", noSlash, agentMode, perm, sandbox, allow, deny, raw)
 	}
 
-	// Review kind: git commands allowed, command(*) not denied, write/mcp/url denied.
-	noSlash, _, agentMode, perm, allow, deny = parseSettings(t, AgySessionFlags([]string{"Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"}))
-	if !noSlash || agentMode != "" || perm != "request-review" ||
-		strings.Join(allow, ",") != "command(git diff),command(git log),command(git show)" ||
+	// Review kind: sandboxed proceed-in-sandbox, git commands + read-only search fallbacks allowed, write/mcp/url denied.
+	noSlash, _, agentMode, perm, sandbox, allow, deny = parseSettings(t, AgySessionFlags([]string{"Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)"}))
+	if !noSlash || agentMode != "" || perm != "proceed-in-sandbox" || !sandbox ||
+		strings.Join(allow, ",") != "command(git diff),command(git log),command(git show),command(git grep),command(rg),command(grep),command(ls),command(echo)" ||
 		strings.Join(deny, ",") != "write_file(*),mcp(*),read_url(*),execute_url(*)" {
-		t.Fatalf("review flags: noSlash=%v perm=%q allow=%v deny=%v", noSlash, perm, allow, deny)
+		t.Fatalf("review flags: noSlash=%v perm=%q sandbox=%v allow=%v deny=%v", noSlash, perm, sandbox, allow, deny)
+	}
+
+	// Broad Bash: command(*) alone (no redundant narrower search rules), sandbox enabled.
+	_, _, _, perm, sandbox, allow, deny = parseSettings(t, AgySessionFlags([]string{"Bash"}))
+	if perm != "proceed-in-sandbox" || !sandbox || strings.Join(allow, ",") != "command(*)" ||
+		strings.Join(deny, ",") != "write_file(*),mcp(*),read_url(*),execute_url(*)" {
+		t.Fatalf("bare bash flags: perm=%q sandbox=%v allow=%v deny=%v", perm, sandbox, allow, deny)
 	}
 
 	// Per-tool MCP preserved; malformed mcp__ ignored; read-only web still denies execute_url(*).
-	noSlash, _, _, _, allow, deny = parseSettings(t, AgySessionFlags([]string{"Skill", "mcp__gh__list", "mcp__", "mcp____bad", "Edit", "WebFetch"}))
-	if noSlash || strings.Join(allow, ",") != "mcp(gh/list),write_file(*),read_url(*)" ||
+	noSlash, _, _, perm, sandbox, allow, deny = parseSettings(t, AgySessionFlags([]string{"Skill", "mcp__gh__list", "mcp__", "mcp____bad", "Edit", "WebFetch"}))
+	if noSlash || perm != "request-review" || sandbox || strings.Join(allow, ",") != "mcp(gh/list),write_file(*),read_url(*)" ||
 		strings.Join(deny, ",") != "command(*),execute_url(*)" {
-		t.Fatalf("scoped flags: noSlash=%v allow=%v deny=%v", noSlash, allow, deny)
+		t.Fatalf("scoped flags: noSlash=%v perm=%q sandbox=%v allow=%v deny=%v", noSlash, perm, sandbox, allow, deny)
 	}
 
 	// Bare execute_url allows execute_url(*) and still denies read_url(*).
-	_, _, _, _, allow, deny = parseSettings(t, AgySessionFlags([]string{"execute_url", "mcp__srv"}))
-	if strings.Join(allow, ",") != "execute_url(*),mcp(srv/*)" ||
+	_, _, _, perm, sandbox, allow, deny = parseSettings(t, AgySessionFlags([]string{"execute_url", "mcp__srv"}))
+	if perm != "request-review" || sandbox || strings.Join(allow, ",") != "execute_url(*),mcp(srv/*)" ||
 		strings.Join(deny, ",") != "command(*),write_file(*),read_url(*)" {
-		t.Fatalf("exec_url flags: allow=%v deny=%v", allow, deny)
+		t.Fatalf("exec_url flags: perm=%q sandbox=%v allow=%v deny=%v", perm, sandbox, allow, deny)
+	}
+
+	// Linked worktree mounts its external git common dir read-only when commands are allowed,
+	// not for a normal clone whose .git is inside the workspace, and not when commands are denied.
+	repo := filepath.Join(t.TempDir(), "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, repo, "init", "-q")
+	testutil.CommitFiles(t, repo, map[string]string{"a.txt": "a\n"})
+	wtRoot := filepath.Join(t.TempDir(), "checkouts")
+	wt, err := checkout.Ensure(repo, wtRoot, "job-1")
+	if err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	common, ok := checkout.CommonDir(repo)
+	if !ok {
+		t.Fatal("CommonDir(repo) failed")
+	}
+	wantRead := "read_file(" + filepath.ToSlash(common) + ")"
+
+	_, _, _, _, _, wtAllow, _ := parseSettings(t, agySessionFlags([]string{"Bash(git diff:*)"}, wt))
+	if !strings.Contains(strings.Join(wtAllow, ","), wantRead) {
+		t.Fatalf("linked worktree allow %v missing %q", wtAllow, wantRead)
+	}
+	_, _, _, _, _, repoAllow, _ := parseSettings(t, agySessionFlags([]string{"Bash(git diff:*)"}, repo))
+	if strings.Contains(strings.Join(repoAllow, ","), "read_file(") {
+		t.Fatalf("plain repo allow %v unexpectedly has read_file rule", repoAllow)
+	}
+	_, _, _, _, _, noCmdAllow, _ := parseSettings(t, agySessionFlags(nil, wt))
+	if len(noCmdAllow) != 0 {
+		t.Fatalf("read-only kind in worktree allow %v: want empty", noCmdAllow)
 	}
 }
 

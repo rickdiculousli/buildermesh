@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
+	"github.com/rickdiculousli/buildermesh/internal/checkout"
 	"github.com/rickdiculousli/buildermesh/internal/kind"
 )
 
@@ -54,12 +56,29 @@ func SessionFlags(allow []string) []string {
 // IsGemini reports whether model runs through Antigravity rather than Claude.
 func IsGemini(model string) bool { return strings.HasPrefix(model, "gemini-") }
 
+// agySearchCommands give headless agy read-only search parity with Claude's
+// built-in Grep/Glob tools when a host lacks the terminal sandbox and agy
+// falls back from proceed-in-sandbox to request-review.
+var agySearchCommands = []string{
+	"command(git grep)",
+	"command(rg)",
+	"command(grep)",
+	"command(ls)",
+	"command(echo)",
+}
+
 // AgySessionFlags are the agy flags that confine a model instance to what its
 // kind's allow names: --disable-slash-commands unless allow names Skill, and
-// --settings with agentMode "" (disabling Auto), toolPermission "request-review",
-// and explicit allow/deny arrays (never omitted, so saved settings.json rules
-// cannot leak in).
+// --settings with agentMode "" (disabling Auto) and explicit allow/deny arrays
+// (never omitted, so saved settings.json rules cannot leak in). When allow
+// permits commands, the terminal sandbox is enabled with proceed-in-sandbox
+// plus read-only search fallbacks for hosts without a sandbox; otherwise
+// command(*) is denied under request-review.
 func AgySessionFlags(allow []string) []string {
+	return agySessionFlags(allow, "")
+}
+
+func agySessionFlags(allow []string, workDir string) []string {
 	permAllow := []string{}
 	seen := map[string]bool{}
 	addAllow := func(rule string) {
@@ -133,6 +152,18 @@ func AgySessionFlags(allow []string) []string {
 			allowSkill = true
 		}
 	}
+	if allowCmd {
+		if !seen["command(*)"] {
+			for _, cmd := range agySearchCommands {
+				addAllow(cmd)
+			}
+		}
+		// Linked worktrees (routine checkouts) point .git at the repo's
+		// common dir outside the workspace; mount it read-only in the sandbox.
+		if common := worktreeCommonDir(workDir); common != "" {
+			addAllow("read_file(" + common + ")")
+		}
+	}
 	permDeny := []string{}
 	if !allowCmd {
 		permDeny = append(permDeny, "command(*)")
@@ -149,14 +180,19 @@ func AgySessionFlags(allow []string) []string {
 	if !allowExecURL {
 		permDeny = append(permDeny, "execute_url(*)")
 	}
+	toolPerm := "request-review"
+	if allowCmd {
+		toolPerm = "proceed-in-sandbox"
+	}
 	cfg := struct {
-		AgentMode      string `json:"agentMode"`
-		ToolPermission string `json:"toolPermission"`
-		Permissions    struct {
+		AgentMode             string `json:"agentMode"`
+		ToolPermission        string `json:"toolPermission"`
+		EnableTerminalSandbox bool   `json:"enableTerminalSandbox"`
+		Permissions           struct {
 			Allow []string `json:"allow"`
 			Deny  []string `json:"deny"`
 		} `json:"permissions"`
-	}{AgentMode: "", ToolPermission: "request-review"}
+	}{AgentMode: "", ToolPermission: toolPerm, EnableTerminalSandbox: allowCmd}
 	cfg.Permissions.Allow = permAllow
 	cfg.Permissions.Deny = permDeny
 	b, _ := json.Marshal(cfg)
@@ -165,6 +201,26 @@ func AgySessionFlags(allow []string) []string {
 		flags = append(flags, "--disable-slash-commands")
 	}
 	return append(flags, "--settings", string(b))
+}
+
+// worktreeCommonDir returns the git common dir of dir when dir is a linked
+// worktree whose common dir sits outside dir itself.
+func worktreeCommonDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	common, ok := checkout.CommonDir(dir)
+	if !ok || strings.Contains(common, ")") {
+		return ""
+	}
+	evalDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		evalDir = dir
+	}
+	if rel, err := filepath.Rel(evalDir, common); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return filepath.ToSlash(common)
 }
 
 // Model runs jobs through `agy` (for Gemini models) or `claude -p` (for
@@ -308,7 +364,7 @@ func (m *Model) runAgy(ctx context.Context, j Job) Reply {
 		}
 		argv = append(argv, "--effort", eff)
 	}
-	argv = append(argv, AgySessionFlags(m.k.Allow)...)
+	argv = append(argv, agySessionFlags(m.k.Allow, j.Dir)...)
 
 	inLine, _ := json.Marshal(struct {
 		Event   string `json:"event"`
