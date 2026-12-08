@@ -27,12 +27,15 @@ func (d *Daemon) sessionPass(ctx context.Context, all bool, names []string) {
 		want[n] = true
 	}
 	for _, ln := range locals {
-		if ctx.Err() != nil {
+		if d.stopping(ctx) {
 			return
 		}
 		if all || want[ln.Path] {
 			d.pollNode(ctx, ln)
 		}
+	}
+	if d.stopping(ctx) {
+		return
 	}
 	d.startFixers(ctx)
 }

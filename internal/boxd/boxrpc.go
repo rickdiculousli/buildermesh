@@ -42,12 +42,15 @@ func (d *Daemon) rpcQueue() string { return "box." + d.cfg.BoxName }
 // at a time, then drains ready queued build.<box> jobs; one queued
 // meanwhile fires the next pass.
 func (d *Daemon) rpcPass(ctx context.Context, _ bool, _ []string) {
-	for ctx.Err() == nil {
+	for !d.stopping(ctx) {
 		j, ok, err := d.hub.Claim(ctx, d.rpcQueue(), 0)
 		if err != nil || !ok {
 			break
 		}
 		d.runJob(ctx, j, d.execRPC)
+	}
+	if d.stopping(ctx) {
+		return
 	}
 	d.drainBuilds(ctx)
 }

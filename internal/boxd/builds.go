@@ -203,7 +203,7 @@ func (d *Daemon) drainBuilds(ctx context.Context) {
 
 	changed := false
 	for _, j := range jobs {
-		if ctx.Err() != nil {
+		if d.stopping(ctx) {
 			return
 		}
 		qb, ok := ParseQueuedBuild(j)

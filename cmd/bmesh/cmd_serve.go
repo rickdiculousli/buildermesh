@@ -86,6 +86,9 @@ func (a *app) cmdServe(args []string) error {
 	defer stop()
 	err = a.serve(ctx, serveOpts{hub: *hubFlag, listen: *listen, console: *consoleListen, exe: exe})
 	if errors.Is(err, errReexec) {
+		if ctx.Err() != nil {
+			return nil
+		}
 		stop()
 		fmt.Fprintf(a.stderr, "bmesh serve: restarting as %s\n", exe)
 		return reexec(exe)
@@ -184,7 +187,8 @@ func (a *app) serve(ctx context.Context, o serveOpts) error {
 	// error after they started never waits on them forever.
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	ctx, cancel := context.WithCancel(ctx)
+	parent := ctx
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	spawn := func(f func()) { wg.Add(1); go func() { defer wg.Done(); f() }() }
 	errc := make(chan error, 4)
@@ -267,6 +271,9 @@ func (a *app) serve(ctx context.Context, o serveOpts) error {
 	err = <-errc
 	cancel()
 	if errors.Is(err, boxd.ErrRestart) {
+		if parent.Err() != nil {
+			return nil
+		}
 		return errReexec
 	}
 	return err

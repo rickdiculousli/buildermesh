@@ -58,7 +58,7 @@ func (d *Daemon) routinePass(ctx context.Context, all bool, names []string) {
 			continue
 		}
 		d.kick(ctx, &d.routineW, k, func(ctx context.Context) {
-			for ctx.Err() == nil {
+			for !d.stopping(ctx) {
 				j, ok, err := d.hub.Claim(ctx, "routine."+k, 0)
 				if err != nil || !ok {
 					return

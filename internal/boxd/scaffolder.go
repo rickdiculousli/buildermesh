@@ -86,7 +86,7 @@ func (d *Daemon) scaffoldKey(r store.Repo) string {
 func (d *Daemon) scaffoldPass(ctx context.Context, all bool, names []string) {
 	recs := d.ScaffoldRecords()
 	for _, r := range d.pick(all, names) {
-		if ctx.Err() != nil {
+		if d.stopping(ctx) {
 			return
 		}
 		if r.Host != d.cfg.BoxName || r.Mode != "ship" || !isCheckout(d.repoPath(r)) {

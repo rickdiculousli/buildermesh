@@ -57,7 +57,7 @@ func (d *Daemon) landPass(ctx context.Context, all bool, names []string) {
 		want[n] = true
 	}
 	for _, ln := range locals {
-		if ctx.Err() != nil {
+		if d.stopping(ctx) {
 			return
 		}
 		if ln.Role != auth.RoleLead || !all && !want[ln.Path] {

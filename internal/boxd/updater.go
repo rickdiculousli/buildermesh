@@ -75,11 +75,15 @@ func (d *Daemon) updateLoop(ctx context.Context) {
 	tk := time.NewTicker(d.cfg.UpdateEvery)
 	defer tk.Stop()
 	for {
-		if d.swappedIn(ctx, &stamp) && d.restart("a newer binary was swapped in at "+d.cfg.ExePath) {
-			return
+		if d.swappedIn(ctx, &stamp) {
+			if d.restart(ctx, "a newer binary was swapped in at "+d.cfg.ExePath) || ctx.Err() != nil {
+				return
+			}
 		}
-		if target, ok := d.checkUpdate(ctx, &tried); ok && d.restart("updated to "+selfupdate.Short(target)) {
-			return
+		if target, ok := d.checkUpdate(ctx, &tried); ok {
+			if d.restart(ctx, "updated to "+selfupdate.Short(target)) || ctx.Err() != nil {
+				return
+			}
 		}
 		select {
 		case <-ctx.Done():

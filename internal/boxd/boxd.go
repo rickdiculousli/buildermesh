@@ -152,6 +152,7 @@ type Daemon struct {
 	sendMu    sync.Mutex                 // serializes tell and pollNode session sends
 	restartC  chan struct{}
 	restartOn sync.Once
+	draining  atomic.Bool
 	restarted atomic.Bool
 }
 
@@ -263,10 +264,10 @@ func (d *Daemon) Cache() *StateCache { return d.cache }
 // LocalNodes is the store of the sessions this box started.
 func (d *Daemon) LocalNodes() LocalNodes { return d.local }
 
-// Run runs every controller until ctx ends (nil) or a restart onto a new
+// Run runs every controller until parent ends (nil) or a restart onto a new
 // binary stops them (ErrRestart, when Config.Reexec is nil).
-func (d *Daemon) Run(ctx context.Context) error {
-	ctx, cancel := context.WithCancel(ctx)
+func (d *Daemon) Run(parent context.Context) error {
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	if err := d.cache.hydrate(ctx, d.hub, d.cfg.BoxName); err != nil {
 		d.log.Warn("boxd: first hub read failed; controllers start empty until the stream connects", "err", err)
@@ -277,7 +278,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.follow,
 		d.pluginsAtStart,
 		d.updateLoop,
-		func(ctx context.Context) { d.loop(ctx, d.presenceT, c.HeartbeatEvery, d.presencePass) },
+		// Presence stays off busy so heartbeats keep flowing while a restart drains.
+		func(ctx context.Context) { d.tickLoop(ctx, d.presenceT, c.HeartbeatEvery, d.presencePass) },
 		func(ctx context.Context) { d.loop(ctx, d.levelT, c.ReconcileEvery, d.levelPass) },
 		func(ctx context.Context) { d.loop(ctx, d.scaffoldT, c.ReconcileEvery, d.scaffoldPass) },
 		func(ctx context.Context) { d.loop(ctx, d.sessionT, c.PollEvery, d.sessionPass) },
@@ -292,23 +294,37 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.wg.Add(1)
 		go func() { defer d.wg.Done(); f(ctx) }()
 	}
-	parentDone := ctx.Done()
 	select {
-	case <-parentDone:
+	case <-parent.Done():
 	case <-d.restartC:
 	}
 	cancel()
 	d.wg.Wait()
-	if d.restarted.Load() {
+	if d.restarted.Load() && parent.Err() == nil {
 		return ErrRestart
 	}
 	return nil
 }
 
-// loop runs pass at start, when t fires and every `every`, each time as one
-// unit of work, until ctx ends. A pass sees all = true for a full sweep,
-// else the names t was fired with.
+// stopping reports whether the daemon is shutting down or draining for a restart.
+func (d *Daemon) stopping(ctx context.Context) bool {
+	return ctx.Err() != nil || d.draining.Load()
+}
+
+// loop runs pass as one busy unit of work at start, when t fires and every `every`.
 func (d *Daemon) loop(ctx context.Context, t *trigger, every time.Duration, pass func(ctx context.Context, all bool, names []string)) {
+	d.tickLoop(ctx, t, every, func(ctx context.Context, all bool, names []string) {
+		if !d.busy.TryRLock() { // draining for a restart
+			return
+		}
+		defer d.busy.RUnlock()
+		pass(ctx, all, names)
+	})
+}
+
+// tickLoop runs pass at start, when t fires and every `every`, until ctx ends.
+// A pass sees all = true for a full sweep, else the names t was fired with.
+func (d *Daemon) tickLoop(ctx context.Context, t *trigger, every time.Duration, pass func(ctx context.Context, all bool, names []string)) {
 	tk := time.NewTicker(every)
 	defer tk.Stop()
 	t.fire("")
@@ -324,11 +340,7 @@ func (d *Daemon) loop(ctx context.Context, t *trigger, every time.Duration, pass
 		if !all && len(names) == 0 {
 			continue
 		}
-		if !d.busy.TryRLock() { // draining for a restart
-			continue
-		}
 		pass(ctx, all, names)
-		d.busy.RUnlock()
 	}
 }
 
@@ -396,7 +408,7 @@ func (d *Daemon) kick(ctx context.Context, w *workers, key string, drain func(ct
 				d.busy.RUnlock()
 			}
 			w.mu.Lock()
-			if w.state[key] == 2 && ctx.Err() == nil {
+			if w.state[key] == 2 && !d.stopping(ctx) {
 				w.state[key] = 1
 				w.mu.Unlock()
 				continue
@@ -409,14 +421,25 @@ func (d *Daemon) kick(ctx context.Context, w *workers, key string, drain func(ct
 }
 
 // restart drains the controllers and runs the new binary: Reexec, else Run
-// returns ErrRestart. A Reexec that fails is logged, work resumes and it
+// returns ErrRestart. Shutdown (ctx cancelled while draining) stops cleanly
+// without restarting; a Reexec that fails is logged, work resumes and it
 // returns false.
-func (d *Daemon) restart(why string) bool {
+func (d *Daemon) restart(ctx context.Context, why string) bool {
+	d.draining.Store(true)
+	if !d.busy.TryLock() {
+		d.log.Info("boxd: draining for restart", "why", why)
+		d.busy.Lock()
+	}
+	if ctx.Err() != nil {
+		d.draining.Store(false)
+		d.busy.Unlock()
+		return false
+	}
 	d.log.Info("boxd: restarting", "why", why)
-	d.busy.Lock()
 	if d.cfg.Reexec != nil {
 		if err := d.cfg.Reexec(); err != nil {
 			d.log.Warn("boxd: restart failed; keeping this binary", "err", err)
+			d.draining.Store(false)
 			d.busy.Unlock()
 			return false
 		}

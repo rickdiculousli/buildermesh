@@ -131,7 +131,7 @@ Without TLS the hub binds only a loopback or Tailscale address (`100.64.0.0/10`,
 
 [Manual: The daemon](manual.md#the-daemon)
 
-`internal/boxd` keeps one `StateCache`: the registry, boxes, nodes and this box's approvals, read whole at start and kept current by one stream from the hub (its last seq in `stream-seq.json`, so a restart catches up). Each controller is a loop woken by its own trigger (a full sweep, or named repos or nodes) when the stream brings what it cares about, and on its own timer. While the daemon drains for a restart, no pass starts.
+`internal/boxd` keeps one `StateCache`: the registry, boxes, nodes and this box's approvals, read whole at start and kept current by one stream from the hub (its last seq in `stream-seq.json`, so a restart catches up). Each controller is a loop woken by its own trigger (a full sweep, or named repos or nodes) when the stream brings what it cares about, and on its own timer. While the daemon drains for a restart, in-flight work finishes and no new work starts (multi-item passes stop between items) while presence keeps heartbeating; SIGTERM still stops the daemon cleanly rather than re-execing it.
 
 | Controller | Timer | What a pass does |
 |---|---|---|

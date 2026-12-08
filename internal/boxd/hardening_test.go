@@ -1,10 +1,12 @@
 package boxd
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +20,7 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/auth"
 	"github.com/rickdiculousli/buildermesh/internal/hub"
 	"github.com/rickdiculousli/buildermesh/internal/hubclient"
+	"github.com/rickdiculousli/buildermesh/internal/level"
 	"github.com/rickdiculousli/buildermesh/internal/plugin"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
 	"github.com/rickdiculousli/buildermesh/internal/store"
@@ -552,5 +555,153 @@ func TestLandedLeadSettledAfterClosingTurn(t *testing.T) {
 	sr.smu.Unlock()
 	if errs != 0 {
 		t.Fatalf("Settle called %d time(s) while turn was still running", errs)
+	}
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuf) contains(sub string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Contains(s.b.String(), sub)
+}
+
+// While a restart waits for in-flight work to drain, presence keeps
+// heartbeating (so the box never goes falsely offline) and multi-item
+// passes stop between items rather than starting more work.
+func TestRestartDrainKeepsHeartbeatingAndStopsBetweenItems(t *testing.T) {
+	e := newEnv(t, "worker")
+	for _, name := range []string{"alpha", "beta"} {
+		bare, _ := e.origin(name)
+		e.clone(bare, name)
+		e.putRepo(store.Repo{Name: name, Path: "~/repos/" + name, Mode: "ship", Remote: bare})
+	}
+	e.join(false)
+	var heartbeats atomic.Int32
+	e.flake(func(r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
+			heartbeats.Add(1)
+		}
+		return false
+	})
+	exe := filepath.Join(e.root, "bin", "bmesh")
+	must(t, os.MkdirAll(filepath.Dir(exe), 0o755))
+	must(t, os.WriteFile(exe, []byte("v1"), 0o755))
+	var rev atomic.Value
+	rev.Store("aaaaaaaa")
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var leveled []string
+	var logs syncBuf
+	cfg := e.config()
+	cfg.ExePath, cfg.Revision = exe, "aaaaaaaa1111"
+	cfg.HeartbeatEvery, cfg.UpdateEvery = 20*time.Millisecond, 20*time.Millisecond
+	cfg.InstalledRevision = func(context.Context, string) string { return rev.Load().(string) }
+	cfg.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg.Level = func(_ context.Context, req level.Request) level.Outcome {
+		mu.Lock()
+		first := len(leveled) == 0
+		leveled = append(leveled, req.Repo)
+		mu.Unlock()
+		if first {
+			close(entered)
+			<-release
+		}
+		return level.Outcome{Result: level.UpToDate}
+	}
+	_, done := e.start(cfg)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first level pass did not start")
+	}
+	rev.Store("bbbbbbbb")
+	must(t, os.WriteFile(exe, []byte("v2, longer"), 0o755))
+	eventually(t, "daemon draining for restart", func() bool {
+		return logs.contains("boxd: draining for restart")
+	})
+	hb0 := heartbeats.Load()
+	eventually(t, "heartbeats continue while draining", func() bool {
+		return heartbeats.Load() >= hb0+2
+	})
+	close(release)
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrRestart) {
+			t.Fatalf("Run: %v, want ErrRestart", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not restart after work drained")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(leveled) != 1 {
+		t.Fatalf("leveled %v while draining, want only the 1 in-flight repo", leveled)
+	}
+}
+
+// Cancelling the daemon's parent context (SIGTERM) while a restart is
+// draining must stop cleanly (nil, no Reexec) instead of re-execing.
+func TestShutdownWhileDrainingDoesNotRestart(t *testing.T) {
+	e := newEnv(t, "worker")
+	bare, _ := e.origin("alpha")
+	e.clone(bare, "alpha")
+	e.putRepo(store.Repo{Name: "alpha", Path: "~/repos/alpha", Mode: "ship", Remote: bare})
+	e.join(false)
+	exe := filepath.Join(e.root, "bin", "bmesh")
+	must(t, os.MkdirAll(filepath.Dir(exe), 0o755))
+	must(t, os.WriteFile(exe, []byte("v1"), 0o755))
+	var rev atomic.Value
+	rev.Store("aaaaaaaa")
+	entered := make(chan struct{})
+	var reexecs atomic.Int32
+	var logs syncBuf
+	cfg := e.config()
+	cfg.ExePath, cfg.Revision, cfg.UpdateEvery = exe, "aaaaaaaa1111", 20*time.Millisecond
+	cfg.InstalledRevision = func(context.Context, string) string { return rev.Load().(string) }
+	cfg.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg.Reexec = func() error { reexecs.Add(1); return nil }
+	cfg.Level = func(ctx context.Context, _ level.Request) level.Outcome {
+		close(entered)
+		<-ctx.Done()
+		return level.Outcome{Result: level.UpToDate}
+	}
+	d, err := New(cfg)
+	must(t, err)
+	ctx, cancel := context.WithCancel(bg)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("level pass did not start")
+	}
+	rev.Store("bbbbbbbb")
+	must(t, os.WriteFile(exe, []byte("v2, longer"), 0o755))
+	eventually(t, "daemon draining for restart", func() bool {
+		return logs.contains("boxd: draining for restart")
+	})
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run after shutdown while draining: %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not exit after parent context cancelled")
+	}
+	if reexecs.Load() != 0 {
+		t.Fatalf("Reexec called %d time(s) on shutdown", reexecs.Load())
 	}
 }

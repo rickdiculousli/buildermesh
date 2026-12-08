@@ -21,7 +21,7 @@ import (
 // secure box holds a plugin-bearing one for the human's approval.
 func (d *Daemon) levelPass(ctx context.Context, all bool, names []string) {
 	for _, r := range d.pick(all, names) {
-		if ctx.Err() != nil {
+		if d.stopping(ctx) {
 			return
 		}
 		d.levelRepo(ctx, r)

@@ -39,7 +39,7 @@ func (d *Daemon) prune(ctx context.Context, now bool, only string) ([]string, er
 	settled := func(s store.State) bool { return s == store.Done || s == store.Stopped || s == store.Blocked }
 	var lines []string
 	for _, ln := range locals {
-		if ctx.Err() != nil || only != "" && ln.Path != only {
+		if ctx.Err() != nil || (!now && d.draining.Load()) || only != "" && ln.Path != only {
 			continue
 		}
 		n, gerr := d.hub.GetNode(ctx, ln.Path)
