@@ -291,7 +291,7 @@ func (a *app) specTemplate(args []string) error {
 	ctx, cancel := cmdCtx()
 	defer cancel()
 	dir, _ := a.ledgerDir(ctx, *repo)
-	text, _, err := brief.Template(dir, "half-pager")
+	text, _, err := brief.Template(dir, "spec")
 	if err != nil {
 		return err
 	}

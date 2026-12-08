@@ -1,6 +1,6 @@
 // Package brief renders the briefs the mesh hands its threads: the engineer
 // brief of a proposal round's threads, the build brief of a lead
-// and the half-pager a spec is written as. The templates embed in the
+// and the spec template. The templates embed in the
 // binary; a repo overrides one with .bmesh/briefs/<name>.md. `{{name}}`
 // placeholders are filled from the registry row, the spec and the thread,
 // in one pass (braces inside a value stay as written); a placeholder with
@@ -203,7 +203,7 @@ const CheckSpec = "Before landing, check the spec as the `ideate-engineer` skill
 func OperatorIdea(text string) string {
 	return "## The operator's idea\n\nThis round is one idea, the operator's own, in their words below; there is no UI/UX thread. " +
 		"It replaces the three to five specs of your own: read the repo and its ledger, measure, widen and attack this idea, " +
-		"then write its spec as one half-pager for the whole shippable outcome (split into multiple specs only for independently shippable capabilities, never sequential implementation phases of one build); " +
+		"then write its spec for the whole shippable outcome (split into multiple specs only for independently shippable capabilities, never sequential implementation phases of one build); " +
 		"sized XS or S, it is one pitch line instead, as What you pitch says. " +
 		"Propose nothing else. Your ranked list is those specs. " + CheckSpec + "\n\n" + strings.TrimSpace(text) + "\n\n"
 }
@@ -234,23 +234,23 @@ func RoundValues(part RoundPart, r config.Repo) map[string]string {
 	v := map[string]string{"title": "Engineer", "role": "engineer", "ux_ids": "", "surfaces_line": ""}
 	switch part {
 	case RoundIdea:
-		v["round_ask"] = "Write up the operator's one idea, in the section below, as one half-page spec (splitting only into independently shippable capabilities, never sequential phases) the operator can pick or decline in a sentence."
+		v["round_ask"] = "Write up the operator's one idea, in the section below, as one spec (splitting only into independently shippable capabilities, never sequential phases) the operator can pick or decline in a sentence."
 		v["round_partner"] = "There is no UI/UX engineer on this round: it is the operator's one idea, and yours alone."
 	case RoundEng:
-		v["round_ask"] = "Find what would most improve this repo's code and bring back three to five ranked ideas, each a half-page spec or a pitch line (see What you pitch), that the operator can pick or decline in a sentence."
+		v["round_ask"] = "Find what would most improve this repo's code and bring back three to five ranked ideas, each a spec or a pitch line (see What you pitch), that the operator can pick or decline in a sentence."
 		v["round_partner"] = "The UI/UX engineer runs beside you on `" + r.UXHost + "`, where the app's surfaces are, and lands on the same `main`: how the app looks and feels is its part, not yours."
 		v["ux_ids"] = " The UI/UX engineer has a block of its own, so a gap is expected."
 	case RoundUX:
 		v["title"], v["role"] = "UI/UX engineer", "UI/UX engineer"
-		v["round_ask"] = "You run only the UI/UX part of the method: look at the running app the way its users do and bring back three to five ranked ideas on how it looks and feels, each a half-page spec or a pitch line (see What you pitch), that the operator can pick or decline in a sentence."
+		v["round_ask"] = "You run only the UI/UX part of the method: look at the running app the way its users do and bring back three to five ranked ideas on how it looks and feels, each a spec or a pitch line (see What you pitch), that the operator can pick or decline in a sentence."
 		v["round_partner"] = "The engineer runs beside you on another box and lands on the same `main`: the engineering part is its, not yours."
 		v["ux_ids"] = " The engineer has a block of its own, so a gap is expected."
 		v["surfaces_line"] = "\n- Surfaces to screenshot, each at its stated viewport: " + SurfacesText(r.Surfaces) + "."
 	default:
-		v["round_ask"] = "Find what would most improve this repo and bring back three to six ranked ideas in one list, each a half-page spec or a pitch line (see What you pitch), that the operator can pick or decline in a sentence."
+		v["round_ask"] = "Find what would most improve this repo and bring back three to six ranked ideas in one list, each a spec or a pitch line (see What you pitch), that the operator can pick or decline in a sentence."
 		v["round_partner"] = "You are this round's only thread: everything you find is ranked in your one list."
 		if len(r.Surfaces) > 0 {
-			v["round_ask"] = "Find what would most improve this repo, in its code and in how its app looks and feels, and bring back three to six ranked ideas in one list, each a half-page spec or a pitch line (see What you pitch), that the operator can pick or decline in a sentence."
+			v["round_ask"] = "Find what would most improve this repo, in its code and in how its app looks and feels, and bring back three to six ranked ideas in one list, each a spec or a pitch line (see What you pitch), that the operator can pick or decline in a sentence."
 			v["surfaces_line"] = "\n- Surfaces to screenshot, each at its stated viewport: " + SurfacesText(r.Surfaces) + "."
 		}
 	}
@@ -316,13 +316,13 @@ func WithSetup(text, section string) string {
 }
 
 // UpgradingRule is what an `## Upgrading` section holds, shared by the
-// half-pager's section and the build brief's bullet in bmesh's own repo:
+// spec template's section and the build brief's bullet in bmesh's own repo:
 // the steps an install from the previous release needs, for any fleet.
 const UpgradingRule = "The steps an install from the previous release needs to run this change, written for any fleet (never one fleet's paths or box names), or `nothing`. " +
 	"A new config key is written as an ask: one line saying what changed, the question, the choices and the default. " +
 	"A section that is empty or whose first word is `nothing` has no steps; any other text is input to the release's upgrade notes."
 
-// UpgradingSection is the half-pager's `## Upgrading` section, which
+// UpgradingSection is the spec template's `## Upgrading` section, which
 // `bmesh spec template` adds in bmesh's own repo.
 const UpgradingSection = "## Upgrading\n" + UpgradingRule + "\n"
 
@@ -330,7 +330,7 @@ const UpgradingSection = "## Upgrading\n" + UpgradingRule + "\n"
 // repo: a bullet that follows the Build line.
 const UpgradingBullet = "\n- This is bmesh's own repo: fill the spec's `## Upgrading` section as built (add it before `## Needs from the operator` when the spec has none). " + UpgradingRule
 
-// WithUpgrading is a half-pager with UpgradingSection before its
+// WithUpgrading is a spec template with UpgradingSection before its
 // `## Needs from the operator`, or at its end when it has none; a text
 // that already has an `## Upgrading` section is returned as is.
 func WithUpgrading(text string) string {

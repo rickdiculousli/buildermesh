@@ -352,7 +352,7 @@ func row(sandbox, host string) config.Repo {
 }
 
 // defaultCanned is what the fake answers when a case says nothing else: a
-// quiet mesh, the sandbox's row, its ledger and the half-pager.
+// quiet mesh, the sandbox's row, its ledger and the spec template.
 func defaultCanned(sandbox, host string) (map[string]string, error) {
 	r := row(sandbox, host)
 	out := statusCanned(host, nil, nil)
@@ -395,11 +395,11 @@ func defaultCanned(sandbox, host string) (map[string]string, error) {
 		}
 		out[key+".json"] = string(b) + "\n"
 	}
-	half, _, err := brief.Template("", "half-pager")
+	tpl, _, err := brief.Template("", "spec")
 	if err != nil {
 		return nil, err
 	}
-	out["spec-template"] = half
+	out["spec-template"] = tpl
 	return out, nil
 }
 

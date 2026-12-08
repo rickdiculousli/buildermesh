@@ -18,19 +18,19 @@ proposed_on: {{date}}
 # Set later, never by the proposer:
 # reason: <one line>          rejected only
 # scope_grew: [<ids>]         set by the build thread when landed specs widened it
-# The body says what to build and what the operator will see. A sentence that only shows a repo rule was followed (a doc that needs no edit, a check that can't fail) is left out: the review checks the rules.
+# Write to the depth the work needs: half a page for a pinned idea or routine round pitch; longer when carrying a deep investigation's breadth, evidence, and trade-offs. Separate what must hold (What you'll see, Out, Verification, and explicit hard constraints) from suggested direction so the lead has latitude to deliver the spirit of the change. A sentence that only shows a repo rule was followed (a doc that needs no edit, a check that can't fail) is left out: the review checks the rules.
 ---
 
 ## Opportunity
-What's weak or missing, with the evidence seen: a timing, a screenshot, a repeated manual step, a principle in the product doc it falls short of.
+What's weak or missing, with the evidence seen: a timing, a screenshot, a repeated manual step, a principle in the product doc it falls short of, or the findings of a deeper investigation.
 
 ## Proposal
-The change. In: ... Out: only what a reader of the title would assume is in.
+The goal and suggested direction. Treat implementation details as non-prescriptive suggestions unless a constraint is explicitly called out as load-bearing. In: ... Out: only what a reader of the title would assume is in.
 
 Judge: <neon or hydrogen>, because <one clause>.
 
 ## What you'll see
-The visible result when it's done.
+The visible result when it's done — the contract the lead must satisfy.
 
 ## Verification
 Which verify commands prove it; anything new that's needed. A change to the verify commands themselves is a change to the repo's registry row: name it under "Needs from the operator" (`bmesh repo edit <repo> --verify <commands>`); once the row changes, the row's host box commits the files to `main`. Never edit them by hand. A UI spec names its browser check: the viewports, and the repo's seed and check scripts where it has them (its README's testing section says).

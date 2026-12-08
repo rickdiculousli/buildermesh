@@ -265,7 +265,7 @@ Without `--land` it edits the files in the checkout. `no spec NNN in <dir>; bmes
 bmesh spec template [--repo R]
 ```
 
-Prints the half-pager a spec is written from: frontmatter with guide lines, then the sections `Opportunity`, `Proposal`, `What you'll see`, `Verification`, `Shown`, `Risks and the alternative considered` and `Needs from the operator`. A repo's own `.bmesh/briefs/half-pager.md` wins. In bmesh's own repo it adds an `## Upgrading` section.
+Prints the spec template: frontmatter with guide lines, then the sections `Opportunity`, `Proposal`, `What you'll see`, `Verification`, `Shown`, `Risks and the alternative considered` and `Needs from the operator`. A repo's own `.bmesh/briefs/spec.md` wins. In bmesh's own repo it adds an `## Upgrading` section.
 
 #### `bmesh spec steps`
 
@@ -837,7 +837,7 @@ Code-design principles (types, boundaries, domain modelling, reader load) are le
 
 ### The ledger
 
-A repo's specs live in `docs/proposals/NNN-slug.md` (`[spec] glob`): a flat `key: value` frontmatter between `---` fences (lines starting with `#` are ignored) over a half-page body; `README.md` is not a spec. Statuses: `proposed`, `accepted`, `adjusting`, `later`, `rejected` (with a one-line `reason`), `done`. What is in flight lives on the mesh, never in git: a spec being built still reads as it did on `main` until its lead lands it `done`; its lead's node is what says it is building. [`bmesh spec`](#bmesh-spec) reads and writes the ledger.
+A repo's specs live in `docs/proposals/NNN-slug.md` (`[spec] glob`): a flat `key: value` frontmatter between `---` fences (lines starting with `#` are ignored) over a markdown body; `README.md` is not a spec. Statuses: `proposed`, `accepted`, `adjusting`, `later`, `rejected` (with a one-line `reason`), `done`. What is in flight lives on the mesh, never in git: a spec being built still reads as it did on `main` until its lead lands it `done`; its lead's node is what says it is building. [`bmesh spec`](#bmesh-spec) reads and writes the ledger.
 
 ### Landing
 

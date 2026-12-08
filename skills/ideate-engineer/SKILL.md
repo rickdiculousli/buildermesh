@@ -1,7 +1,7 @@
 ---
 name: ideate-engineer
 description: >-
-  Use when you were started as a thread of a buildermesh proposal round - your brief is headed "Engineer: proposal round" or "UI/UX engineer: proposal round". Finds, measures and ranks what to improve in a repo, writes the larger ideas as half-page specs and lands them.
+  Use when you were started as a thread of a buildermesh proposal round - your brief is headed "Engineer: proposal round" or "UI/UX engineer: proposal round". Finds, measures and ranks what to improve in a repo, writes the larger ideas as specs and lands them.
 ---
 
 # Ideate
@@ -29,13 +29,13 @@ For each candidate, answer:
 
 Rank as many as your brief asks, best first, in one list across both parts: what each is worth to the product decides its place. At least one isn't a feature. Sizes are relative by risk and blast radius, never hours or file count: XS trivial local tweak; S contained change (including small targeted edits across files); M new behavior or nontrivial refactor across modules; L architectural shift, storage or wire-format migration, or breaking an external or cross-repo contract. An M or larger is a spec; an XS or S is a pitch line, `- <title> (<kind>, XS|S): <what changes, where, and why>`, with no file and no id: picked, it's made as a quick fix.
 
-## The half-pagers
+## The specs
 
 - One spec per shippable outcome: split into multiple specs only for independently shippable capabilities, never sequential implementation phases of one build.
 - One file per spec, `docs/proposals/NNN-slug.md`, numbered in rank order from your brief's id: a block `bmesh ideate` claimed for you, so a gap is expected when another thread has a block of its own.
 - The shape is `bmesh spec template`: every frontmatter field filled, `status: proposed`, the `#` guide lines deleted, the headings kept in order. `lens` is `eng` or `ux` by the part that found it; `kind` a lens above, or `ux`; `proposed_by` the thread id in your brief; `proposed_on` today.
 - Judge honestly, in one clause in the Proposal ("Judge: neon, because the API is fixed but touches every handler"): `neon` by default (`gemini-4-neon`), however large or hard; `hydrogen` (`gemini-4-hydrogen`) when a careful junior could build it from the spec.
-- Half a page each, evidence over adjectives. "Needs from the operator" stays empty unless a taste call really is theirs, or some box must set a config key to turn the change on (name the key and its file).
+- Write to the depth the work needs, evidence over adjectives: half a page for a pinned idea or routine round pitch; deeper when carrying an investigation's breadth, findings, and trade-offs. Separate what must hold (`What you'll see`, `Out`, `Verification`, and explicit hard constraints) from suggested direction in `Proposal` so the lead has latitude to deliver the spirit of the change. "Needs from the operator" stays empty unless a taste call really is theirs, or some box must set a config key to turn the change on (name the key and its file).
 - No product code changes. `bmesh spec list --repo .` must list each with no error.
 
 ## Check the spec

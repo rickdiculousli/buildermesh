@@ -29,7 +29,7 @@ func partValues(nextID string, part RoundPart, r config.Repo) map[string]string 
 }
 
 func TestNames(t *testing.T) {
-	if got := strings.Join(Names(), ","); got != "build,engineer,executor,fix,half-pager,review" {
+	if got := strings.Join(Names(), ","); got != "build,engineer,executor,fix,review,spec" {
 		t.Fatal(got)
 	}
 }
@@ -217,8 +217,8 @@ func TestRepoOverridesATemplate(t *testing.T) {
 	}
 }
 
-func TestHalfPagerHasPlaceholdersAndHeadings(t *testing.T) {
-	text, src, err := Template("", "half-pager")
+func TestSpecTemplateHasPlaceholdersAndHeadings(t *testing.T) {
+	text, src, err := Template("", "spec")
 	if err != nil || src != "embedded" {
 		t.Fatal(src, err)
 	}
@@ -244,14 +244,14 @@ func TestDoneRule(t *testing.T) {
 }
 
 func TestWithUpgrading(t *testing.T) {
-	half, _, err := Template("", "half-pager")
+	tpl, _, err := Template("", "spec")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if HasSection(half, "Upgrading") {
-		t.Fatal("the embedded half-pager has an Upgrading section")
+	if HasSection(tpl, "Upgrading") {
+		t.Fatal("the embedded spec template has an Upgrading section")
 	}
-	got := WithUpgrading(half)
+	got := WithUpgrading(tpl)
 	if !strings.Contains(got, "\n## Upgrading\n"+UpgradingRule+"\n\n## Needs from the operator\n") || strings.Count(got, "## Upgrading") != 1 {
 		t.Fatalf("%s", got)
 	}

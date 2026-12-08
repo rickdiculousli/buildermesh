@@ -28,7 +28,7 @@
 
 **buildermesh** (`bmesh`) is one Go binary that runs coding-agent sessions on your own machines (boxes) and turns ideas into changes on `main`. You decide what gets built.
 
-Agents write half-page specs; you pick the ones to build and decline the rest. A *lead* session builds a picked spec in its own git worktree, with *executor* sessions on branches under it. *Routines* run the repo's checks and record each result against a commit's exact files, and a landing refuses a tree those checks haven't passed.
+Agents write specs; you pick the ones to build and decline the rest. A *lead* session builds a picked spec in its own git worktree, with *executor* sessions on branches under it. *Routines* run the repo's checks and record each result against a commit's exact files, and a landing refuses a tree those checks haven't passed.
 
 ## One hub, many boxes
 

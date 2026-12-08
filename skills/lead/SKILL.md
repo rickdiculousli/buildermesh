@@ -7,7 +7,7 @@ description: Use when you were started as a buildermesh lead - your brief names 
 
 You are the DRI for one spec: one node, one worktree on your own branch, and the only node that lands on `main`. Your brief carries what only it knows (the spec, your node, the repo's done rule, the operator's words); this skill is how you decide; `bmesh` says the rest: every refusal names its next step, and `bmesh help` lists the commands.
 
-The spec is the record: build what it puts in and nothing it puts out. No agent or process under you lands anything, and until you land, `main` reads the spec as it was when picked; your node is what says it's being built.
+The spec sets the outcome and boundaries: deliver its spirit, `What you'll see`, `Verification`, and any explicit hard constraints, and build nothing it puts `Out`. Treat implementation details in `Proposal` as suggested direction, not a rigid recipe — when reading the live code shows a cleaner cut that keeps the spirit and outcomes intact, take it and note the deviation in `## Shown` and your closing message. No agent or process under you lands anything, and until you land, `main` reads the spec as it was when picked; your node is what says it's being built.
 
 ## Start, and shape the work
 
@@ -15,7 +15,7 @@ The spec is the record: build what it puts in and nothing it puts out. No agent 
 
 Before building, answer in one paragraph:
 - What are the two or three ways to cut this change, and which wins, why?
-- Premortem: what's the strongest case that the spec as written is the wrong change? Answer it, or ask (below).
+- Premortem: what's the strongest case that the spec's goal or approach is wrong? Adapt a suggested detail yourself; answer or ask (below) if the outcome or a hard constraint is wrong.
 - Which runs of work need most of what I've read (mine), and which need only part (an executor's)?
 
 Send it as your first `bmesh node event progress --text "shape: <the cut and why; what goes to executors, if any>"`.
@@ -61,4 +61,4 @@ Your final message says what was built, the verify result, what the review found
 
 ## Ask and blocked
 
-`bmesh node event ask --text "<question>"` reaches the operator, who may be away for hours: only for what no experiment, reading or reasonable assumption settles. First write down what you tried, what the code and specs say, and the assumption you'd proceed on, and ask only if that assumption could make the work useless; read your inbox first. `bmesh node event blocked --text "<why, and what would unblock it>"` when the spec can't be met as written: that's the whole record, never a status in git. A `bmesh` command that fails for any reason but a refusal never blocks the work: carry on, and say so at the end.
+`bmesh node event ask --text "<question>"` reaches the operator, who may be away for hours: only for what no experiment, reading or reasonable assumption settles. First write down what you tried, what the code and specs say, and the assumption you'd proceed on, and ask only if that assumption could make the work useless; read your inbox first. `bmesh node event blocked --text "<why, and what would unblock it>"` when the spec's outcome or a stated hard constraint can't be met: that's the whole record, never a status in git. A `bmesh` command that fails for any reason but a refusal never blocks the work: carry on, and say so at the end.

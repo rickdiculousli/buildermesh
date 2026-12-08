@@ -1,6 +1,6 @@
 # {{title}}: proposal round {{round_n}} for {{repo}}
 
-You are the {{role}} on `{{repo}}` (`{{repo_path}}`) for this proposal round, {{date}}. {{round_ask}} You build nothing in this thread. The method is the `buildermesh:ideate-engineer` skill (installed as a plugin on this box): what to read, how to measure and look, the half-pager, landing and the report. Invoke it after this brief; this brief carries only the repo's facts.
+You are the {{role}} on `{{repo}}` (`{{repo_path}}`) for this proposal round, {{date}}. {{round_ask}} You build nothing in this thread. The method is the `buildermesh:ideate-engineer` skill (installed as a plugin on this box): what to read, how to measure and look, the specs, landing and the report. Invoke it after this brief; this brief carries only the repo's facts.
 
 ## Where you are
 
@@ -13,11 +13,11 @@ You are the {{role}} on `{{repo}}` (`{{repo_path}}`) for this proposal round, {{
 - Verify commands: {{verify}}.{{surfaces_line}}
 - Spec IDs: number yours from {{next_id}} in rank order (`NNN` three digits; a pitch line takes none): the mesh claimed a block from it for you.{{ux_ids}}
 - `proposed_by`: `{{thread_id}}` (this thread). `proposed_on`: {{date}}.
-- The half-pager is `bmesh spec template`; the ledger check is `bmesh spec list --repo .`.
+- The spec template is `bmesh spec template`; the ledger check is `bmesh spec list --repo .`.
 
 ## What you pitch
 
-- An idea sized M or larger is a spec: a half-pager with an id, landed on `main` as `proposed`.
+- An idea sized M or larger is a spec: written from `bmesh spec template` with an id, landed on `main` as `proposed`.
 - An idea sized XS or S is one pitch line, `- <title> (<kind>, XS|S): <what changes, where, and why>`, with no spec file and no id.
 - The pitch ranks them all together, specs and lines in one list.
 
