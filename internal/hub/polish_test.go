@@ -34,17 +34,49 @@ func TestAppendEvent(t *testing.T) {
 	}
 	_, err = k16.CreateNode(ctx, store.Node{Path: "k16-1", Role: auth.RoleLead})
 	must(t, err)
-	_, err = m.node("k16", priv, "k16-1", auth.RoleLead, time.Hour).AppendEvent(ctx, hub.AppendEventRequest{Kind: "repo.landed"})
+	lead := m.node("k16", priv, "k16-1", auth.RoleLead, time.Hour)
+	_, err = lead.AppendEvent(ctx, hub.AppendEventRequest{Kind: "repo.landed"})
 	wantErr(t, err, hubclient.ErrForbidden, "a node appending a mesh event")
 
-	eventually(t, "both landings streamed", func() bool {
+	// t3-done's event: a retry under its key is a duplicate, and only boxes see it on the stream.
+	leadEvents := collect(t, lead, 0)
+	thread := hub.AppendEventRequest{Kind: "t3.thread", Text: "✅ Done • x", PayloadJSON: `{"state":"done","title":"✅ Done • x"}`,
+		IdempotencyKey: "t3-done/k16/th-1/done/1796800000000000000"}
+	first, err := k16.AppendEvent(ctx, thread)
+	must(t, err)
+	retry, err := k16.AppendEvent(ctx, thread)
+	must(t, err)
+	if first.Dup || !retry.Dup || retry.Seq != first.Seq {
+		t.Fatalf("t3.thread append: %+v then %+v", first, retry)
+	}
+	after, err := k16.AppendEvent(ctx, hub.AppendEventRequest{Kind: "repo.landed", Text: "app c3", IdempotencyKey: "repo.landed:app:c3"})
+	must(t, err)
+	eventually(t, "the lead streamed past the thread event", func() bool {
+		evs := leadEvents()
+		return len(evs) > 0 && evs[len(evs)-1].Seq == after.Seq
+	})
+	for _, e := range leadEvents() {
+		if e.Kind == "t3.thread" {
+			t.Fatalf("a node's stream carried %+v", e)
+		}
+	}
+	eventually(t, "the box streamed the thread event", func() bool {
+		for _, e := range events() {
+			if e.Seq == first.Seq && e.Kind == "t3.thread" {
+				return true
+			}
+		}
+		return false
+	})
+
+	eventually(t, "all three landings streamed", func() bool {
 		n := 0
 		for _, e := range events() {
 			if e.Kind == "repo.landed" {
 				n++
 			}
 		}
-		return n == 2
+		return n == 3
 	})
 	byFrom := map[int64]string{}
 	for _, e := range events() {

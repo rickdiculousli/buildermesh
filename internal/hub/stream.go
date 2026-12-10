@@ -185,6 +185,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, p auth.Principal
 			return nil
 		}
 		for _, e := range evs {
+			// t3-done's thread titles and reply excerpts are for boxes (Helm), not agent sessions.
+			if p.Kind == auth.KindNode && e.Kind == "t3.thread" {
+				after = e.Seq
+				continue
+			}
 			data, err := json.Marshal(e)
 			if err != nil {
 				return nil
