@@ -16,8 +16,10 @@ import (
 	"github.com/rickdiculousli/buildermesh/internal/checkout"
 	"github.com/rickdiculousli/buildermesh/internal/config"
 	"github.com/rickdiculousli/buildermesh/internal/hub"
+	"github.com/rickdiculousli/buildermesh/internal/kind"
 	"github.com/rickdiculousli/buildermesh/internal/level"
 	"github.com/rickdiculousli/buildermesh/internal/scaffold"
+	wsetup "github.com/rickdiculousli/buildermesh/internal/setup"
 	"github.com/rickdiculousli/buildermesh/internal/shell"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 )
@@ -162,6 +164,18 @@ func (d *Daemon) scaffoldRepo(ctx context.Context, r store.Repo) (rec ScaffoldRe
 		return rec, err
 	}
 	if slices.ContainsFunc(written, func(p string) bool { return strings.HasPrefix(p, ".bmesh/") }) {
+		// The fresh worktree has no installs: run the repo's setup first, as a routine does.
+		rc, err := kind.LoadRepoConfig(wt)
+		if err == nil {
+			var output string
+			if _, output, err = wsetup.Ensure(ctx, wt, rc.Setup, wsetup.Options{}); err != nil {
+				err = fmt.Errorf("%w: %s", err, tail(output, 500))
+			}
+		}
+		if err != nil {
+			rec.Failed = "setup: " + err.Error()
+			return rec, errors.New(rec.Failed)
+		}
 		if err := d.runVerify(ctx, wt, jsonList(r.VerifyJSON)); err != nil {
 			rec.Failed = "verify: " + err.Error()
 			return rec, errors.New(rec.Failed)

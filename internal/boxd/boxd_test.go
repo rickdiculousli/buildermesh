@@ -436,13 +436,13 @@ func TestAutoPruneRespectsContainment(t *testing.T) {
 }
 
 // The repo's host scaffolds a ship repo whose row changed: a commit on
-// origin/main from a temporary worktree, verify run, pushed under
+// origin/main from a temporary worktree, setup then verify run, pushed under
 // land.<repo>, announced so the checkout levels to it.
 func TestScaffoldPushesToMain(t *testing.T) {
 	e := newEnv(t, "worker")
 	bare, _ := e.origin("ship1")
 	dir := e.clone(bare, "ship1")
-	e.putRepo(store.Repo{Name: "ship1", Path: "~/repos/ship1", Mode: "ship", Host: e.name, Remote: bare, VerifyJSON: `["test -f AGENTS.md"]`})
+	e.putRepo(store.Repo{Name: "ship1", Path: "~/repos/ship1", Mode: "ship", Host: e.name, Remote: bare, VerifyJSON: `["test -f AGENTS.md && test -f installed"]`, SetupCmd: "touch installed"})
 	e.join(false)
 	d, _ := e.start(e.config())
 	eventually(t, "the scaffold commit on origin/main", func() bool {

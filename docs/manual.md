@@ -884,7 +884,7 @@ Every box's daemon keeps its registry checkouts level with origin: at once when 
 
 #### Auto-scaffold
 
-The daemon of a `ship` repo's `host` scaffolds the repo whenever its row or bmesh's version changes: in a detached worktree off `origin/main`, it writes what [`bmesh repo scaffold`](#bmesh-repo-scaffold) would, runs `verify` when the routines or setup changed, and pushes `bmesh: scaffold <repo>` to `main` under the `land.<repo>` lease. A hand-customized rules block is kept, and `bmesh status` says so; a failure is a `drift:` line.
+The daemon of a `ship` repo's `host` scaffolds the repo whenever its row or bmesh's version changes: in a detached worktree off `origin/main`, it writes what [`bmesh repo scaffold`](#bmesh-repo-scaffold) would, runs the repo's setup and then `verify` when the routines or setup changed, and pushes `bmesh: scaffold <repo>` to `main` under the `land.<repo>` lease. A hand-customized rules block is kept, and `bmesh status` says so; a failure is a `drift:` line.
 
 #### Pruning
 
