@@ -95,7 +95,8 @@ func codexAdd(ctx context.Context, base []string, id string, addErr error) error
 }
 
 // InstallCodex points Codex at dir, which holds the written plugin: it
-// removes a buildermesh marketplace that reads anything else, adds dir as
+// removes a buildermesh marketplace that reads anything else or fails
+// Codex's plugin list (a rewrite deleted its tree), adds dir as
 // the buildermesh marketplace and adds buildermesh@buildermesh; an install
 // that reads dir but lags its manifest's version is added again, which
 // refreshes Codex's copy. It returns one line per change, none when Codex
@@ -105,12 +106,20 @@ func InstallCodex(ctx context.Context, dir string) ([]string, error) {
 	if base == nil {
 		return nil, ErrNoCodex
 	}
+	var lines []string
 	cur, err := codexFind(ctx, base, ID)
 	if err != nil {
-		return nil, err
+		// Codex keeps the marketplace's resolved path, so a swapped-out tree
+		// fails every list: drop the marketplace, then list again.
+		if _, rmErr := Run(ctx, base, "plugin", "marketplace", "remove", Name); rmErr != nil {
+			return nil, errors.Join(err, rmErr)
+		}
+		lines = append(lines, fmt.Sprintf("removed codex marketplace %s, which failed codex plugin list", Name))
+		if cur, err = codexFind(ctx, base, ID); err != nil {
+			return lines, err
+		}
 	}
 	want := ManifestVersion(dir)
-	var lines []string
 	switch {
 	case cur != nil && cur.Reads(dir):
 		if want == "" || cur.Version == "" || cur.Version == want {

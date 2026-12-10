@@ -19,6 +19,7 @@ printf '%s\n' "$*" >> "$FAKE_PLUGIN_LOG"
 S=$FAKE_CODEX_STATE
 case "$1 $2" in
 "plugin list")
+  if [ -f "$S/broken" ]; then echo "fake: marketplace root does not contain a supported manifest" >&2; exit 1; fi
   printf '{"installed":['; sep=''
   if [ -f "$S/ids" ]; then
     while read -r id src ver; do
@@ -30,7 +31,7 @@ case "$1 $2" in
   case "$3" in
   add) if [ -f "$S/market" ] && [ "$(cat "$S/market")" = "$4" ]; then echo "fake: marketplace exists" >&2; exit 1; fi
        printf '%s\n' "$4" > "$S/market" ;;
-  remove) rm -f "$S/market" "$S/ids" ;;
+  remove) rm -f "$S/market" "$S/ids" "$S/broken" ;;
   esac ;;
 "plugin add")
   src=$(cat "$S/market" 2>/dev/null)
@@ -113,6 +114,18 @@ func TestInstallCodex(t *testing.T) {
 	os.Remove(log)
 	if lines, err := InstallCodex(ctx, dir); err != nil || len(lines) != 3 || lines[0] != "removed codex marketplace buildermesh (/old/checkout)" {
 		t.Fatalf("moved: %q %v", lines, err)
+	}
+	// A marketplace whose tree a rewrite deleted fails every list: it is
+	// removed and added again.
+	if err := os.WriteFile(filepath.Join(state, "broken"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(log)
+	if lines, err := InstallCodex(ctx, dir); err != nil || len(lines) != 3 || lines[0] != "removed codex marketplace buildermesh, which failed codex plugin list" {
+		t.Fatalf("broken: %q %v", lines, err)
+	}
+	if c, err := StatusCodex(ctx); err != nil || c == nil || !c.Reads(dir) {
+		t.Fatalf("broken status %+v %v", c, err)
 	}
 	// RefreshInstalled leaves a harness reading elsewhere alone.
 	if err := os.WriteFile(filepath.Join(state, "ids"), []byte(ID+" /old/checkout 0.9\n"), 0o644); err != nil {
