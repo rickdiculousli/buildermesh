@@ -61,7 +61,7 @@ var (
 	// dropped are the v1 keys v2 doesn't read, by table.
 	dropped = map[string][]string{
 		"serve":    {"listen", "stale_after"},
-		"notify":   {"digest_every", "push", "map_url", "catch_up"},
+		"notify":   {"digest_every", "push", "map_url", "catch_up", "ntfy", "command"},
 		"liveness": {"wake_every"},
 	}
 )

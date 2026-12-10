@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,15 +19,16 @@ import (
 )
 
 // fixture is a T3 database with T3's layout (testdata/t3-schema.sql) in
-// WAL mode, as T3 keeps it, and a watcher on it that posts through
-// testdata/fake-ntfy.sh.
+// WAL mode, as T3 keeps it, and a watcher on it that posts to a stand-in
+// ntfy server.
 type fixture struct {
-	t    *testing.T
-	db   *sql.DB // read-write, as T3 writes
-	w    *watcher
-	logs *bytes.Buffer
-	ntfy string // fake-ntfy.sh's log
-	now  time.Time
+	t     *testing.T
+	db    *sql.DB // read-write, as T3 writes
+	w     *watcher
+	logs  *bytes.Buffer
+	mu    sync.Mutex
+	posts []string // what the stand-in got, one string per post
+	now   time.Time
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -43,15 +48,18 @@ func newFixture(t *testing.T) *fixture {
 	if _, err := db.Exec("pragma journal_mode = wal; " + string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	fake, err := filepath.Abs(filepath.Join("..", "..", "testdata", "fake-ntfy.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := &fixture{t: t, db: db, logs: &bytes.Buffer{}, ntfy: filepath.Join(dir, "ntfy.log"),
-		now: time.Date(2026, 10, 23, 10, 0, 0, 0, time.UTC)}
-	t.Setenv("FAKE_NTFY_LOG", f.ntfy)
+	f := &fixture{t: t, db: db, logs: &bytes.Buffer{}, now: time.Date(2026, 10, 23, 10, 0, 0, 0, time.UTC)}
+	// Each post is recorded as its Title, the body, then the other headers one per line.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.posts = append(f.posts, r.Header.Get("Title")+"\n"+string(body)+"\nPriority="+r.Header.Get("Priority")+
+			"\nClick="+r.Header.Get("Click")+"\nActions="+r.Header.Get("Actions")+"\n")
+		f.mu.Unlock()
+	}))
+	t.Cleanup(srv.Close)
 	f.w = &watcher{d: Deps{DB: path, State: filepath.Join(dir, "state"), Every: time.Second,
-		Post: notify.Target{Command: fake}.Post, Host: "k16", Log: slog.New(slog.NewTextHandler(f.logs, nil)),
+		Post: notify.Target{Ntfy: srv.URL}.Post, Host: "k16", Log: slog.New(slog.NewTextHandler(f.logs, nil)),
 		Now: func() time.Time { return f.now }}}
 	f.exec(`insert into projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
   values ('p1', 'party-buzzer', '/r/party-buzzer', '[]', ?, ?)`, f.at(-60), f.at(-60))
@@ -130,27 +138,11 @@ func (f *fixture) request(thread, id, status string, s int) {
 
 func (f *fixture) tick() bool { return f.w.tick(context.Background()) }
 
-// posts is what fake-ntfy.sh got, one string per post.
-func (f *fixture) posts() []string {
-	b, err := os.ReadFile(f.ntfy)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	var out []string
-	for _, p := range strings.Split(string(b), "---\n") {
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 func (f *fixture) wantPosts(n int) []string {
 	f.t.Helper()
-	p := f.posts()
+	f.mu.Lock()
+	p := append([]string(nil), f.posts...)
+	f.mu.Unlock()
 	if len(p) != n {
 		f.t.Fatalf("%d posts, want %d: %q\nlog: %s", len(p), n, p, f.logs)
 	}
@@ -167,7 +159,7 @@ func TestCompletedRunWithNothingPendingPostsOnce(t *testing.T) {
 	f.tick()
 	got := f.wantPosts(1)[0]
 	want := "✅ Done • Fix the buzzer\nThe buzzer fixed. Tests pass. · party-buzzer on k16\n" +
-		"NTFY_TITLE=✅ Done • Fix the buzzer\nNTFY_PRIORITY=\nNTFY_CLICK=http://k16:3773/t1\nNTFY_ACTIONS=\n"
+		"Priority=\nClick=http://k16:3773/t1\nActions=\n"
 	if got != want {
 		t.Fatalf("post:\n%s\nwant:\n%s", got, want)
 	}
@@ -246,7 +238,7 @@ func TestFailedPostsInterruptedDoesntRequestAsks(t *testing.T) {
 		t.Errorf("failed: %q", p[0])
 	}
 	if !strings.HasPrefix(p[1], "🙋 Asks • Two\nstopped · party-buzzer on k16\n") ||
-		!strings.Contains(p[1], "NTFY_CLICK=\n") {
+		!strings.Contains(p[1], "Click=\n") {
 		t.Errorf("asking: %q", p[1])
 	}
 }

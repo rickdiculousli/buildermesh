@@ -59,13 +59,6 @@ type RunnerConfig struct {
 	MaxLeads  int    `toml:"max_leads"` // leads at once on this box; 0 = no cap
 }
 
-// NotifyConfig is where a push goes: an ntfy URL with its topic, or a
-// command.
-type NotifyConfig struct {
-	Ntfy    string
-	Command string
-}
-
 // LivenessConfig is the daemon's session poll: a working node with no turn
 // for Grace is silent; PollEvery is the poll.
 type LivenessConfig struct {
@@ -181,7 +174,6 @@ type Config struct {
 	Hub      HubConfig
 	Serve    ServeConfig
 	Runner   RunnerConfig
-	Notify   NotifyConfig
 	Liveness LivenessConfig
 	Spec     SpecConfig
 	Models   ModelsConfig
@@ -245,7 +237,6 @@ type file struct {
 	Hub      HubConfig
 	Serve    ServeConfig
 	Runner   RunnerConfig
-	Notify   NotifyConfig
 	Liveness struct {
 		Grace     duration
 		PollEvery duration `toml:"poll_every"`
@@ -300,7 +291,7 @@ func defaults() *Config {
 
 // file is c in the TOML layout, the defaults a file is decoded over.
 func (c *Config) file() file {
-	f := file{Box: c.Box, Hub: c.Hub, Serve: c.Serve, Runner: c.Runner, Notify: c.Notify, Spec: c.Spec, Models: c.Models,
+	f := file{Box: c.Box, Hub: c.Hub, Serve: c.Serve, Runner: c.Runner, Spec: c.Spec, Models: c.Models,
 		Console: c.Console, Context: c.Context}
 	f.Liveness.Grace, f.Liveness.PollEvery = duration(c.Liveness.Grace), duration(c.Liveness.PollEvery)
 	f.Routines.Enabled, f.Routines.KeepResults = c.Routines.Enabled, duration(c.Routines.KeepResults)
@@ -381,8 +372,8 @@ func Load(path string) (*Config, error) {
 	for _, k := range md.Undecoded() {
 		c.ignored = append(c.ignored, fmt.Sprintf("bmesh: %s is ignored by this bmesh; delete it from %s", keyName(k), path))
 	}
-	c.Box, c.Hub, c.Serve, c.Runner, c.Notify, c.Spec, c.Models, c.Console, c.Context =
-		f.Box, f.Hub, f.Serve, f.Runner, f.Notify, f.Spec, f.Models, f.Console, f.Context
+	c.Box, c.Hub, c.Serve, c.Runner, c.Spec, c.Models, c.Console, c.Context =
+		f.Box, f.Hub, f.Serve, f.Runner, f.Spec, f.Models, f.Console, f.Context
 	c.Liveness = LivenessConfig{Grace: time.Duration(f.Liveness.Grace), PollEvery: time.Duration(f.Liveness.PollEvery)}
 	c.Routines = RoutinesConfig{Enabled: f.Routines.Enabled, KeepResults: time.Duration(f.Routines.KeepResults)}
 	c.Prune = PruneConfig{After: time.Duration(f.Prune.After)}
