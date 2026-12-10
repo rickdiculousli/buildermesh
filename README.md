@@ -332,7 +332,7 @@ One always-on box runs the hub; the other boxes reach it over a tailnet such as 
 
 | Add-on | Config |
 |---|---|
-| [`t3-done`](docs/manual.md#add-ons): pushes when a T3 thread you started here is done, failed or asking | `[addons] enable = ["t3-done"]` · `[addons.t3-done] ntfy = URL [every = 5s] [min_busy = 5m]` |
+| [`t3-done`](docs/manual.md#add-ons): records a `t3.thread` hub event (`state`, `title`, `body`, `host`, `thread`, `click`) when a T3 thread you started here is done, failed or asking, which Helm turns into a notification | `[addons] enable = ["t3-done"]` · `[addons.t3-done] [every = 5s] [min_busy = 5m]` |
 
 ## What's inside
 

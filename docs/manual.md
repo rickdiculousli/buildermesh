@@ -1019,15 +1019,25 @@ The **state dir** (`$XDG_STATE_HOME/bmesh`, else `~/Library/Application Support/
 
 ### Add-ons
 
-Add-ons are optional parts compiled into `bmesh`; `serve` runs one only when `[addons] enable` lists it. An unknown name, or one listed twice, is a config error. One add-on exists, `t3-done`: it posts to an ntfy topic when a T3 thread a person started on this box is done, failed or asking, reading T3's database read-only.
+Add-ons are optional parts compiled into `bmesh`; `serve` runs one only when `[addons] enable` lists it. An unknown name, or one listed twice, is a config error. One add-on exists, `t3-done`: when a T3 thread a person started on this box is done, failed or asking, it records a `t3.thread` hub event through the box's own hub connection, reading T3's database read-only. Helm follows the hub's stream and turns each such event into a phone and desktop notification. The event's text is the notification's title, `<emoji> <status> • <thread title>` (`✅ Done • fix the build`), and its payload a JSON object:
+
+| Field | Value |
+|---|---|
+| `state` | `done`, `failed` or `asking` |
+| `title` | the event's text |
+| `body` | the start of the thread's last reply, markdown taken out, then `· <project> on <box>` |
+| `host` | the box |
+| `thread` | the T3 thread id |
+| `click` | the thread's link from `[console] thread_url`; absent without one |
+
+Its idempotency key is `t3-done/<host>/<thread>/<state>/<time in Unix ns>`, so an append retried after a failure is a duplicate the hub keeps once. A thread's mark moves past an event only once the hub took it.
 
 ```toml
 [addons]
 enable = ["t3-done"]
 [addons.t3-done]
-ntfy = "https://ntfy.example/t3"   # required when enabled
-every = "5s"                       # how often it looks at T3's database
-min_busy = "5m"                    # a done posts only after this long busy; "0s" posts every done
+every = "5s"     # how often it looks at T3's database
+min_busy = "5m"  # a done is recorded only after this long busy; "0s" records every done
 ```
 
 ## Upgrading from v1

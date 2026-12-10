@@ -1,12 +1,14 @@
-// Package t3done is the t3-done add-on: it posts to ntfy when a T3 thread a
-// person started on this box is done, failed or asking, read from T3's own
-// database since T3's API doesn't say whether a turn left a background task
-// pending.
+// Package t3done is the t3-done add-on: it records a t3.thread hub event
+// when a T3 thread a person started on this box is done, failed or asking,
+// read from T3's own database since T3's API doesn't say whether a turn left
+// a background task pending. Helm follows the hub's stream and turns each
+// into a notification.
 package t3done
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,17 +24,19 @@ import (
 	_ "modernc.org/sqlite" // the "sqlite" driver, pure Go
 
 	"github.com/rickdiculousli/buildermesh/internal/config"
-	"github.com/rickdiculousli/buildermesh/internal/notify"
+	"github.com/rickdiculousli/buildermesh/internal/hub"
+	"github.com/rickdiculousli/buildermesh/internal/hubclient"
 )
 
 // Deps is what Watch runs with.
 type Deps struct {
-	DB        string        // T3's database; its -wal file beside it
-	State     string        // the directory the marks live in
-	Every     time.Duration // the tick
-	Post      func(ctx context.Context, h notify.Headers, body string) error
-	Host      string        // the box, as the body names it
-	ThreadURL string        // the thread link template ([console] thread_url); "" = no Click
+	DB    string        // T3's database; its -wal file beside it
+	State string        // the directory the marks live in
+	Every time.Duration // the tick
+	// Post records e on the hub; a repeated idempotency key is success.
+	Post      func(ctx context.Context, e hub.AppendEventRequest) error
+	Host      string        // the box, as the body and payload name it
+	ThreadURL string        // the thread link template ([console] thread_url); "" = no click
 	MinBusy   time.Duration // a done whose thread was busy less than this posts nothing
 	Log       *slog.Logger
 	Now       func() time.Time
@@ -43,12 +48,22 @@ func DefaultDB() string {
 	return filepath.Join(home, ".t3", "userdata", "statev2.sqlite")
 }
 
+// postTimeout bounds one append, so a hung hub stalls a tick, not the add-on.
+const postTimeout = 10 * time.Second
+
 // Run is the add-on as serve starts it: Watch on this box's T3 database,
-// posting to [addons.t3-done] ntfy, its marks in stateDir.
-func Run(ctx context.Context, cfg *config.Config, host, stateDir string, log *slog.Logger) {
+// recording each event through c, the box's hub client, its marks in
+// stateDir.
+func Run(ctx context.Context, cfg *config.Config, host, stateDir string, c *hubclient.Client, log *slog.Logger) {
+	post := func(ctx context.Context, e hub.AppendEventRequest) error {
+		ctx, cancel := context.WithTimeout(ctx, postTimeout)
+		defer cancel()
+		_, err := c.AppendEvent(ctx, e) // a repeated key is Dup, not an error
+		return err
+	}
 	d := Deps{DB: DefaultDB(), State: stateDir, Every: cfg.Addons.T3Done.Every, MinBusy: cfg.Addons.T3Done.MinBusy,
-		Post: notify.Target{Ntfy: cfg.Addons.T3Done.Ntfy}.Post, Host: host, ThreadURL: cfg.Console.ThreadURL, Log: log, Now: time.Now}
-	log.Info("t3-done: watching", "db", d.DB, "ntfy", cfg.Addons.T3Done.Ntfy)
+		Post: post, Host: host, ThreadURL: cfg.Console.ThreadURL, Log: log, Now: time.Now}
+	log.Info("t3-done: watching", "db", d.DB)
 	Watch(ctx, d)
 }
 
@@ -291,11 +306,7 @@ func (w *watcher) readOnce(ctx context.Context) error {
 				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return fmt.Errorf("read the reply: %w", err)
 				}
-				h, body := Message(ev.kind, ev.title, ev.project, w.d.Host, reply)
-				if w.d.ThreadURL != "" {
-					h.Click = config.ThreadLink(w.d.ThreadURL, ev.thread)
-				}
-				if err := w.d.Post(ctx, h, body); err != nil {
+				if err := w.d.Post(ctx, w.event(ev, reply)); err != nil {
 					return fmt.Errorf("post %s of %q: %w", ev.kind, ev.title, err)
 				}
 			}
@@ -305,6 +316,39 @@ func (w *watcher) readOnce(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// Kind is the hub event kind t3-done records.
+const Kind = "t3.thread"
+
+// Payload is a t3.thread event's payload: State is done, failed or asking,
+// Title and Body Message's, Click the thread's link (omitted without
+// [console] thread_url).
+type Payload struct {
+	State  string `json:"state"`
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	Host   string `json:"host"`
+	Thread string `json:"thread"`
+	Click  string `json:"click,omitempty"`
+}
+
+// event is ev's hub event with reply, the thread's last assistant message.
+// Its key names the box, thread, state and row time, so a retry after a
+// failed or timed-out append is a hub-side duplicate.
+func (w *watcher) event(ev event, reply string) hub.AppendEventRequest {
+	title, body := Message(ev.kind, ev.title, ev.project, w.d.Host, reply)
+	p := Payload{State: ev.kind, Title: title, Body: body, Host: w.d.Host, Thread: ev.thread}
+	if w.d.ThreadURL != "" {
+		p.Click = config.ThreadLink(w.d.ThreadURL, ev.thread)
+	}
+	b, _ := json.Marshal(p) // strings only: never fails
+	at := ev.at             // a time that doesn't parse keys by its text
+	if t, err := time.Parse(time.RFC3339Nano, ev.at); err == nil {
+		at = strconv.FormatInt(t.UnixNano(), 10)
+	}
+	return hub.AppendEventRequest{Kind: Kind, Text: title, PayloadJSON: string(b),
+		IdempotencyKey: "t3-done/" + w.d.Host + "/" + ev.thread + "/" + ev.kind + "/" + at}
 }
 
 func scan(ctx context.Context, db *sql.DB, query, mark string) ([]event, error) {
@@ -379,12 +423,12 @@ var says = map[string]struct{ emoji, status string }{
 	"asking": {"🙋", "Asks"},
 }
 
-// Message is the post for kind (done, failed or asking) in a thread titled
-// title: the title `<emoji> <status> • <thread title>` (notify.Title), and
-// the body the start of reply with its markdown taken out, then `· <project>
+// Message is the notification for kind (done, failed or asking) in a
+// thread titled title: the title `<emoji> <status> • <thread title>`, status
+// first so a phone reads it at a glance, and the body the start of reply with its markdown taken out, then `· <project>
 // on <host>` (no project part without a project; the place alone without a
 // reply).
-func Message(kind, title, project, host, reply string) (notify.Headers, string) {
+func Message(kind, title, project, host, reply string) (string, string) {
 	s := says[kind]
 	where := host
 	if project != "" {
@@ -394,7 +438,7 @@ func Message(kind, title, project, host, reply string) (notify.Headers, string) 
 	if r := excerpt(plain(reply)); r != "" {
 		body = r + " · " + where
 	}
-	return notify.Headers{Title: notify.Title(s.emoji, s.status, strings.Join(strings.Fields(title), " "))}, body
+	return s.emoji + " " + s.status + " • " + strings.Join(strings.Fields(title), " "), body
 }
 
 // mdLead is a markdown line's heading, list or quote marker; mdInline its

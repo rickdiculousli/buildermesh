@@ -4,31 +4,29 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"io"
+	"encoding/json"
+	"fmt"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/rickdiculousli/buildermesh/internal/notify"
+	"github.com/rickdiculousli/buildermesh/internal/hub"
 )
 
 // fixture is a T3 database with T3's layout (testdata/t3-schema.sql) in
-// WAL mode, as T3 keeps it, and a watcher on it that posts to a stand-in
-// ntfy server.
+// WAL mode, as T3 keeps it, and a watcher on it that records its hub events
+// in reqs.
 type fixture struct {
-	t     *testing.T
-	db    *sql.DB // read-write, as T3 writes
-	w     *watcher
-	logs  *bytes.Buffer
-	mu    sync.Mutex
-	posts []string // what the stand-in got, one string per post
-	now   time.Time
+	t    *testing.T
+	db   *sql.DB // read-write, as T3 writes
+	w    *watcher
+	logs *bytes.Buffer
+	reqs []hub.AppendEventRequest // every event appended, in order
+	now  time.Time
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -49,17 +47,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, db: db, logs: &bytes.Buffer{}, now: time.Date(2026, 10, 23, 10, 0, 0, 0, time.UTC)}
-	// Each post is recorded as its Title, the body, then the other headers one per line.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		f.mu.Lock()
-		f.posts = append(f.posts, r.Header.Get("Title")+"\n"+string(body)+"\nPriority="+r.Header.Get("Priority")+
-			"\nClick="+r.Header.Get("Click")+"\nActions="+r.Header.Get("Actions")+"\n")
-		f.mu.Unlock()
-	}))
-	t.Cleanup(srv.Close)
 	f.w = &watcher{d: Deps{DB: path, State: filepath.Join(dir, "state"), Every: time.Second,
-		Post: notify.Target{Ntfy: srv.URL}.Post, Host: "k16", Log: slog.New(slog.NewTextHandler(f.logs, nil)),
+		Post: f.post, Host: "k16", Log: slog.New(slog.NewTextHandler(f.logs, nil)),
 		Now: func() time.Time { return f.now }}}
 	f.exec(`insert into projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
   values ('p1', 'party-buzzer', '/r/party-buzzer', '[]', ?, ?)`, f.at(-60), f.at(-60))
@@ -138,15 +127,40 @@ func (f *fixture) request(thread, id, status string, s int) {
 
 func (f *fixture) tick() bool { return f.w.tick(context.Background()) }
 
+// post is the stand-in hub: it records e.
+func (f *fixture) post(_ context.Context, e hub.AppendEventRequest) error {
+	f.reqs = append(f.reqs, e)
+	return nil
+}
+
+// payload is e's payload as Helm reads it: a JSON object of strings.
+func payload(t *testing.T, e hub.AppendEventRequest) map[string]string {
+	t.Helper()
+	var p map[string]string
+	if err := json.Unmarshal([]byte(e.PayloadJSON), &p); err != nil {
+		t.Fatalf("payload %q: %v", e.PayloadJSON, err)
+	}
+	return p
+}
+
+// wantPosts checks n events were appended and gives each as its text and
+// payload body, then its click, one per line.
 func (f *fixture) wantPosts(n int) []string {
 	f.t.Helper()
-	f.mu.Lock()
-	p := append([]string(nil), f.posts...)
-	f.mu.Unlock()
+	var p []string
+	for _, e := range f.reqs {
+		pl := payload(f.t, e)
+		p = append(p, e.Text+"\n"+pl["body"]+"\nclick="+pl["click"]+"\n")
+	}
 	if len(p) != n {
 		f.t.Fatalf("%d posts, want %d: %q\nlog: %s", len(p), n, p, f.logs)
 	}
 	return p
+}
+
+// key is the idempotency key of an event of thread in state at s seconds.
+func (f *fixture) key(thread, state string, s int) string {
+	return fmt.Sprintf("t3-done/k16/%s/%s/%d", thread, state, f.now.Add(time.Duration(s)*time.Second).UnixNano())
 }
 
 func TestCompletedRunWithNothingPendingPostsOnce(t *testing.T) {
@@ -157,11 +171,15 @@ func TestCompletedRunWithNothingPendingPostsOnce(t *testing.T) {
 	f.run("t1", 1, "completed", 5, "The buzzer   fixed.\nTests pass.")
 	f.tick()
 	f.tick()
-	got := f.wantPosts(1)[0]
-	want := "✅ Done • Fix the buzzer\nThe buzzer fixed. Tests pass. · party-buzzer on k16\n" +
-		"Priority=\nClick=http://k16:3773/t1\nActions=\n"
-	if got != want {
-		t.Fatalf("post:\n%s\nwant:\n%s", got, want)
+	f.wantPosts(1)
+	e := f.reqs[0]
+	if e.Kind != "t3.thread" || e.Text != "✅ Done • Fix the buzzer" || e.IdempotencyKey != f.key("t1", "done", 5) {
+		t.Fatalf("event %+v", e)
+	}
+	want := map[string]string{"state": "done", "title": "✅ Done • Fix the buzzer",
+		"body": "The buzzer fixed. Tests pass. · party-buzzer on k16", "host": "k16", "thread": "t1", "click": "http://k16:3773/t1"}
+	if got := payload(t, e); !maps.Equal(got, want) {
+		t.Fatalf("payload %v, want %v", got, want)
 	}
 }
 
@@ -237,9 +255,16 @@ func TestFailedPostsInterruptedDoesntRequestAsks(t *testing.T) {
 	if !strings.HasPrefix(p[0], "❌ Failed • One\nparty-buzzer on k16\n") {
 		t.Errorf("failed: %q", p[0])
 	}
-	if !strings.HasPrefix(p[1], "🙋 Asks • Two\nstopped · party-buzzer on k16\n") ||
-		!strings.Contains(p[1], "Click=\n") {
+	if !strings.HasPrefix(p[1], "🙋 Asks • Two\nstopped · party-buzzer on k16\n") {
 		t.Errorf("asking: %q", p[1])
+	}
+	if pl := payload(t, f.reqs[1]); pl["state"] != "asking" || pl["thread"] != "t2" {
+		t.Errorf("asking payload %v", pl)
+	} else if _, ok := pl["click"]; ok {
+		t.Errorf("click without [console] thread_url: %v", pl)
+	}
+	if k := f.reqs[0].IdempotencyKey; k != f.key("t1", "failed", 2) {
+		t.Errorf("failed key %q", k)
 	}
 }
 
@@ -324,27 +349,41 @@ func TestMarksSurviveARestartAndAFreshStartBeginsNow(t *testing.T) {
 	f.wantPosts(2)
 }
 
-func TestAFailedPostIsRetried(t *testing.T) {
+// A post that fails (one the hub may have taken before the reply was lost)
+// is sent again with the same key, so the hub keeps one; the mark holds
+// until it succeeds.
+func TestAFailedPostIsRetriedUnderItsKey(t *testing.T) {
 	f := newFixture(t)
 	f.thread("t1", "One", "user", "")
 	f.tick()
-	post := f.w.d.Post
-	f.w.d.Post = func(context.Context, notify.Headers, string) error { return os.ErrDeadlineExceeded }
+	var lost []hub.AppendEventRequest
+	f.w.d.Post = func(_ context.Context, e hub.AppendEventRequest) error {
+		lost = append(lost, e)
+		return os.ErrDeadlineExceeded
+	}
 	f.run("t1", 1, "completed", 2, "")
 	f.tick()
+	f.tick()
 	f.wantPosts(0)
-	f.w.d.Post = post
+	f.w.d.Post = f.post
 	if !f.tick() {
 		t.Fatal("the failed post wasn't read again")
+	}
+	f.wantPosts(1)
+	if len(lost) != 2 || lost[0] != f.reqs[0] || lost[1] != f.reqs[0] {
+		t.Fatalf("retries %+v, then %+v", lost, f.reqs[0])
+	}
+	if f.tick() {
+		t.Fatal("an unchanged database was read after the post went through")
 	}
 	f.wantPosts(1)
 }
 
 func TestMessageExcerpt(t *testing.T) {
 	long := strings.Repeat("é", 200)
-	h, body := Message("done", "  A\ntitle ", "", "k16", long)
-	if h.Title != "✅ Done • A title" {
-		t.Errorf("headers %+v", h)
+	title, body := Message("done", "  A\ntitle ", "", "k16", long)
+	if title != "✅ Done • A title" {
+		t.Errorf("title %q", title)
 	}
 	if want := strings.Repeat("é", excerptMax-1) + "… · k16"; body != want {
 		t.Errorf("body %q", body)

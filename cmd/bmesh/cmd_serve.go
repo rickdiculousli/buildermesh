@@ -258,7 +258,7 @@ func (a *app) serve(ctx context.Context, o serveOpts) error {
 	for _, name := range cfg.Addons.Enable {
 		if run, ok := addons.Registry[name]; ok {
 			dir := filepath.Join(stateDir(), "addons", name)
-			spawn(func() { run(ctx, addons.Env{Cfg: cfg, Host: box, StateDir: dir, Log: log.With("addon", name)}) })
+			spawn(func() { run(ctx, addons.Env{Cfg: cfg, Host: box, StateDir: dir, Hub: c, Log: log.With("addon", name)}) })
 		}
 	}
 	spawn(func() {

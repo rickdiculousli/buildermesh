@@ -82,7 +82,7 @@ Every route but `POST /v1/boxes/join` and `GET /metrics` authenticates the calle
 | Leases | `GET /v1/leases/{slot}`, `POST /v1/leases/{slot}/acquire`, `/renew`, `/release`, `DELETE /v1/leases/{slot}` (force-release) |
 | Approvals | `GET /v1/approvals`, `POST /v1/approvals`, `POST /v1/approvals/{id}/resolve` |
 | Feedback, steps, usage | `GET /v1/feedback`, `POST /v1/feedback`, `POST /v1/feedback/drain`, `GET /v1/steps`, `POST /v1/steps`, `GET /v1/usage`, `POST /v1/usage` |
-| Events | `POST /v1/events` (a box's or the operator's event no node is behind, such as `repo.landed`; dotted lowercase kinds; a repeated idempotency key appends nothing), `GET /v1/events?node=&kind=&limit=` (newest first read, oldest of them first, at most 200; a node reads its own tree's), `GET /v1/stream` |
+| Events | `POST /v1/events` (a box's or the operator's event no node is behind, such as `repo.landed` or t3-done's `t3.thread`; dotted lowercase kinds; a repeated idempotency key appends nothing), `GET /v1/events?node=&kind=&limit=` (newest first read, oldest of them first, at most 200; a node reads its own tree's), `GET /v1/stream` |
 | Metrics | `GET /metrics` |
 
 **Claims.** `POST /v1/jobs/claim` hands the oldest queued job of a queue the caller may run, never one the caller declined; `unclaim` hands a running job back as one this worker can't run (recorded in `declined_json`, so it is never offered to it again). A running job's heartbeat keeps it; one whose heartbeat stops may be claimed again by another worker. `claim-spec-id` advances `next_spec_id` past `max(counter, floor)` by the block asked for, in one write, so two writers never get one id.

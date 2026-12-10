@@ -145,12 +145,10 @@ type AddonsConfig struct {
 // AddonNames are the add-ons [addons] enable may name.
 var AddonNames = []string{"t3-done"}
 
-// T3DoneConfig is [addons.t3-done]: Ntfy is the ntfy URL with its topic it
-// posts to (required when enabled), Every how often it looks at T3's
+// T3DoneConfig is [addons.t3-done]: Every is how often it looks at T3's
 // database, MinBusy how long a thread must have been busy for its done to
 // post (0 = every done).
 type T3DoneConfig struct {
-	Ntfy    string
 	Every   time.Duration
 	MinBusy time.Duration
 }
@@ -259,7 +257,6 @@ type file struct {
 	Addons  struct {
 		Enable []string
 		T3Done struct {
-			Ntfy    string
 			Every   duration
 			MinBusy duration `toml:"min_busy"`
 		} `toml:"t3-done"`
@@ -298,7 +295,7 @@ func (c *Config) file() file {
 	f.Prune.After = duration(c.Prune.After)
 	f.Update.Repo, f.Update.CheckEvery, f.Update.Upstream, f.Update.Track = c.Update.Repo, duration(c.Update.CheckEvery), c.Update.Upstream, c.Update.Track
 	f.Addons.Enable = c.Addons.Enable
-	f.Addons.T3Done.Ntfy, f.Addons.T3Done.Every, f.Addons.T3Done.MinBusy = c.Addons.T3Done.Ntfy, duration(c.Addons.T3Done.Every), duration(c.Addons.T3Done.MinBusy)
+	f.Addons.T3Done.Every, f.Addons.T3Done.MinBusy = duration(c.Addons.T3Done.Every), duration(c.Addons.T3Done.MinBusy)
 	return f
 }
 
@@ -379,7 +376,7 @@ func Load(path string) (*Config, error) {
 	c.Prune = PruneConfig{After: time.Duration(f.Prune.After)}
 	c.Update = UpdateConfig{Repo: f.Update.Repo, CheckEvery: time.Duration(f.Update.CheckEvery), Upstream: f.Update.Upstream, Track: f.Update.Track}
 	c.Addons = AddonsConfig{Enable: f.Addons.Enable,
-		T3Done: T3DoneConfig{Ntfy: f.Addons.T3Done.Ntfy, Every: time.Duration(f.Addons.T3Done.Every), MinBusy: time.Duration(f.Addons.T3Done.MinBusy)}}
+		T3Done: T3DoneConfig{Every: time.Duration(f.Addons.T3Done.Every), MinBusy: time.Duration(f.Addons.T3Done.MinBusy)}}
 	if c.Console.Hosts == nil {
 		c.Console.Hosts = map[string]string{}
 	}
@@ -459,8 +456,6 @@ func (a AddonsConfig) check() error {
 	}
 	if slices.Contains(a.Enable, "t3-done") {
 		switch {
-		case a.T3Done.Ntfy == "":
-			return errors.New("[addons.t3-done] ntfy is empty: t3-done needs the ntfy URL with its topic it posts to")
 		case a.T3Done.Every <= 0:
 			return errors.New("[addons.t3-done] every: want a positive duration")
 		case a.T3Done.MinBusy < 0:
