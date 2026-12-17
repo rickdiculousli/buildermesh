@@ -3,19 +3,40 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/netip"
 	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/rickdiculousli/buildermesh/internal/auth"
 	"github.com/rickdiculousli/buildermesh/internal/runner/t3mcp"
 )
 
 const t3Usage = "usage: bmesh t3 login [--server URL] [--callback-port 52299] [--timeout D] | bmesh t3 login --status"
+
+// Hooks for tests so they never pop a browser or touch a live T3 CLI.
+var (
+	t3LoginRemote = isRemoteSession
+	t3IsTTY       = isTTY
+	t3OpenBrowser = openBrowser
+	t3MintPairing = mintPairingCode
+	t3RevokePair  = revokePairingCode
+)
 
 func (a *app) cmdT3(args []string) error {
 	if len(args) == 0 || args[0] != "login" {
@@ -24,11 +45,12 @@ func (a *app) cmdT3(args []string) error {
 	return a.cmdT3Login(args[1:])
 }
 
-// cmdT3Login signs bmesh in to the box's T3 0.1.0: it registers a public
-// client, prints the authorize URL and how to approve it from another
-// machine, takes the redirect on a local listener or pasted, exchanges the
-// code with PKCE and writes the token beside the config. --status prints
-// the sign-in instead.
+// cmdT3Login signs bmesh in to the box's T3: it registers a public client,
+// serves a short http://localhost:<port> entry point (opening it in the
+// browser on a local desktop, or proxying a loopback T3 over a single SSH
+// tunnel port on a remote/headless box), mints and revokes a one-time
+// sign-in code when the local t3 CLI is available, exchanges the callback
+// code with PKCE and writes the token beside the config.
 func (a *app) cmdT3Login(args []string) error {
 	fs := a.flags("t3 login")
 	server := fs.String("server", "", "the T3 server (default [runner] t3_server)")
@@ -66,10 +88,12 @@ func (a *app) cmdT3Login(args []string) error {
 	}
 	*server = strings.TrimRight(*server, "/")
 	su, err := url.Parse(*server)
-	if err != nil || su.Host == "" {
+	if err != nil || (su.Scheme != "http" && su.Scheme != "https") || su.Host == "" {
 		return fail(exitUsage, "--server %q: want a URL like http://127.0.0.1:3773", *server)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(sigCtx, *timeout)
 	defer cancel()
 	md, err := t3mcp.Discover(ctx, nil, *server)
 	if err != nil {
@@ -86,7 +110,8 @@ func (a *app) cmdT3Login(args []string) error {
 		}
 	}()
 	*port = lns[0].Addr().(*net.TCPAddr).Port
-	redirect := fmt.Sprintf("http://localhost:%d/callback", *port)
+	startURL := fmt.Sprintf("http://localhost:%d", *port)
+	redirect := startURL + "/callback"
 	clientID, err := t3mcp.Register(ctx, nil, md, "bmesh ("+host+")", redirect)
 	if err != nil {
 		return err
@@ -99,54 +124,60 @@ func (a *app) cmdT3Login(args []string) error {
 	if err != nil {
 		return err
 	}
-	mode := a.cfg.Runner.T3Runtime
-	level := "Auto"
-	if mode == "full-access" {
-		level = "Full access (this box runs t3_runtime_mode full-access)"
-	}
-	tunnel := fmt.Sprintf("-L %d:localhost:%d", *port, *port)
-	if h := su.Hostname(); h == "127.0.0.1" || h == "localhost" || h == "::1" {
-		sp := su.Port()
-		if sp == "" {
-			sp = "80"
+	authorizeURL := t3mcp.AuthorizeURL(md, clientID, redirect, state, pkce)
+	loopback := isLoopbackURL(su)
+	remote := t3LoginRemote()
+	useProxy := remote && loopback
+
+	var proxy *httputil.ReverseProxy
+	proxyAuthorizePath := ""
+	if useProxy {
+		proxy = httputil.NewSingleHostReverseProxy(&url.URL{Scheme: su.Scheme, Host: su.Host})
+		proxy.ErrorLog = log.New(io.Discard, "", 0)
+		if au, err := url.Parse(authorizeURL); err == nil && au.Scheme == su.Scheme && au.Host == su.Host {
+			proxyAuthorizePath = au.RequestURI()
 		}
-		tunnel = fmt.Sprintf("-L %s:%s:%s ", sp, h, sp) + tunnel
 	}
-	fmt.Fprintf(a.stdout, `Sign bmesh on %s in to T3 at %s (t3_runtime_mode %s).
-
-  1. From the machine with the browser, open the tunnel:
-       ssh -N %s %s
-  2. If that browser isn't paired with this T3, pair it first with a code from
-     `+"`t3 auth pairing create`"+` on %s (a code lasts 5 minutes).
-  3. Open:
-       %s
-  4. Choose %s and approve.
-
-Waiting for the browser on localhost:%d, or paste the URL it ended on here.
-`, host, *server, mode, tunnel, host, host, t3mcp.AuthorizeURL(md, clientID, redirect, state, pkce), level, *port)
 
 	type redirectMsg struct {
 		raw   string
 		reply chan error
 	}
 	got := make(chan redirectMsg)
-	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/callback" {
+	done := make(chan struct{})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.RawQuery == "":
+			w.Header().Set("Cache-Control", "no-store")
+			target := authorizeURL
+			if useProxy && proxyAuthorizePath != "" {
+				target = proxyAuthorizePath
+			}
+			http.Redirect(w, r, target, http.StatusFound)
+		case r.URL.Path == "/callback":
+			m := redirectMsg{raw: redirect + "?" + r.URL.RawQuery, reply: make(chan error, 1)}
+			select {
+			case got <- m:
+			case <-done:
+				http.Error(w, "bmesh: sign-in ended", http.StatusServiceUnavailable)
+				return
+			case <-r.Context().Done():
+				return
+			}
+			if err := <-m.reply; err != nil {
+				http.Error(w, "bmesh: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			fmt.Fprintf(w, "bmesh on %s is signed in to T3. You can close this page.\n", host)
+		default:
+			if proxy != nil {
+				proxy.ServeHTTP(w, r)
+				return
+			}
 			http.NotFound(w, r)
-			return
 		}
-		m := redirectMsg{raw: redirect + "?" + r.URL.RawQuery, reply: make(chan error, 1)}
-		select {
-		case got <- m:
-		case <-r.Context().Done():
-			return
-		}
-		if err := <-m.reply; err != nil {
-			http.Error(w, "bmesh: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		fmt.Fprintf(w, "bmesh on %s is signed in to T3. You can close this page.\n", host)
-	})}
+	})
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: auth.HostAllowlistMiddleware(nil, handler)}
 	for _, l := range lns {
 		go srv.Serve(l)
 	}
@@ -156,6 +187,68 @@ Waiting for the browser on localhost:%d, or paste the URL it ended on here.
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
+	// Runs before srv.Shutdown (LIFO), unblocking any in-flight /callback.
+	defer close(done)
+
+	t3Bin, pairID, pairCode := t3MintPairing(ctx, su, "bmesh ("+host+")", *timeout)
+	if pairID != "" {
+		defer t3RevokePair(t3Bin, pairID)
+	}
+	if ctx.Err() != nil {
+		stop()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fail(exitTimeout, "no sign-in within %s", *timeout)
+		}
+		return fail(exitError, "sign-in cancelled")
+	}
+
+	mode := a.cfg.Runner.T3Runtime
+	level := "Auto"
+	if mode == "full-access" {
+		level = "Full access"
+	}
+	codeLine := "get one in T3 Code (Settings -> Sharing & access)."
+	if pairCode != "" {
+		codeLine = pairCode
+	}
+	switch {
+	case !remote:
+		openLine := "Open: " + startURL
+		if t3IsTTY(a.stdout) && t3OpenBrowser(startURL) == nil {
+			openLine = "Opened in browser: " + startURL
+		}
+		fmt.Fprintf(a.stdout, `Sign bmesh on %s in to T3 (%s).
+
+  %s
+  Sign-in code (if asked): %s
+  Choose: %s, then Approve.
+
+Waiting for approval (or paste the callback URL here)...
+`, host, *server, openLine, codeLine, level)
+	case loopback:
+		fmt.Fprintf(a.stdout, `Sign bmesh on %s in to T3 (%s).
+
+  1. From a machine with a browser, open a tunnel:
+       ssh -N -L %d:localhost:%d %s
+  2. Open: %s
+  3. Sign-in code (if asked): %s
+  4. Choose: %s, then Approve.
+
+Waiting for approval on localhost:%d (or paste the callback URL here)...
+`, host, *server, *port, *port, host, startURL, codeLine, level, *port)
+	default:
+		fmt.Fprintf(a.stdout, `Sign bmesh on %s in to T3 (%s).
+
+  1. Open in a browser:
+       %s
+  2. Sign-in code (if asked): %s
+  3. Choose: %s, then Approve.
+  4. Paste the callback URL it ends on here (or tunnel first: ssh -N -L %d:localhost:%d %s).
+
+Waiting for approval (or paste the callback URL here)...
+`, host, *server, authorizeURL, codeLine, level, *port, *port, host)
+	}
+
 	go func() {
 		sc := bufio.NewScanner(a.stdin)
 		for sc.Scan() {
@@ -176,12 +269,17 @@ Waiting for the browser on localhost:%d, or paste the URL it ended on here.
 		select {
 		case m = <-got:
 		case <-ctx.Done():
-			return fail(exitTimeout, "no sign-in within %s", *timeout)
+			stop()
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return fail(exitTimeout, "no sign-in within %s", *timeout)
+			}
+			return fail(exitError, "sign-in cancelled")
 		}
 		code, iss, err := t3mcp.ParseRedirect(m.raw, state)
 		if err != nil {
 			m.reply <- err
 			if errors.Is(err, t3mcp.ErrRefused) {
+				stop()
 				return err
 			}
 			fmt.Fprintf(a.stderr, "bmesh: %s; still waiting\n", err)
@@ -192,6 +290,7 @@ Waiting for the browser on localhost:%d, or paste the URL it ended on here.
 			err = t3mcp.WriteToken(path, tok)
 		}
 		m.reply <- err
+		stop()
 		if err != nil {
 			return err
 		}
@@ -202,6 +301,166 @@ Waiting for the browser on localhost:%d, or paste the URL it ended on here.
 		}
 		return nil
 	}
+}
+
+func isLoopbackURL(u *url.URL) bool {
+	h := strings.TrimSuffix(u.Hostname(), ".")
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
+func serverPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
+}
+
+func isRemoteSession() bool {
+	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_CLIENT") != "" || os.Getenv("SSH_TTY") != "" {
+		return true
+	}
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		return os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
+	}
+	return false
+}
+
+func isTTY(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && (fi.Mode()&os.ModeCharDevice) != 0
+}
+
+func openBrowser(u string) error {
+	var name string
+	var args []string
+	switch runtime.GOOS {
+	case "darwin":
+		name, args = "open", []string{u}
+	case "windows":
+		name, args = "rundll32", []string{"url.dll,FileProtocolHandler", u}
+	default:
+		name, args = "xdg-open", []string{u}
+	}
+	bin, err := exec.LookPath(name)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(bin, args...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
+}
+
+// findT3CLI locates the t3 CLI: PATH first, then $T3CODE_HOME/bin (or
+// ~/.t3/bin, where macOS Desktop writes it without adding to PATH) and
+// ~/.local/bin.
+func findT3CLI() string {
+	if p, err := exec.LookPath("t3"); err == nil {
+		return p
+	}
+	names := []string{"t3"}
+	if runtime.GOOS == "windows" {
+		names = []string{"t3.exe", "t3.cmd"}
+	}
+	var dirs []string
+	if t3Home := os.Getenv("T3CODE_HOME"); t3Home != "" {
+		dirs = append(dirs, filepath.Join(t3Home, "bin"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs, filepath.Join(home, ".t3", "bin"), filepath.Join(home, ".local", "bin"))
+	}
+	for _, dir := range dirs {
+		for _, name := range names {
+			p := filepath.Join(dir, name)
+			if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+				if runtime.GOOS == "windows" || fi.Mode()&0o111 != 0 {
+					return p
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// t3ServerMatchesLocal reports whether su is the T3 instance the local t3 CLI
+// targets, avoiding minting a code against the wrong port (e.g. a scratch T3).
+func t3ServerMatchesLocal(su *url.URL) bool {
+	if !isLoopbackURL(su) {
+		return false
+	}
+	t3Home := os.Getenv("T3CODE_HOME")
+	if t3Home == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return true
+		}
+		t3Home = filepath.Join(home, ".t3")
+	}
+	b, err := os.ReadFile(filepath.Join(t3Home, "userdata", "server-runtime.json"))
+	if err != nil {
+		return true
+	}
+	var rt struct {
+		Port int `json:"port"`
+	}
+	if json.Unmarshal(b, &rt) != nil || rt.Port <= 0 {
+		return true
+	}
+	return strconv.Itoa(rt.Port) == serverPort(su)
+}
+
+func mintPairingCode(ctx context.Context, su *url.URL, label string, ttl time.Duration) (bin, id, code string) {
+	if !t3ServerMatchesLocal(su) {
+		return "", "", ""
+	}
+	bin = findT3CLI()
+	if bin == "" {
+		return "", "", ""
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	ttlStr := "10m"
+	if ttl > 0 && ttl < 10*time.Minute {
+		secs := int(ttl.Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		ttlStr = fmt.Sprintf("%ds", secs)
+	}
+	out, err := exec.CommandContext(cctx, bin, "auth", "pairing", "create", "--ttl", ttlStr, "--label", label, "--json").Output()
+	if err != nil {
+		return "", "", ""
+	}
+	var res struct {
+		ID         string `json:"id"`
+		Credential string `json:"credential"`
+	}
+	if json.Unmarshal(out, &res) != nil || res.Credential == "" {
+		return "", "", ""
+	}
+	return bin, res.ID, res.Credential
+}
+
+func revokePairingCode(bin, id string) {
+	if bin == "" || id == "" {
+		return
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(rctx, bin, "auth", "pairing", "revoke", id).Run()
 }
 
 // listenCallback listens on port on 127.0.0.1 and, when it can, [::1]:
