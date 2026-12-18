@@ -54,6 +54,10 @@ func (r Request) Lines() []string {
 func (r Request) Print(w io.Writer) {
 	fmt.Fprintf(w, "bmesh: %s\n", r.Title)
 	for _, l := range r.Lines() {
+		if l == "" {
+			fmt.Fprintln(w)
+			continue
+		}
 		fmt.Fprintf(w, "  %s\n", l)
 	}
 }

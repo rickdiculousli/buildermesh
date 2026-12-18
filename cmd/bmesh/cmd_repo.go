@@ -68,17 +68,54 @@ func (a *app) repoShow(args []string) error {
 // admin box, with the approval key when it changes what a box runs on a
 // box that has one; from another box it becomes the admin's approval
 // (pending true).
-func (a *app) putRepo(ctx context.Context, r store.Repo) (pending bool, err error) {
+func (a *app) putRepo(ctx context.Context, prev *store.Repo, r store.Repo) (pending bool, err error) {
 	c, err := a.hub()
 	if err != nil {
 		return false, err
 	}
-	return a.approved(ctx, "Set repo "+r.Name+" in the registry", func(c *hubclient.Client) (string, error) { return c.PutRepo(ctx, r) }, c, repoDetails(r))
+	return a.approved(ctx, "Set repo "+r.Name+" in the registry", func(c *hubclient.Client) (string, error) { return c.PutRepo(ctx, r) }, c, repoDetails(prev, r)...)
 }
 
-// repoDetails is what a row has a box run, as the approval dialog shows it.
-func repoDetails(r store.Repo) string {
-	return fmt.Sprintf("repo %s: verify %s, setup %s, routines %s, plugins %s, auto_clone %v", r.Name, r.VerifyJSON, dash(r.SetupCmd), r.RoutinesJSON, r.PluginsJSON, r.AutoClone)
+// repoDetails is what a row has a box run, one structured line per field
+// for the approval dialog (marking fields that differ from prev when editing).
+func repoDetails(prev *store.Repo, r store.Repo) []string {
+	field := func(name string, changed bool) string {
+		if prev != nil && changed {
+			return name + " (changed):"
+		}
+		return name + ":"
+	}
+	listText := func(xs []string) string {
+		if len(xs) == 0 {
+			return "none"
+		}
+		return strings.Join(xs, ", ")
+	}
+	verify := jsonList(r.VerifyJSON)
+	verifyLabel := field("verify", prev != nil && prev.VerifyJSON != r.VerifyJSON)
+	var lines []string
+	switch len(verify) {
+	case 0:
+		lines = append(lines, verifyLabel+" none")
+	case 1:
+		lines = append(lines, verifyLabel+" "+verify[0])
+	default:
+		lines = append(lines, verifyLabel)
+		for _, v := range verify {
+			lines = append(lines, "  - "+v)
+		}
+	}
+	setupVal := r.SetupCmd
+	if setupVal == "" {
+		setupVal = "none"
+	}
+	lines = append(lines,
+		field("setup", prev != nil && prev.SetupCmd != r.SetupCmd)+" "+setupVal,
+		field("routines", prev != nil && prev.RoutinesJSON != r.RoutinesJSON)+" "+listText(jsonList(r.RoutinesJSON)),
+		field("plugins", prev != nil && prev.PluginsJSON != r.PluginsJSON)+" "+listText(jsonList(r.PluginsJSON)),
+		fmt.Sprintf("%s %v", field("auto_clone", prev != nil && prev.AutoClone != r.AutoClone), r.AutoClone),
+	)
+	return lines
 }
 
 // approved runs write as this box, again signed with the approval key
@@ -205,7 +242,7 @@ func (a *app) repoAdd(args []string) error {
 		return err
 	}
 	r = r.Defaults()
-	if pending, err := a.putRepo(ctx, r); err != nil || pending {
+	if pending, err := a.putRepo(ctx, nil, r); err != nil || pending {
 		return err
 	}
 	fmt.Fprintf(a.stdout, "added %s\n", r.Name)
@@ -224,11 +261,12 @@ func (a *app) repoEdit(args []string) error {
 	if err != nil {
 		return err
 	}
+	was := r
 	f.apply(&r, given(args))
 	if err := f.check(r, given(args)); err != nil {
 		return err
 	}
-	if pending, err := a.putRepo(ctx, r); err != nil || pending {
+	if pending, err := a.putRepo(ctx, &was, r); err != nil || pending {
 		return err
 	}
 	fmt.Fprintf(a.stdout, "edited %s\n", r.Name)
@@ -266,8 +304,12 @@ func (a *app) repoImport(args []string) error {
 	ctx, cancel := cmdCtx()
 	defer cancel()
 	for _, name := range sortedKeys(rows) {
-		was, _ := a.repo(ctx, name)
-		if pending, err := a.putRepo(ctx, storeRepo(rows[name], was)); err != nil {
+		was, err := a.repo(ctx, name)
+		var prev *store.Repo
+		if err == nil {
+			prev = &was
+		}
+		if pending, err := a.putRepo(ctx, prev, storeRepo(rows[name], was)); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		} else if pending {
 			continue

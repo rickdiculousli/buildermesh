@@ -254,7 +254,7 @@ func (a *app) boxInvite(args []string) error {
 	ctx, cancel := cmdCtx()
 	defer cancel()
 	var inv hub.InviteReply
-	if err := a.signed("Invite box "+pos[0], []string{"role " + *role + ", for " + ttl.String()}, func(c *hubclient.Client) error {
+	if err := a.signed("Invite box "+pos[0], []string{"role: " + *role, "expires in: " + ttl.String()}, func(c *hubclient.Client) error {
 		var err error
 		inv, err = c.Invite(ctx, pos[0], *role, *ttl)
 		return err
@@ -341,14 +341,24 @@ func (a *app) boxApprove(args []string) error {
 		details := []string{ap.Summary}
 		var edit hub.RepoEdit
 		if ap.Kind == "repo_edit" && json.Unmarshal([]byte(ap.PayloadJSON), &edit) == nil && edit.Repo != nil {
-			details = append(details, repoDetails(*edit.Repo))
+			var prev *store.Repo
+			if cur, err := a.repo(ctx, edit.Repo.Name); err == nil {
+				prev = &cur
+			}
+			details = append(details, "")
+			details = append(details, repoDetails(prev, *edit.Repo)...)
 		}
 		if ap.Kind == "level" {
 			var lp hub.LevelApproval
 			json.Unmarshal([]byte(ap.PayloadJSON), &lp)
 			if dir := a.repoDirNamed(ctx, lp.Repo); dir != "" {
-				if log, err := gitOut(ctx, dir, "log", "--oneline", lp.FromSHA+".."+lp.SHA); err == nil {
-					details = append(details, strings.Split(log, "\n")...)
+				if log, err := gitOut(ctx, dir, "log", "--oneline", lp.FromSHA+".."+lp.SHA); err == nil && log != "" {
+					details = append(details, "")
+					for _, line := range strings.Split(log, "\n") {
+						if line != "" {
+							details = append(details, "  "+line)
+						}
+					}
 				}
 			}
 		}

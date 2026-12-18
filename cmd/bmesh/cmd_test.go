@@ -505,8 +505,8 @@ func TestInviteAndJoin(t *testing.T) {
 	if out := e.ok("--config", cfg, "repo", "add", "app", "--path", "~/repos/app"); !strings.Contains(out, "proposed: approval ") || strings.Contains(out, "added") {
 		t.Fatalf("propose %q", out)
 	}
-	// The dialog names what the proposed row has every box run.
-	if out, errs, code := runCLI(t, nil, "box", "approve"); code != 0 || !strings.Contains(errs, "auto_clone false") || !strings.Contains(errs, "routines ") {
+	// The dialog names what the proposed row has every box run, one structured line per field.
+	if out, errs, code := runCLI(t, nil, "box", "approve"); code != 0 || !strings.Contains(errs, "auto_clone: false") || !strings.Contains(errs, "routines: verify, review") {
 		t.Fatalf("approve: %d %q %q", code, out, errs)
 	}
 	if _, err := e.st.GetRepo(bg, "app"); err != nil {
@@ -518,7 +518,9 @@ func TestInviteAndJoin(t *testing.T) {
 	if _, errs, code := runCLI(t, nil, "--config", cfg, "repo", "edit", "app", "--setup-timeout", "5m"); code != exitUsage || !strings.Contains(errs, "--setup-timeout needs --setup") {
 		t.Fatalf("a setup timeout with no setup: %d %q", code, errs)
 	}
-	e.ok("box", "approve")
+	if out, errs, code := runCLI(t, nil, "box", "approve"); code != 0 || !strings.Contains(errs, "verify (changed): go test ./...") {
+		t.Fatalf("approve edit: %d %q %q", code, out, errs)
+	}
 	e.ok("box", "revoke", "mac")
 	if _, _, code := runCLI(t, nil, "--config", cfg, "box", "list"); code == 0 {
 		t.Fatal("a revoked box still reads the hub")
@@ -748,5 +750,32 @@ func TestBuildQueuesPastSlotsStatusAndCancel(t *testing.T) {
 	stFail := e.ok("status")
 	if !strings.Contains(stFail, "needs you:") || !strings.Contains(stFail, "queued build demo-") || !strings.Contains(stFail, "main is red") {
 		t.Fatalf("status missing failed queued build under needs you:\n%s", stFail)
+	}
+}
+
+func TestRepoDetailsFormat(t *testing.T) {
+	prev := store.Repo{
+		Name:         "tools",
+		VerifyJSON:   `["python3 a.py"]`,
+		SetupCmd:     "",
+		RoutinesJSON: `["verify","review"]`,
+		PluginsJSON:  `[]`,
+		AutoClone:    false,
+	}
+	next := prev
+	next.VerifyJSON = `["python3 a.py","python3 b.py --flag \"val\""]`
+
+	got := strings.Join(repoDetails(&prev, next), "\n")
+	want := strings.Join([]string{
+		"verify (changed):",
+		"  - python3 a.py",
+		`  - python3 b.py --flag "val"`,
+		"setup: none",
+		"routines: verify, review",
+		"plugins: none",
+		"auto_clone: false",
+	}, "\n")
+	if got != want {
+		t.Fatalf("repoDetails:\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }
