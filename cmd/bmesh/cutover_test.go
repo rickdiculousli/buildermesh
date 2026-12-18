@@ -13,6 +13,7 @@ import (
 
 	"github.com/rickdiculousli/buildermesh/internal/migrate"
 	"github.com/rickdiculousli/buildermesh/internal/selfupdate"
+	"github.com/rickdiculousli/buildermesh/internal/spec"
 	"github.com/rickdiculousli/buildermesh/internal/store"
 	"github.com/rickdiculousli/buildermesh/internal/testutil"
 )
@@ -574,6 +575,71 @@ func TestDoneSizesTheWholeLandedBranch(t *testing.T) {
 	}
 	if err := checkSpecDone(bg, boxResults{}, n, store.Repo{Name: "demo", RoutinesJSON: `["verify"]`}, glob, dir, "HEAD"); err != nil {
 		t.Fatalf("a landing with every required routine: %v", err)
+	}
+}
+
+func TestLandRequiresVerifyFullForLargeSpec(t *testing.T) {
+	e := setup(t)
+	verifyTOML := "mode = \"inline\"\ndeterministic = true\ncommand = \"true\"\n"
+	specL := strings.Replace(specM, "size: M", "size: L", 1)
+	specM2 := strings.ReplaceAll(specM, "001", "002")
+	checkout, _ := e.repo("demo", map[string]string{
+		"docs/proposals/001-one.md":        strings.Replace(specL, "status: done", "status: proposed", 1),
+		"docs/proposals/002-two.md":        strings.Replace(specM2, "status: done", "status: proposed", 1),
+		".bmesh/routines/verify.toml":      verifyTOML,
+		".bmesh/routines/verify-full.toml": verifyTOML,
+	})
+	r, err := e.st.GetRepo(bg, "demo")
+	must(t, err)
+	r.RoutinesJSON = `["verify"]`
+	must(t, e.st.UpsertRepo(bg, r))
+
+	// An M spec lands on verify alone even when verify-full.toml exists on main.
+	e.ok("build", "demo", "002")
+	lnM, _, _ := localNodes().Load("demo-002")
+	testutil.CommitFiles(t, lnM.Worktree, map[string]string{
+		"docs/proposals/002-two.md": specM2,
+		"m.txt":                     "m\n",
+	})
+	t.Chdir(lnM.Worktree)
+	outM := e.ok("land", "--sync", "--spec", "002")
+	if strings.Contains(outM, "verify-full") {
+		t.Fatalf("M landing should not run verify-full:\n%s", outM)
+	}
+
+	// An L spec runs verify-full from main and records it in Verified.
+	e.ok("build", "demo", "001")
+	lnL, _, _ := localNodes().Load("demo-001")
+	testutil.CommitFiles(t, lnL.Worktree, map[string]string{
+		"docs/proposals/001-one.md": specL,
+		"l.txt":                     "l\n",
+	})
+	t.Chdir(lnL.Worktree)
+	outL := e.ok("land", "--sync", "--spec", "001")
+	if !strings.Contains(outL, "verify-full ok t:") {
+		t.Fatalf("L landing did not run verify-full:\n%s", outL)
+	}
+	landed, err := spec.ReadLanded(bg, checkout, "main")
+	must(t, err)
+	if !strings.Contains(landed.Verified, "verify-full ok t:") {
+		t.Fatalf("Verified trailer missing verify-full: %q", landed.Verified)
+	}
+
+	// checkSpecDone refuses an L landing missing verify-full when verify-full.toml existed on its parent.
+	dir := t.TempDir()
+	testutil.Git(t, dir, "init", "-q", "-b", "main")
+	testutil.CommitFiles(t, dir, map[string]string{
+		"docs/proposals/001-one.md":        strings.Replace(specL, "status: done", "status: accepted", 1),
+		".bmesh/routines/verify-full.toml": verifyTOML,
+	})
+	os.WriteFile(filepath.Join(dir, "docs/proposals/001-one.md"), []byte(specL), 0o644)
+	testutil.Git(t, dir, "add", "-A")
+	tree := testutil.Git(t, dir, "write-tree")
+	testutil.Git(t, dir, "commit", "-q", "-m", "land\n\nSpec: 001\nVerified: verify ok t:"+tree[:8])
+	n := store.Node{Path: "demo-001", Repo: "demo", SpecID: 1}
+	row := store.Repo{Name: "demo", RoutinesJSON: `["verify"]`}
+	if err := checkSpecDone(bg, boxResults{}, n, row, "docs/proposals/*.md", dir, "HEAD"); err == nil || !strings.Contains(err.Error(), "missing required routine verify-full") {
+		t.Fatalf("L landing without verify-full should be refused: %v", err)
 	}
 }
 

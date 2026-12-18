@@ -33,6 +33,10 @@ const landTries = 3
 // reviewKind is the kind a landing queues for a change its size reviews.
 const reviewKind = "review"
 
+// verifyFullKind is the full-suite verify kind required on L or larger
+// landings when the repo defines .bmesh/routines/verify-full.toml on main.
+const verifyFullKind = "verify-full"
+
 // cmdLand hands this worktree's landing to its box's daemon (the default:
 // the lead's ready_phase queued), withdraws it (--cancel), or lands it
 // here and now (--sync).
@@ -450,15 +454,20 @@ func (l *lander) results(ctx context.Context, head, tree string, s *spec.Spec) (
 		base = "origin/main"
 	}
 	mainSize := sizeAt(l.top, l.a.cfg.Spec.Glob, base, l.id)
+	size := maxSize(maxSize(mainSize, s.Fields["size"]), l.size)
+	routines := jsonList(l.repo.RoutinesJSON)
+	if sizeRank[size] >= sizeRank["L"] && !slices.Contains(routines, verifyFullKind) {
+		if _, err := kind.LoadAt(l.top, base, verifyFullKind); err == nil {
+			routines = append(routines, verifyFullKind)
+		} else if !errors.Is(err, kind.ErrNotFound) {
+			return nil, err
+		}
+	}
 	var wants []spec.Want
-	for _, name := range jsonList(l.repo.RoutinesJSON) {
-		size := ""
-		if name == reviewKind {
-			size = maxSize(maxSize(mainSize, s.Fields["size"]), l.size)
-			if size == "XS" || size == "S" {
-				fmt.Fprintf(l.out, "review: none (size %s)\n", size)
-				continue
-			}
+	for _, name := range routines {
+		if name == reviewKind && (size == "XS" || size == "S") {
+			fmt.Fprintf(l.out, "review: none (size %s)\n", size)
+			continue
 		}
 		k, err := kind.LoadAt(l.top, base, name)
 		if errors.Is(err, kind.ErrNotFound) {

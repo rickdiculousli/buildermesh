@@ -303,6 +303,11 @@ func checkSpecDone(ctx context.Context, rs spec.Results, n store.Node, row store
 			return fail(exitRefused, "not done: %.8s's Verified trailer is missing required routine %s; %s", commit, req, passLanded)
 		}
 	}
+	if sizeRank[specSize] >= sizeRank["L"] && !seen[verifyFullKind] {
+		if _, err := kind.LoadAt(dir, commit+"~1", verifyFullKind); err == nil {
+			return fail(exitRefused, "not done: %.8s's Verified trailer is missing required routine %s; %s", commit, verifyFullKind, passLanded)
+		}
+	}
 	return nil
 }
 

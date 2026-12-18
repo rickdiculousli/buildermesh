@@ -1,0 +1,3 @@
+mode = "inline"
+deterministic = true
+command = "mkdir -p \"$HOME/.cache/bmesh-scratch/tmp\" && TMPDIR=$HOME/.cache/bmesh-scratch/tmp go test -count=1 ./... && go vet ./... && GOOS=windows go vet ./... && test -z \"$(gofmt -l .)\""
