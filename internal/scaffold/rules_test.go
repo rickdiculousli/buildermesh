@@ -97,7 +97,7 @@ func TestApplyRulesBringsAnOldTestsBlockUpToDate(t *testing.T) {
 	block := func(body string) string {
 		return "# A\n\n<!-- bmesh:rules tests " + RulesHash(old) + " -->\n" + body + "\n<!-- /bmesh:rules -->\n"
 	}
-	narrow := "\n- Test as narrow as the phase: while changing code, the one test that covers it, by name (else its file); when a piece is done, its package or module; the whole suite once the code is final, as the repo's verify.\n"
+	narrow := "\n- Test as narrow as the phase: while changing code, the one test that covers it, by name (else its file); when a piece is done, its package or module; the repo's verify once the code is final (incremental for XS/S/M, full suite via `verify-full` for L/XL).\n"
 	deep := "\n- Go deep as late as you can: fakes and unit tests in the loop; the real entry point when a piece is done; browsers, devices and repeated runs once, before landing.\n"
 	out, customized, err := ApplyRules(block(old))
 	if err != nil || customized || !strings.Contains(out, narrow) || !strings.Contains(out, deep) {

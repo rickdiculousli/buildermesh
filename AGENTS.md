@@ -30,7 +30,7 @@ Specs live in `docs/proposals/NNN-slug.md` (the template is `bmesh spec template
 Builds here run as nodes on a buildermesh mesh through the `bmesh` CLI: a lead owns one spec in its own worktree, executors build pieces on branches under the lead's and hand them back through the mesh, and routines run this repo's checks. The repo's routine kinds live in `.bmesh/routines/<kind>.toml` (`verify` runs `sh scripts/verify.sh`; `review` asks Gemini 4 Neon, in a session that never saw the change, for findings; add a kind rather than a script when a check should be recorded). Commit before queueing a job: a job names a commit, and every result is recorded under that commit's tree hash, so a deterministic kind answers a repeat run from its record. A spec lands with its code, reading `done` in the tree that lands, and `bmesh land` rewords the landed commit to carry its proof as two trailers, `Spec: NNN` and `Verified: <entries>` (`verify ok t:<tree8>; review ok t:<tree8> m:<model>`), composed from the results a box or the operator recorded for the landed tree; a lead's `bmesh node event done` is the last word: it refuses until that commit is on `origin/main` with such a result for every entry. Every read of the approval key first shows a `bmesh:` dialog naming what it signs; a Keychain prompt about bmesh with no such dialog before it is not bmesh's, and the operator denies it.
 <!-- /bmesh:mesh -->
 
-<!-- bmesh:rules core design tests ponytail 341a28fc -->
+<!-- bmesh:rules core design tests ponytail d76dcd77 -->
 ## Engineering rules
 From bmesh's rule sets `core`, `design`, `tests`, `ponytail`. Where the rest of this file says otherwise, the rest wins. Edit them freely: `bmesh repo scaffold` keeps an edited block and marks it customized.
 
@@ -58,7 +58,7 @@ From bmesh's rule sets `core`, `design`, `tests`, `ponytail`. Where the rest of 
 - Test through the real entry point (the command, the package's public functions) where you can.
 - A piece isn't done while no test exercises its code.
 - A flaky test is a bug. Find the cause rather than retrying it away.
-- Test as narrow as the phase: while changing code, the one test that covers it, by name (else its file); when a piece is done, its package or module; the whole suite once the code is final, as the repo's verify.
+- Test as narrow as the phase: while changing code, the one test that covers it, by name (else its file); when a piece is done, its package or module; the repo's verify once the code is final (incremental for XS/S/M, full suite via `verify-full` for L/XL).
 - Go deep as late as you can: fakes and unit tests in the loop; the real entry point when a piece is done; browsers, devices and repeated runs once, before landing.
 
 ### ponytail
