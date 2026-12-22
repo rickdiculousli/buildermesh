@@ -143,7 +143,7 @@ func TestRunReview(t *testing.T) {
 	}
 	host := findHost()
 	host.Home = t.TempDir()
-	r := &runner{claude: claude, model: "claude-opus-5-5", timeout: 3 * time.Minute, env: append(os.Environ(), "FAKE_CLAUDE_DIR="+tools), host: host}
+	r := &runner{claude: claude, model: "claude-opus-5-6", timeout: 3 * time.Minute, env: append(os.Environ(), "FAKE_CLAUDE_DIR="+tools), host: host}
 	row, err := r.runCell(context.Background(), cellPlan{n: 1, k: findCase("review"), arm: arm, run: 1}, testFixture(t), t.TempDir(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func TestRunReview(t *testing.T) {
 	}
 	args, _ := os.ReadFile(filepath.Join(tools, "args"))
 	got := strings.Split(strings.TrimSuffix(string(args), "\x00"), "\x00")
-	want := append([]string{"--model", "claude-opus-5-5", "--output-format", "stream-json", "--verbose", "--effort", reviewEffort,
+	want := append([]string{"--model", "claude-opus-5-6", "--output-format", "stream-json", "--verbose", "--effort", reviewEffort,
 		"--setting-sources", "project,local"}, instance.SessionFlags(kind0.Allow)...)
 	if len(got) < 2 || got[0] != "-p" || !strings.HasPrefix(got[1], kind0.Prompt) || !reflect.DeepEqual(got[len(got)-len(want):], want) {
 		t.Errorf("claude was run as %q, want -p <prompt and job> then %q", got, want)

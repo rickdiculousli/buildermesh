@@ -17,7 +17,7 @@ import (
 )
 
 // models are the --model shorthands; anything else is passed as given.
-var models = map[string]string{"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-4-5-20251001", "fable": "claude-fable-5-1"}
+var models = map[string]string{"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-4-5-20251001", "fable": "claude-fable-5-1"}
 
 func modelID(m string) string {
 	if id, ok := models[m]; ok {

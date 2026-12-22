@@ -128,7 +128,7 @@ func TestRunFix(t *testing.T) {
 	}
 	host := findHost()
 	host.Home = t.TempDir()
-	r := &runner{claude: claude, model: "claude-opus-5-5", timeout: 3 * time.Minute, env: append(os.Environ(), "FAKE_CLAUDE_DIR="+tools), host: host}
+	r := &runner{claude: claude, model: "claude-opus-5-6", timeout: 3 * time.Minute, env: append(os.Environ(), "FAKE_CLAUDE_DIR="+tools), host: host}
 	row, err := r.runCell(context.Background(), cellPlan{n: 1, k: findCase("fix"), arm: arm, run: 1}, testFixture(t), t.TempDir(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)

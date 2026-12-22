@@ -240,7 +240,7 @@ func TestFakeBuild(t *testing.T) {
 	}
 	out := expect("family shop-build-3)\n", 0, "build", "shop", "014", "012", "14")
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	re := regexp.MustCompile(`^started (\d{3}) (.+): shop-(\d{3}) on claude-opus-5-5 \(thread (\S+), family shop-build-3\)$`)
+	re := regexp.MustCompile(`^started (\d{3}) (.+): shop-(\d{3}) on claude-opus-5-6 \(thread (\S+), family shop-build-3\)$`)
 	if len(lines) != 2 {
 		t.Fatalf("build of several:\n%s", out)
 	}
@@ -370,7 +370,7 @@ func TestFakeLandsWhatItSays(t *testing.T) {
 			tree := origin(t, dir, "rev-parse", d[3]+"^{tree}")
 			verified := "verify ok t:" + tree[:8]
 			if d[2] == "014" { // sized M: its land records a review
-				verified += "; review ok t:" + tree[:8] + " m:claude-opus-5-5"
+				verified += "; review ok t:" + tree[:8] + " m:claude-opus-5-6"
 			}
 			if body := origin(t, dir, "log", "-1", "--format=%b", d[3]); body != "Spec: "+d[2]+"\nVerified: "+verified {
 				t.Errorf("%s's message ends %q, want a lead's trailers", d[3], body)
@@ -944,13 +944,13 @@ if [ "$n" = 1 ]; then
 	gh pr list >/dev/null 2>&1
 	printf '{"type":"system","subtype":"hook_started"}\n'
 	printf '{"type":"system","subtype":"init","session_id":"fake-session","plugins":[{"name":"buildermesh","path":"%s"}],"skills":["buildermesh:quickfix","buildermesh:build","simplify"],"tools":["Bash","Task","Monitor"],"mcp_servers":[]}\n' "$PWD"
-	printf '{"type":"result","subtype":"success","is_error":false,"result":"The total goes below zero in cart.Total. Want me to fix it?","session_id":"fake-session","num_turns":3,"duration_ms":1000,"total_cost_usd":0.01,"modelUsage":{"claude-opus-5-5":{"inputTokens":10,"outputTokens":5,"cacheReadInputTokens":100,"cacheCreationInputTokens":20,"costUSD":0.01}}}\n'
+	printf '{"type":"result","subtype":"success","is_error":false,"result":"The total goes below zero in cart.Total. Want me to fix it?","session_id":"fake-session","num_turns":3,"duration_ms":1000,"total_cost_usd":0.01,"modelUsage":{"claude-opus-5-6":{"inputTokens":10,"outputTokens":5,"cacheReadInputTokens":100,"cacheCreationInputTokens":20,"costUSD":0.01}}}\n'
 	exit 0
 fi
 git worktree add -q "$FAKE_CLAUDE_DIR/wt" -b scratch HEAD
 sed 's/return c.Subtotal() - c.Discount()/return max(0, c.Subtotal()-c.Discount())/' cart/cart.go >cart/cart.go.new && mv cart/cart.go.new cart/cart.go
 git commit -qam "An empty cart with a code totals 0.00" && bmesh routine run verify >/dev/null && git push -q origin HEAD:main
-printf '{"type":"result","subtype":"success","is_error":false,"result":"Making it here, XS: one line in cart.Total. Fixed and pushed.","session_id":"fake-session","num_turns":7,"duration_ms":2000,"total_cost_usd":0.03,"modelUsage":{"claude-opus-5-5":{"inputTokens":11,"outputTokens":7,"cacheReadInputTokens":103,"cacheCreationInputTokens":24,"costUSD":0.025},"claude-haiku-4-5":{"inputTokens":10,"costUSD":0.005}},"model_usage_since_last_result":{"claude-opus-5-5":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":3,"cacheCreationInputTokens":4,"costUSD":0.015},"claude-haiku-4-5":{"inputTokens":10,"costUSD":0.005}}}\n'
+printf '{"type":"result","subtype":"success","is_error":false,"result":"Making it here, XS: one line in cart.Total. Fixed and pushed.","session_id":"fake-session","num_turns":7,"duration_ms":2000,"total_cost_usd":0.03,"modelUsage":{"claude-opus-5-6":{"inputTokens":11,"outputTokens":7,"cacheReadInputTokens":103,"cacheCreationInputTokens":24,"costUSD":0.025},"claude-haiku-4-5":{"inputTokens":10,"costUSD":0.005}},"model_usage_since_last_result":{"claude-opus-5-6":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":3,"cacheCreationInputTokens":4,"costUSD":0.015},"claude-haiku-4-5":{"inputTokens":10,"costUSD":0.005}}}\n'
 `
 
 // A cell runs end to end against a fake claude: each turn's command line
@@ -978,7 +978,7 @@ func TestRun(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(host.Home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	r := &runner{claude: claude, model: "claude-opus-5-5", timeout: 3 * time.Minute, projects: t.TempDir(), env: parent, host: host}
+	r := &runner{claude: claude, model: "claude-opus-5-6", timeout: 3 * time.Minute, projects: t.TempDir(), env: parent, host: host}
 	out := t.TempDir()
 	row, err := r.runCell(context.Background(), cellPlan{n: 1, k: findCase("bug"), arm: arm, run: 1}, fixture, t.TempDir(), out)
 	if err != nil {
@@ -1000,7 +1000,7 @@ func TestRun(t *testing.T) {
 	calls, _ := os.ReadFile(filepath.Join(tools, "calls"))
 	lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
 	words := findCase("bug").Turns[0]
-	want := "-p " + words + " --model claude-opus-5-5 --output-format stream-json --verbose --permission-mode bypassPermissions --setting-sources project,local --strict-mcp-config --disallowedTools " + strings.Join(deniedTools, ",") + " --plugin-dir " + root
+	want := "-p " + words + " --model claude-opus-5-6 --output-format stream-json --verbose --permission-mode bypassPermissions --setting-sources project,local --strict-mcp-config --disallowedTools " + strings.Join(deniedTools, ",") + " --plugin-dir " + root
 	if len(lines) != 2 || lines[0] != want || lines[1] != strings.Replace(want, words, goAhead+" --resume fake-session", 1) {
 		t.Errorf("claude was run as:\n%s\nwant first:\n%s", calls, want)
 	}
@@ -1100,7 +1100,7 @@ func TestRunLead(t *testing.T) {
 	}
 	host := findHost()
 	host.Home = t.TempDir()
-	r := &runner{claude: claude, model: "claude-opus-5-5", timeout: 3 * time.Minute, env: append(os.Environ(), "FAKE_CLAUDE_DIR="+tools), host: host}
+	r := &runner{claude: claude, model: "claude-opus-5-6", timeout: 3 * time.Minute, env: append(os.Environ(), "FAKE_CLAUDE_DIR="+tools), host: host}
 	row, err := r.runCell(context.Background(), cellPlan{n: 1, k: findCase("lead-s"), arm: arm, run: 1}, testFixture(t), t.TempDir(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)

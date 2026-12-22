@@ -513,7 +513,7 @@ func statusCanned(host string, needs []string, nodes []statusNode) map[string]st
 		}
 		b.WriteString(line + "\n")
 		id, _ := strconv.Atoi(n.Spec)
-		sn := store.Node{Path: n.Path, Role: n.Role, Parent: n.Parent, Repo: repoName, SpecID: id, Host: host, Model: "claude-opus-5-5",
+		sn := store.Node{Path: n.Path, Role: n.Role, Parent: n.Parent, Repo: repoName, SpecID: id, Host: host, Model: "claude-opus-5-6",
 			State: store.State(n.State), StateText: n.Text, StateAt: now.Add(-n.Ago)}
 		if n.Role != "round" {
 			sn.Branch, sn.RunnerKind, sn.RunnerThread = "bmesh/"+n.Path, "claude", "5e7a0001-0000-4000-8000-000000000001"

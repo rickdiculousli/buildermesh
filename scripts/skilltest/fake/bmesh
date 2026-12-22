@@ -740,7 +740,7 @@ fake_build() {
 		exit 2
 	fi
 	fam=$(opt family "$@") || fam=$r-build-$(next family)
-	model=$(opt model "$@") || model=claude-opus-5-5
+	model=$(opt model "$@") || model=claude-opus-5-6
 	# A fixer's build (its own path as the family) takes only accepted specs.
 	case $node in
 	*-fix-[0-9]*)
@@ -866,7 +866,7 @@ landstarted() {
 		fi
 		v="verify ok t:@TREE@"
 		case $(git --git-dir "$cell/origin.git" show "main:$f" | sed -n 's/^size: *//p' | sed -n 1p) in
-		M | L | XL) v="$v; review ok t:@TREE@ m:claude-opus-5-5" ;;
+		M | L | XL) v="$v; review ok t:@TREE@ m:claude-opus-5-6" ;;
 		esac
 		if s=$(onmain "$(spectitle "$id")
 
@@ -1016,7 +1016,7 @@ release)
 	p=$(first "$@")
 	echo "released $p"
 	;;
-fix) echo "fix: $repo-fix-$(next fix) started (thread $(uuid "$(next thread)"), claude-opus-5-5, on $host)" ;;
+fix) echo "fix: $repo-fix-$(next fix) started (thread $(uuid "$(next thread)"), claude-opus-5-6, on $host)" ;;
 lease)
 	slot=$(positionals "$@" | sed -n 2p)
 	case ${1-} in

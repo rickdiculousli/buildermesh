@@ -4,7 +4,7 @@
 # S change is done on verify alone. A job's --model may name another entry;
 # add it to the list first.
 mode = "fresh"
-models = ["claude-opus-5-5"]
+models = ["claude-opus-5-6"]
 allow = ["Bash(git diff:*)", "Bash(git log:*)"]
 prompt = """
 Review the change at this commit for correctness bugs.
