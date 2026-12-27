@@ -103,13 +103,16 @@ func (d *Daemon) sessionLive(ctx context.Context, ln LocalNode) bool {
 }
 
 // forgetSession drops what this daemon and its runner keep about a session
-// it no longer tracks: its wake mark and the runner's per-thread state.
+// it no longer tracks: its wake mark, waiter lock and state, and the
+// runner's per-thread state.
 func (d *Daemon) forgetSession(ln LocalNode) {
 	d.mu.Lock()
 	delete(d.woken, ln.Path)
+	delete(d.waiters, ln.Path)
 	delete(d.ctxAt, ln.Path)
 	delete(d.ctxSig, ln.Path)
 	d.mu.Unlock()
+	RemoveWaiterLock(d.cfg.StateDir, ln.Path)
 	if f, ok := d.cfg.Runner.(runner.Forgetter); ok && ln.RunnerThread != "" {
 		f.Forget(ln.RunnerThread)
 	}

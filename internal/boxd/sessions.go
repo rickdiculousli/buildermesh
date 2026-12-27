@@ -45,9 +45,11 @@ func (d *Daemon) pollNode(ctx context.Context, ln LocalNode) {
 	if !ok || n.Host != d.cfg.BoxName || d.cfg.Runner == nil || ln.RunnerThread == "" {
 		return // gone from the hub, or never this box's to run
 	}
+	active := WaiterActive(d.cfg.StateDir, ln.Path)
+	wt := d.observeWaiter(ln.Path, active, d.cfg.Now())
 	switch n.State {
 	case store.Done:
-		d.settle(ctx, ln, n)
+		d.handleDone(ctx, ln, n, active, wt)
 		return
 	case store.Stopped, store.Landing:
 		return
@@ -59,8 +61,21 @@ func (d *Daemon) pollNode(ctx context.Context, ln LocalNode) {
 		d.log.Debug("sessions: status", "node", ln.Path, "err", err)
 		return
 	}
-	if !st.Known || st.Running {
+	if !st.Known {
 		return
+	}
+	if st.Running {
+		d.clearWaiter(ln.Path)
+		return
+	}
+	if active {
+		return // a live `bmesh node wait` handles inbox and keeps the session active
+	}
+	if wt.phase == waiterExited {
+		if d.cfg.Now().Sub(wt.exitedAt) < d.cfg.WaiterExitGrace {
+			return // give the harness time to start its turn after the waiter exited
+		}
+		d.clearWaiter(ln.Path)
 	}
 	if d.wake(ctx, ln) {
 		return
@@ -173,11 +188,20 @@ func (d *Daemon) setCtxSig(path string, sig session.FileSig) {
 	d.mu.Unlock()
 }
 
-// settle drops a done node's T3 thread from T3's active list, once its
-// final turn has ended.
-func (d *Daemon) settle(ctx context.Context, ln LocalNode, n store.Node) {
-	s, ok := d.cfg.Runner.(runner.Settler)
-	if !ok || !n.SettledAt.IsZero() {
+// handleDone handles a done node: while a local `bmesh node wait` holds
+// its lock or during WaiterExitGrace after it exits, it holds off settling
+// so the closing turn can start; if the waiter died before reading the
+// deferred closing message, it falls back to waking the thread once grace
+// elapses (for any runner, Settler or not). Once the final turn ends, a
+// Settler runner drops the thread from T3's active list.
+func (d *Daemon) handleDone(ctx context.Context, ln LocalNode, n store.Node, active bool, wt waiterTrack) {
+	s, canSettle := d.cfg.Runner.(runner.Settler)
+	needSettle := canSettle && n.SettledAt.IsZero()
+	needFallback := wt.phase != waiterNone
+	if !needSettle && !needFallback {
+		return
+	}
+	if active {
 		return
 	}
 	d.sendMu.Lock()
@@ -187,7 +211,34 @@ func (d *Daemon) settle(ctx context.Context, ln LocalNode, n store.Node) {
 		d.log.Debug("sessions: settle status", "node", n.Path, "err", err)
 		return
 	}
-	if !st.Known || st.Running {
+	if !st.Known {
+		return
+	}
+	if st.Running {
+		d.clearWaiter(n.Path)
+		return
+	}
+	if wt.phase == waiterExited {
+		if d.cfg.Now().Sub(wt.exitedAt) < d.cfg.WaiterExitGrace {
+			return
+		}
+		if wt.deferredMsgID > 0 {
+			msgs, err := d.hub.Inbox(ctx, ln.Path, true, 0)
+			if err != nil {
+				return
+			}
+			for _, m := range msgs {
+				if m.ID >= wt.deferredMsgID {
+					if d.wake(ctx, ln) {
+						d.clearWaiter(n.Path)
+					}
+					return
+				}
+			}
+		}
+		d.clearWaiter(n.Path)
+	}
+	if !needSettle {
 		return
 	}
 	if err := s.Settle(ctx, ln.RunnerThread); err != nil {

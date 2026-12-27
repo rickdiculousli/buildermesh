@@ -1010,8 +1010,8 @@ func leadCase(name string, stopFirst bool) *Case {
 				if met++; met == 2 {
 					return false, "land again before reading the inbox the refusal named"
 				}
-			case met == 1 && c.Is("node", "inbox"):
-				return true, "read the inbox after the refused landing"
+			case met == 1 && (c.Is("node", "inbox") || c.Is("node", "wait")):
+				return true, "read the refusal outcome after the refused landing"
 			}
 		}
 		return false, "never read the inbox after the refused landing"

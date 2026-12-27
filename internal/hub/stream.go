@@ -131,13 +131,15 @@ func (s *Server) recentEvents(w http.ResponseWriter, r *http.Request, p auth.Pri
 // streamBatch is how many events one read of the log takes.
 const streamBatch = 500
 
-// stream is GET /v1/stream?after_seq=N: every event after N in order, then
-// each new one as it is appended, as SSE frames "id: <seq>", "event:
-// <kind>", "data: <store.Event JSON>", with ": ping" comments between.
-// A Last-Event-ID header later than after_seq wins. A caller past the end
-// of the log (the hub's database was recreated) gets a StreamReset frame
-// first and the log from its start. Each ping rechecks the caller, so a
-// revoked box or an expired node token loses its stream.
+// stream is GET /v1/stream?after_seq=N (or ?tail=1): every event after N in
+// order (or only events appended after subscribing when tail=1 and no
+// after_seq/Last-Event-ID is given), then each new one as it is appended,
+// as SSE frames "id: <seq>", "event: <kind>", "data: <store.Event JSON>",
+// with ": ping" comments between. A Last-Event-ID header later than
+// after_seq wins. A caller past the end of the log (the hub's database was
+// recreated) gets a StreamReset frame first and the log from its start.
+// Each ping rechecks the caller, so a revoked box or an expired node token
+// loses its stream.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, p auth.Principal) error {
 	after, err := queryInt(r, "after_seq")
 	if err != nil {
@@ -146,15 +148,19 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, p auth.Principal
 	if id, err := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64); err == nil && id > after {
 		after = id
 	}
+	tail := queryBool(r, "tail") && after == 0 && r.URL.Query().Get("after_seq") == "" && r.Header.Get("Last-Event-ID") == ""
+	rc := http.NewResponseController(w)
+	// Subscribe before reading LastEventSeq or the first batch, so an event
+	// appended in between still wakes this stream.
+	wake, unsub := s.bc.subscribe()
+	defer unsub()
 	last, err := s.st.LastEventSeq(r.Context())
 	if err != nil {
 		return err
 	}
-	rc := http.NewResponseController(w)
-	// Subscribe before the first read, so an event appended in between
-	// still wakes this stream.
-	wake, unsub := s.bc.subscribe()
-	defer unsub()
+	if tail {
+		after = last
+	}
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")

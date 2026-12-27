@@ -112,7 +112,31 @@ func (d *Daemon) land(ctx context.Context, ln LocalNode) {
 		return // another landing of the repo: the next pass tries again
 	}
 	defer releaseRepo()
-	res, err := d.cfg.Land(landCtx, LandRequest{Node: ln, Repo: r, RepoPath: d.repoPath(r), BeforePush: func(ctx context.Context) error {
+	runCtx, cancelRun := context.WithCancel(landCtx)
+	d.mu.Lock()
+	d.landCancel[n.Path] = cancelRun
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		delete(d.landCancel, n.Path)
+		d.mu.Unlock()
+		cancelRun()
+	}()
+	// Recheck after registering landCancel in case `bmesh land --cancel`
+	// arrived while we waited for land.<repo>.
+	if m, gerr := d.hub.GetNode(runCtx, ln.Path); gerr == nil {
+		switch {
+		case m.HoldGate != "":
+			d.moveTo(ctx, m, store.Held, "held", "held: "+m.HoldText)
+			return
+		case m.ReadyPhase == "cancelled":
+			d.moveTo(ctx, m, store.Working, "progress", "landing withdrawn")
+			return
+		case m.ReadyPhase != "queued":
+			return
+		}
+	}
+	res, err := d.cfg.Land(runCtx, LandRequest{Node: ln, Repo: r, RepoPath: d.repoPath(r), BeforePush: func(ctx context.Context) error {
 		m, err := d.hub.GetNode(ctx, ln.Path)
 		switch {
 		case err != nil:
@@ -136,7 +160,7 @@ func (d *Daemon) land(ctx context.Context, ln LocalNode) {
 	switch {
 	case errors.Is(err, ErrHeld):
 		d.moveTo(ctx, n, store.Held, "held", err.Error())
-	case errors.Is(err, ErrCancelled):
+	case errors.Is(err, ErrCancelled) || (runCtx.Err() != nil && landCtx.Err() == nil && n.ReadyPhase == "cancelled"):
 		d.moveTo(ctx, n, store.Working, "progress", "landing withdrawn")
 	default:
 		why := err.Error()
@@ -167,30 +191,41 @@ func reviewReworkNudge(n int) string {
 	return fmt.Sprintf("Note: this is review refusal #%d on this branch. If recent fixes are patching the same mechanism and surfacing new edge cases, step back and rethink or simplify that design instead of adding another guard. If the change is too large to converge in one landing, ask the operator whether to split the spec.", n)
 }
 
+func (d *Daemon) cancelLand(path string) {
+	d.mu.Lock()
+	cancel := d.landCancel[path]
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 func (d *Daemon) refuse(ctx context.Context, ln LocalNode, n store.Node, why string) {
 	text := "landing refused: " + why
+	// Tell before SetReady so a `bmesh node wait` seeing ready_phase=refused
+	// already finds the refusal in the inbox (and marks it read before exit).
+	d.tell(ctx, ln, text, "")
 	if err := d.hub.SetReady(ctx, n.Path, "refused", why); err != nil {
 		d.log.Warn("land: set refused", "node", n.Path, "err", err)
 	}
 	d.moveTo(ctx, n, store.Working, "progress", text)
-	d.tell(ctx, ln, text)
 }
 
 // landed records a landing that pushed, each hub write retried through a
 // passing blip, since the push can't be taken back: the local push first,
-// then the request landed, repo.landed, word to the lead (before done, so
-// settle waits for its closing turn instead of settling before tell wakes
-// it back up), the node done, and word to the fixer on this box whose
-// family it built under (an M fix).
+// then word to the lead (before SetReady and done, so a waiter never exits
+// before the inbox message exists and settle waits for its closing turn),
+// the request landed, repo.landed, the node done, and word to the fixer on
+// this box whose family it built under (an M fix).
 func (d *Daemon) landed(ctx context.Context, ln LocalNode, n store.Node, r store.Repo, res LandResult) {
 	ctx = context.WithoutCancel(ctx)
 	d.recordLocalPush(r.Name, res.Base, res.SHA)
+	d.tell(ctx, ln, "landed: "+res.Text, "landed:"+n.Path+":"+res.SHA)
 	d.retry(ctx, "land: set landed "+n.Path, func(ctx context.Context) error { return d.hub.SetReady(ctx, n.Path, "landed", res.Text) })
 	d.announceLanded(ctx, r.Name, res.SHA)
-	d.tell(ctx, ln, "landed: "+res.Text)
 	d.retry(ctx, "land: mark done "+n.Path, func(ctx context.Context) error { return d.moveTo(ctx, n, store.Done, "landed", res.Text) })
 	if fx, ok, err := d.local.Load(n.Family); n.Family != "" && err == nil && ok && fx.Role == auth.RoleFixer {
-		d.tell(ctx, fx, n.Path+" landed: "+res.Text)
+		d.tell(ctx, fx, n.Path+" landed: "+res.Text, "")
 	}
 	d.log.Info("land: landed", "node", n.Path, "repo", r.Name, "sha", res.SHA)
 }
@@ -217,26 +252,51 @@ func (d *Daemon) moveTo(ctx context.Context, n store.Node, to store.State, kind,
 	return err
 }
 
-// tell puts text in the lead's inbox and sends it to its session, so a
-// lead mid-turn reads it after and an idle one wakes now. The send's key is
-// the message's, so a retry never delivers it twice.
-func (d *Daemon) tell(ctx context.Context, ln LocalNode, text string) {
+// tell puts text in the node's inbox and sends it to its session, so a
+// lead mid-turn reads it after and an idle one wakes now. When a local
+// `bmesh node wait` process holds the node's waiter lock, tell skips the
+// runner send (the inbox event wakes the waiter directly, avoiding a double
+// wake) and records the deferred message id so pollNode/settle can fall
+// back if the waiter dies before reading it. When idempKey is non-empty
+// (a landed closing tell), the inbox write is retried through transient hub
+// errors with that key.
+func (d *Daemon) tell(ctx context.Context, ln LocalNode, text, idempKey string) {
 	d.sendMu.Lock()
 	defer d.sendMu.Unlock()
-	rep, err := d.hub.Send(ctx, ln.Path, hub.InboxRequest{Kind: "message", Body: text})
+	var rep hub.InboxReply
+	var err error
+	req := hub.InboxRequest{Kind: "message", Body: text, IdempotencyKey: idempKey}
+	if idempKey != "" {
+		err = d.retry(ctx, "node: tell "+ln.Path, func(ctx context.Context) error {
+			var serr error
+			rep, serr = d.hub.Send(ctx, ln.Path, req)
+			return serr
+		})
+	} else {
+		rep, err = d.hub.Send(ctx, ln.Path, req)
+	}
 	if err != nil {
-		d.log.Warn("node: tell", "node", ln.Path, "err", err)
+		if idempKey == "" {
+			d.log.Warn("node: tell", "node", ln.Path, "err", err)
+		}
+		return
+	}
+	if WaiterActive(d.cfg.StateDir, ln.Path) {
+		d.deferWake(ln.Path, rep.ID, true, d.cfg.Now())
 		return
 	}
 	if d.cfg.Runner == nil || ln.RunnerThread == "" {
 		return
 	}
 	key := fmt.Sprintf("tell:%s:%d:%s", ln.Path, rep.ID, shortHash(text))
-	if err := runner.SendKeyed(ctx, d.cfg.Runner, ln.RunnerThread, text, key); err == nil || errors.Is(err, runner.ErrRunning) {
-		if err == nil {
-			d.mu.Lock()
-			d.woken[ln.Path] = max(d.woken[ln.Path], rep.ID)
-			d.mu.Unlock()
+	if err := runner.SendKeyed(ctx, d.cfg.Runner, ln.RunnerThread, text, key); err == nil {
+		d.mu.Lock()
+		d.woken[ln.Path] = max(d.woken[ln.Path], rep.ID)
+		delete(d.waiters, ln.Path)
+		d.mu.Unlock()
+	} else if errors.Is(err, runner.ErrRunning) {
+		if idempKey != "" {
+			d.deferWake(ln.Path, rep.ID, false, d.cfg.Now())
 		}
 	} else {
 		d.log.Warn("node: tell session", "node", ln.Path, "err", err)

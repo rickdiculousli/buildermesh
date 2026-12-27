@@ -80,7 +80,7 @@ fleet:
                                   the boxes on the mesh and the approvals waiting on this one
 
 agent plumbing:
-  node whoami|event|send|inbox|stop|forget|executor|feedback|context|usage|setup ...
+  node whoami|event|send|inbox|wait|stop|forget|executor|feedback|context|usage|setup ...
                                   what a session reports and reads, as its node
   routine list|status|run|queue|wait|result ...
                                   the repo's routine kinds: run inline, queue fresh, recorded results
@@ -117,6 +117,7 @@ var helpTopics = map[string]string{
   node event started|progress|ask|blocked|stopped|done [--text T] [--commit SHA]
   node send <path> <text|->
   node inbox [--peek] [--json]
+  node wait [--for landing|inbox] [--timeout D] [--json]
   node stop <path>
   node forget <path>
   node executor new --name N [--base REF] [--model M] | executor list | executor remove <name> [--force]

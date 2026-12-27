@@ -307,6 +307,7 @@ One always-on box runs the hub; the other boxes reach it over a tailnet such as 
 | [`bmesh node event started\|progress\|ask\|blocked\|stopped\|done`](docs/manual.md#bmesh-node-event) | `[--text T] [--commit SHA]` |
 | [`bmesh node send <path> <text\|->`](docs/manual.md#bmesh-node-send) | |
 | [`bmesh node inbox`](docs/manual.md#bmesh-node-inbox) | `[--peek] [--json]` |
+| [`bmesh node wait`](docs/manual.md#bmesh-node-wait) | `[--for landing\|inbox] [--timeout D] [--json]` |
 | [`bmesh node stop <path>`](docs/manual.md#bmesh-node-stop) | |
 | [`bmesh node forget <path>`](docs/manual.md#bmesh-node-forget) | |
 | [`bmesh node executor new`](docs/manual.md#bmesh-node-executor) | `--name N [--base REF] [--model M] [--json]` |

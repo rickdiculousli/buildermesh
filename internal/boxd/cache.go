@@ -278,7 +278,7 @@ func (d *Daemon) apply(ctx context.Context, in *inbound, seq int64) {
 
 // payload is the fields of an event's payload the daemon routes by.
 type payload struct {
-	Repo, Node, Queue, To, Kind, Status, Box, Family, ID string
+	Repo, Node, Queue, To, Kind, Status, Box, Family, ID, Phase string
 }
 
 func payloadOf(e store.Event) payload {
@@ -286,7 +286,7 @@ func payloadOf(e store.Event) payload {
 	_ = json.Unmarshal([]byte(e.PayloadJSON), &raw)
 	s := func(k string) string { v, _ := raw[k].(string); return v }
 	return payload{Repo: s("repo"), Node: s("node"), Queue: s("queue"), To: s("to"), Kind: s("kind"),
-		Status: s("status"), Box: s("box"), Family: s("family"), ID: s("id")}
+		Status: s("status"), Box: s("box"), Family: s("family"), ID: s("id"), Phase: s("phase")}
 }
 
 // touches is the cache collections an event changes.
@@ -338,6 +338,10 @@ func (d *Daemon) dispatch(e store.Event) {
 		}
 	case "inbox.sent":
 		d.sessionT.fire(p.To)
+	case "node.ready":
+		if p.Phase == "cancelled" && p.Node != "" {
+			d.cancelLand(p.Node)
+		}
 	case "feedback.added":
 		d.noteFamily(p.Family)
 		d.sessionT.fire("")

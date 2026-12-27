@@ -37,7 +37,7 @@ func (a *app) cmdHold(args []string) error {
 		return err
 	}
 	body := fmt.Sprintf("held at %s: %s. Run bmesh node event progress --text \"held\" and end your turn; bmesh release wakes you.", *gate, *text)
-	if _, err := c.Send(ctx, n.Path, hub.InboxRequest{Kind: "message", Body: body}); err != nil {
+	if _, err := c.Send(ctx, n.Path, hub.InboxRequest{Kind: "hold", Body: body}); err != nil {
 		fmt.Fprintf(a.stderr, "bmesh: %s is held, but the hold message failed: %v\n", n.Path, err)
 	}
 	fmt.Fprintf(a.stdout, "held %s at %s\n", n.Path, *gate)

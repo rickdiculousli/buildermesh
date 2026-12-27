@@ -168,3 +168,25 @@ func TestStreamResetsPastTheLog(t *testing.T) {
 		t.Fatalf("tail %+v", tail())
 	}
 }
+
+func TestStreamTailSkipsHistory(t *testing.T) {
+	m := newMesh(t)
+	k16, _ := m.join("k16", auth.BoxWorker)
+	_, err := k16.AppendEvent(ctx, hub.AppendEventRequest{Kind: "repo.landed", PayloadJSON: `{"repo":"old"}`})
+	must(t, err)
+	// Subscribe with afterSeq < 0 (tail=1): historical events are skipped,
+	// and only events appended after subscribing arrive.
+	live := collect(t, k16, -1)
+	time.Sleep(80 * time.Millisecond)
+	if got := live(); len(got) != 0 {
+		t.Fatalf("tail replayed historical events: %+v", got)
+	}
+	_, err = k16.AppendEvent(ctx, hub.AppendEventRequest{Kind: "repo.landed", PayloadJSON: `{"repo":"new"}`})
+	must(t, err)
+	eventually(t, "tail receives new event", func() bool {
+		return len(live()) == 1
+	})
+	if ev := live()[0]; !strings.Contains(ev.PayloadJSON, `"new"`) {
+		t.Fatalf("tail got %+v, want repo=new", ev)
+	}
+}

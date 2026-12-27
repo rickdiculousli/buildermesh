@@ -352,7 +352,7 @@ A lead hands its landing to its box's daemon: `land queued <path>: this box's da
 bmesh hold <path> [--gate land|now] --text T
 ```
 
-Puts a lead hold on a lead: at gate `land` (the default) its landing is refused and a queued one moves it to `held`; at gate `now` it is told to stop at its next inbox read. The lead gets the message `held at <gate>: <text>. Run bmesh node event progress --text "held" and end your turn; bmesh release wakes you.` Prints `held <path> at <gate>`. `refused: <path> is a <role>; only a lead is held`.
+Puts a lead hold on a lead: at gate `land` (the default) its landing is refused and a queued one moves it to `held`; at gate `now` it is told to stop at its next inbox read. The lead gets a `hold` inbox message `held at <gate>: <text>. Run bmesh node event progress --text "held" and end your turn; bmesh release wakes you.` Prints `held <path> at <gate>`. `refused: <path> is a <role>; only a lead is held`.
 
 ### `bmesh release`
 
@@ -637,7 +637,16 @@ A lead's `done` names its landing, `--commit` a commit on `main` (a landing by t
 
 #### `bmesh node inbox`
 
-`bmesh node inbox [--peek] [--json]`: the node's unread messages, each `#N <kind> from <actor> at <time>:` and its body, then marked read (`--peek` leaves them unread); `inbox: empty` when there are none. A lead held at `now` also gets `held now: <text>; end your turn: bmesh release wakes you`. Kinds: `message`, `report`, `reply`, `release`.
+`bmesh node inbox [--peek] [--json]`: the node's unread messages, each `#N <kind> from <actor> at <time>:` and its body, then marked read (`--peek` leaves them unread); `inbox: empty` when there are none. A lead held at `now` also gets `held now: <text>; end your turn: bmesh release wakes you`. Kinds: `message`, `report`, `reply`, `hold`, `release`.
+
+#### `bmesh node wait`
+
+`bmesh node wait [--for landing|inbox] [--timeout D] [--json]`: blocks on the hub's event stream (`GET /v1/stream?tail=1`, with a 30 s fallback poll) until a breaker trips for this node, while holding an advisory lock (`<state dir>/waiters/<path>.lock`) so the box's daemon knows a live waiter owns the wake (suppressing duplicate runner sends and holding `silent` and `settle` until the waiter exits). Run in a harness's background (paired with `t3_background_wait` on T3 Code) so a landing lead stays active instead of showing Done while idling.
+
+- `--for`: `landing` (auto-inferred when `ready_phase` is `queued` or `state` is `landing`) or `inbox` (default otherwise).
+- `--timeout D`: safety auto-release timeout (default `25m`); on expiry, prints `timeout after <D> (state: <state>, ready: <phase>)` and exits 5.
+- **Breakers:** actionable unread inbox messages (printed in `node inbox` format and marked read before the lock is released; while `landing` is `queued`, `release` and non-`now` `hold` messages are ignored so holds/releases never wake a lead into an active landing); in `landing` mode, `ready_phase` becoming `landed`, `refused`, `cancelled` (once `state` leaves `landing`), or `""` (`no landing queued (state: <state>)`); `state` becoming `stopped` (`stopped: do nothing and end your turn immediately`); or the node being deleted (`gone: <path> deleted; do nothing and end your turn immediately`).
+- **Refusals:** `refused: another waiter is already active for <path>` (exit 3); `refused: cannot lock <path>.lock: <err>` (exit 3).
 
 #### `bmesh node stop`
 
@@ -803,7 +812,7 @@ A node is in one of nine states, and moves only as the hub's state machine allow
 
 A node is **live** unless it is `done`, `blocked` or `stopped`. A new build of a spec, or a node started at a path, replaces a node that isn't live.
 
-**Waking.** The daemon of a node's box polls its session every `[liveness] poll_every`: a session with no turn running and unread mail gets one line, `` You have N unread message(s) in your bmesh inbox; read them with `bmesh node inbox` and act on them. ``, once per new message; a `working` one with no turn for `grace` is marked `silent`. A message the daemon sends a lead (a landing's outcome) goes to its session at once.
+**Waking.** The daemon of a node's box polls its session every `[liveness] poll_every`: a session with no turn running and unread mail gets one line, `` You have N unread message(s) in your bmesh inbox; read them with `bmesh node inbox` and act on them. ``, once per new message; a `working` one with no turn for `grace` is marked `silent`. A message the daemon sends a lead (a landing's outcome) goes to its session at once unless a local `bmesh node wait` holds the node's waiter lock, in which case the inbox event wakes the waiter directly and the daemon falls back to waking the session (including on `done`) if the waiter dies before marking the message read.
 
 ### Holds, approvals, queued and gates
 

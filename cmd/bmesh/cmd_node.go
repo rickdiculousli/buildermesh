@@ -32,7 +32,7 @@ func decodeB64(s string) ([]byte, error) { return base64.RawURLEncoding.DecodeSt
 
 func (a *app) cmdNode(args []string) error {
 	return a.sub("node", args, map[string]func([]string) error{
-		"whoami": a.nodeWhoami, "event": a.nodeEvent, "send": a.nodeSend, "inbox": a.nodeInbox, "stop": a.nodeStop,
+		"whoami": a.nodeWhoami, "event": a.nodeEvent, "send": a.nodeSend, "inbox": a.nodeInbox, "wait": a.nodeWait, "stop": a.nodeStop,
 		"forget": a.nodeForget, "executor": a.nodeExecutor, "feedback": a.nodeFeedback, "context": a.cmdContext,
 		"usage": a.nodeUsage, "setup": a.cmdSetup,
 	})

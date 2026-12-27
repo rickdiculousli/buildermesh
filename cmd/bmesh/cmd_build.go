@@ -491,6 +491,9 @@ func (b *batch) start(ctx context.Context, s *spec.Spec) (buildStarted, error) {
 		return buildStarted{}, err
 	}
 	text = brief.WithSetup(text, brief.SetupStep(rc.Setup.Command, ""))
+	if b.a.cfg.Runner.Kind == "t3" {
+		text = strings.TrimRight(text, "\n") + "\n" + brief.T3WaitNote(p) + "\n"
+	}
 	if section := values["operator_words"]; section != "" && !strings.Contains(text, section) {
 		text = strings.TrimRight(text, "\n") + "\n\n" + strings.TrimRight(section, "\n") + "\n"
 	}

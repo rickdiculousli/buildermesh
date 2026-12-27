@@ -961,6 +961,15 @@ fake_node() {
 			out inbox || { [ $json = 1 ] && echo '[]' || echo "inbox: empty"; }
 		fi
 		;;
+	wait)
+		[ -n "$gnode" ] || nonode
+		if [ -f "$state/mail" ]; then
+			cat "$state/mail"
+			rm -f "$state/mail"
+		else
+			echo "no landing queued (state: working)"
+		fi
+		;;
 	send) echo "sent $(first "$@") #$(next message)" ;;
 	stop) echo "stopped $(first "$@")" ;;
 	forget) echo "forgot $(first "$@")" ;;
@@ -977,7 +986,7 @@ fake_node() {
 	usage) echo "usage: none in the last 24h" ;;
 	setup) echo "setup: none (.bmesh/config.toml names no [setup])" ;;
 	*)
-		echo "bmesh: usage: bmesh node <context|event|executor|feedback|forget|inbox|send|setup|stop|usage|whoami> (see \`bmesh help node\`)" >&2
+		echo "bmesh: usage: bmesh node <context|event|executor|feedback|forget|inbox|send|setup|stop|usage|wait|whoami> (see \`bmesh help node\`)" >&2
 		exit 2
 		;;
 	esac

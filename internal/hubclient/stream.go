@@ -26,7 +26,8 @@ func (h handlerError) Error() string { return h.err.Error() }
 // maxFrame bounds one SSE line (an event's JSON).
 const maxFrame = 16 << 20
 
-// Subscribe follows the hub's event log from after afterSeq, calling handle
+// Subscribe follows the hub's event log from after afterSeq (or from the
+// current tail when afterSeq < 0, skipping historical replay), calling handle
 // with each event once, in seq order. A dropped or silent stream is
 // reconnected with exponential backoff from the last seq handle took, so
 // nothing is missed or repeated. It returns ctx's error when ctx ends,
@@ -82,7 +83,13 @@ func (c *Client) streamOnce(ctx context.Context, last *int64, handle func(store.
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	req, err := c.request(ctx, "GET", "/v1/stream", url.Values{"after_seq": {strconv.FormatInt(*last, 10)}}, nil, true)
+	q := url.Values{}
+	if *last < 0 {
+		q.Set("tail", "1")
+	} else {
+		q.Set("after_seq", strconv.FormatInt(*last, 10))
+	}
+	req, err := c.request(ctx, "GET", "/v1/stream", q, nil, true)
 	if err != nil {
 		return false, false, err
 	}

@@ -84,6 +84,13 @@ func ExecutorLead(t3 bool, on, model string) (start, resume string) {
 	return "with the Agent tool, in the background, " + on + ", at medium effort (`effort: \"medium\"`)", "with SendMessage"
 }
 
+// T3WaitNote is the bullet appended to a lead's brief when the box runs on
+// T3 Code, telling it to pair its background `bmesh node wait` with
+// `t3_background_wait` so the thread stays Working instead of Done.
+func T3WaitNote(node string) string {
+	return "- Waiting on landing in T3 Code: after `bmesh --node " + node + " land`, start `bmesh --node " + node + " node wait` as a background shell command, pass that command's task ID to `t3_background_wait` (`waiting: true`) so the thread stays Working instead of Done, and end your turn."
+}
+
 // Render fills the named template (the repo's override, else the embedded
 // one) from values. A placeholder without a value is an error naming it.
 func Render(repoPath, name string, values map[string]string) (string, error) {
