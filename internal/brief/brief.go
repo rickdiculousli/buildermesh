@@ -148,30 +148,29 @@ func SurfacesText(surfaces []string) string {
 
 // sizedText sizes a change's review by its spec's size: XS and S land on
 // verify alone; M and up get one Gemini 4 Neon review, harder the larger the change.
-const sizedText = "its spec's `size` as built: a change whose scope grew is sized by what it grew to, and work with no spec is sized as a spec would be " +
-	"(by risk, not file count: XS trivial local tweak, S contained change or small targeted edits across files, M new behavior or nontrivial refactor across modules, L architectural shift, storage/wire migration, or breaking external/cross-repo contract); at medium effort for M, high for L or larger"
+const sizedText = "size by risk as built, with or without a spec: XS trivial, S contained, M new behavior or cross-module refactor at medium effort, L+ architecture/migration/contract at high effort"
 
 // PlainWords is how a thread's report names things, so the operator can
 // read it without looking anything up; the done rule and every closing end
 // with it.
-const PlainWords = "Say what each thing is: the first time a message names a spec, issue, PR, commit, job or numbered item, it says in plain words what that is, with the number after it in brackets if at all, so the operator never has to look anything up. The last line is final: it reads on its own, names nothing not explained above it, and says in plain words what waits on the operator and what they'd do about it."
+const PlainWords = "Say what each thing is on first mention in plain words before any bracketed ID (spec, issue, PR, commit, job). Make the final line self-contained, stating in plain words what waits on the operator and what to do."
 
 // Closing is the standard closing for a thread on this repo, a blockquote:
 // finish the work by the definition of done rather than leaving it on a
 // branch.
 func Closing(verify []string) string {
 	return "> When it works, finish it: run the repo's verify commands (" + VerifyText(verify) +
-		") until they pass; when the change is sized M or larger (" + sizedText + "), have Gemini 4 Neon in a session that didn't write it review it once and fix what it finds, while an XS or S change lands on verify alone; " +
-		"rebase onto `main` and re-run verify; merge fast-forward to `main`, landing the branch your worktree is on (`git branch --show-current`), never the name in your brief; and push where the repo has a remote. " +
-		"It isn't done while it sits on a branch. End with one line: what's on `main` (the commit), its push state from a fresh fetch (pushed, with the commit `origin/main` is at and that it contains yours; not pushed and why; or local only, for a repo with no remote), what wasn't checked, and what, if anything, waits on the operator. " + PlainWords
+		") until they pass; M+ changes (" + sizedText + ") pass one fresh Gemini 4 Neon review with findings fixed (XS/S land on verify alone); " +
+		"rebase onto `main`, re-verify, merge fast-forward to `main` from your worktree's branch (`git branch --show-current`, never the brief's name), and push if there is a remote. " +
+		"It isn't done on a branch. End with one line: commit on `main`, fresh-fetch push state (`origin/main` SHA confirming yours, why not pushed, or local only), what wasn't checked, and what waits on the operator. " + PlainWords
 }
 
 // DoneRule is the repo's definition of done, from its row: what must hold
 // before a change is done.
 func DoneRule(r config.Repo) string {
-	s := "A change is done when all of these hold: the repo's verify commands pass (" + VerifyText(r.Verify) +
-		"); a change sized M or larger (" + sizedText + ") was reviewed once against its spec by Gemini 4 Neon in a session that didn't write it and the findings were fixed, while an XS or S change is done on verify alone; " +
-		"the branch is rebased onto `main` with verify re-run; it is merged fast-forward to `main`"
+	s := "A change is done when verify passes (" + VerifyText(r.Verify) +
+		"); M+ changes (" + sizedText + ") pass one fresh Gemini 4 Neon review against the spec with findings fixed (XS/S land on verify alone); " +
+		"and the branch is rebased onto `main`, re-verified, and merged fast-forward to `main`"
 	if r.Remote != "" {
 		s += " and pushed to `" + r.Remote + "`"
 	}

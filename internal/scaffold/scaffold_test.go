@@ -65,9 +65,9 @@ func TestApplyToAFileWithoutTrailingNewlineIsIdempotent(t *testing.T) {
 
 func TestDoneNamesVerifyAndRemote(t *testing.T) {
 	done := Done(pb)
-	if !strings.HasPrefix(done, "## Definition of done\nA change is done when all of these hold: the repo's verify commands pass (`npm test`)") ||
-		!strings.Contains(done, "pushed to `x/pb`") || !strings.Contains(done, "what wasn't checked, and what, if anything, waits on the operator") || !strings.Contains(done, brief.PlainWords) || strings.Contains(done, "Rick") ||
-		!strings.Contains(done, "its push state from a fresh fetch") {
+	if !strings.HasPrefix(done, "## Definition of done\nA change is done when verify passes (`npm test`)") ||
+		!strings.Contains(done, "pushed to `x/pb`") || !strings.Contains(done, "what wasn't checked, and what waits on the operator") || !strings.Contains(done, brief.PlainWords) || strings.Contains(done, "Rick") ||
+		!strings.Contains(done, "fresh-fetch push state") {
 		t.Fatal(done)
 	}
 	none := Done(config.Repo{Name: "cc", Verify: []string{"t"}})

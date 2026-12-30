@@ -50,19 +50,17 @@ var ErrSnippet = errors.New("snippet")
 // row's done rule, then what to do when the rebase conflicts.
 func Done(r config.Repo) string {
 	return "## Definition of done\n" + brief.DoneRule(r) +
-		" If the rebase conflicts, resolve it: read your spec and the specs that landed since you branched, make every intent hold, " +
-		"widen your spec if a landed one changes what yours must look like, re-validate, then merge. " +
-		"Stop only when the widened scope can't be met from the specs alone; then report the block with `bmesh node event blocked` and the reason. " +
-		"End with one line: what's done (the commit on `main`), " + pushState(r) + ", what wasn't checked, and what, if anything, waits on the operator. " + brief.PlainWords
+		" On rebase conflict, reconcile with specs landed since branching (widen yours if needed), re-verify, and merge; if specs don't settle it, stop with `bmesh node event blocked` and why. " +
+		"End with one line: commit on `main`, " + pushState(r) + ", what wasn't checked, and what waits on the operator. " + brief.PlainWords
 }
 
 // pushState is what the done line says of the push, so the operator knows
 // whether they can sync: fetched and checked, never assumed.
 func pushState(r config.Repo) string {
 	if r.Remote == "" {
-		return "that it is local only (the repo has no remote)"
+		return "local only (no remote)"
 	}
-	return "its push state from a fresh fetch (pushed, with the commit `origin/main` is at and that it contains yours, or not pushed and why)"
+	return "fresh-fetch push state (`origin/main` SHA confirming yours, or why not pushed)"
 }
 
 // Proposals is the "Proposals" section, the same for every repo.
